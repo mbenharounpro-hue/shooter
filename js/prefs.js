@@ -20,6 +20,7 @@ export const ACTS = [
   ['KeyV', 'Roulade'],
   ['KeyE', 'Sauter, grimper'],
   ['KeyC', 'S’accroupir, glisser'],
+  ['KeyZ', 'Se mettre à couvert'],
   ['KeyF', 'Ralenti'],
   ['KeyQ', 'Changer d’épaule'],
   ['Mouse0', 'Tirer'],
@@ -55,6 +56,7 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, preview }) {
     cross: { ...CROSS, ...store.get('cross', {}) },
     skin: Math.max(0, Math.min(SKINS.length - 1, store.get('skin', 0) | 0)),
     dive: store.get('dive', 'move') === 'view' ? 'view' : 'move',
+    autoCover: store.get('autoCover', true) !== false,
     aimToggle: !!store.get('aimToggle', false),
     plain: !!store.get('plain', false),
     // sensibilité en visant et à la lunette, en part de la sensibilité générale
@@ -133,10 +135,12 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, preview }) {
       [k('Space'), 'Shootdodge, par-dessus les couverts bas. Maintenu : glissade et tir au sol ; relâché : debout'],
       [k('KeyV'), 'Roulade dans la direction tenue ; au sol, gauche ou droite pour rouler allongé'],
       [k('KeyE'), 'Sauter, grimper, se détacher d’un mur'],
-      [k('KeyC'), 'S’accroupir ; en sprint, glisser ou entrer en couvert'],
+      [k('KeyC'), X.autoCover ? 'S’accroupir ; en sprint, glisser ou entrer en couvert' : 'S’accroupir ; en sprint, glisser'],
       [k('Mouse2') + ', ' + k('Mouse0').toLowerCase(), 'Viser, tirer ; au couvert bas sans viser, tir à l’aveugle'],
       [k('KeyX'), 'Coup de crosse, mortel à bout de bras'],
-      ['Vers un mur', 'Se mettre à couvert ; s’en éloigner ou sprinter pour sortir'],
+      X.autoCover
+        ? ['Vers un mur, ' + k('KeyZ'), 'Se mettre à couvert ; s’en éloigner ou sprinter pour sortir']
+        : [k('KeyZ'), 'Se mettre à couvert contre un mur ; encore, s’éloigner ou sprinter pour sortir'],
       [k('KeyF'), 'Ralenti, la moitié de l’adrénaline. Encore ' + k('KeyF') + ' pour le couper'],
       [k('KeyQ'), 'Changer d’épaule'],
       [k('Digit1') + ' à ' + k('Digit4') + ', ' + k('KeyR'), 'Choisir l’arme, recharger'],
@@ -167,6 +171,7 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, preview }) {
     press('[data-tab]', (b) => b.dataset.tab === tab);
     for (const t of ['jeu', 'touches', 'viseur', 'tenue']) $('#t-' + t).hidden = t !== tab;
     press('[data-dive]', (b) => b.dataset.dive === X.dive);
+    press('[data-cov]', (b) => (b.dataset.cov === '1') === X.autoCover);
     press('[data-aim]', (b) => (b.dataset.aim === '1') === X.aimToggle);
     press('[data-plain]', (b) => (b.dataset.plain === '1') === X.plain);
     press('[data-st]', (b) => b.dataset.st === X.cross.st);
@@ -199,6 +204,7 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, preview }) {
           }),
       );
     flag('dive', 'dive', (v) => v);
+    flag('cov', 'autoCover', (v) => v === '1');
     flag('aim', 'aimToggle', (v) => v === '1');
     flag('plain', 'plain', (v) => v === '1');
     document.querySelectorAll('[data-st]').forEach((b) => (b.onclick = () => ((X.cross.st = b.dataset.st), saveCross())));

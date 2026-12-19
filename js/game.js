@@ -203,7 +203,7 @@ let M0 = false,
   started = false,
   scoped = false;
 // Les touches arrivent ici déjà traduites : le jeu ne connaît que les noms d'origine (voir prefs.js)
-const ACT = new Set(['Space', 'Tab', 'ShiftLeft', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyF', 'KeyC', 'KeyR', 'KeyQ', 'KeyX', 'KeyT', 'KeyV', 'KeyG', 'Digit1', 'Digit2', 'Digit3', 'Digit4']); // prettier-ignore
+const ACT = new Set(['Space', 'Tab', 'ShiftLeft', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyF', 'KeyC', 'KeyR', 'KeyQ', 'KeyX', 'KeyZ', 'KeyT', 'KeyV', 'KeyG', 'Digit1', 'Digit2', 'Digit3', 'Digit4']); // prettier-ignore
 function press(c, again) {
   if (c === 'Tab') {
     if (NET.on) tabHeld = true;
@@ -706,7 +706,7 @@ function player(dt, pd) {
       move(P, pd);
       if (P.t > ROLL) {
         setH(1.8);
-        P.stick = 0.25; // une roulade qui finit contre un couvert s'y accroche
+        if (X.autoCover) P.stick = 0.25; // une roulade qui finit contre un couvert s'y accroche
         go('move');
       }
       return;
@@ -901,7 +901,7 @@ function player(dt, pd) {
     if (P.g && sprint && hs > 5) {
       P.dd = dir;
       const q = ray({ x: P.p.x, y: P.p.y + 0.6, z: P.p.z }, { x: dir.x, y: 0, z: dir.z }, C.coverReach + R);
-      P.slideTo = q.box && q.box.t !== 'beam' && q.box.y2 - P.p.y > 0.85 ? q.box : null;
+      P.slideTo = X.autoCover && q.box && q.box.t !== 'beam' && q.box.y2 - P.p.y > 0.85 ? q.box : null;
       P.v.x = dir.x * C.slideSpeed;
       P.v.z = dir.z * C.slideSpeed;
       go('slide');
@@ -915,15 +915,29 @@ function player(dt, pd) {
   P.duck = Math.max(0, (P.duck || 0) - dt * 1.1);
   if (sprint && P.crouch && free(P.p.x, P.p.y, P.p.z, 1.8)) P.crouch = false;
   // Couvert : on s'y accroche en poussant vers la paroi (ou accroupi contre elle), on le quitte en s'en éloignant ou en sprintant.
+  // Couvert automatique coupé dans les options : seule la touche dédiée accroche.
   let c = null;
-  if (P.g && hs < 9) {
+  P.noCov = Math.max(0, (P.noCov || 0) - dt);
+  if (hit.has('KeyZ')) {
+    if (P.inCov) P.noCov = 0.4;
+    else {
+      P.stick = 0.25;
+      P.noCov = 0;
+    }
+  }
+  if (P.g && hs < 9 && !P.noCov) {
     const q = coverAt(P.p, P.inCov ? 0.55 : P.stick > 0 ? 0.6 : 0.42);
     if (q) {
       const wn = w.x * q.n.x + w.z * q.n.z;
       P.pushT = wl && wn < -0.6 ? (P.pushT || 0) + dt : 0;
       P.awayT = wl && wn > 0.45 ? (P.awayT || 0) + dt : 0;
       const along = sprint && wn > -0.5;
-      if (P.inCov ? P.awayT < 0.07 && !along : !along && (P.stick > 0 || P.pushT > (q.low ? 0.03 : 0.1) || P.crouch)) c = q;
+      if (
+        P.inCov
+          ? P.awayT < 0.07 && !along
+          : !along && (P.stick > 0 || (X.autoCover && (P.pushT > (q.low ? 0.03 : 0.1) || P.crouch)))
+      )
+        c = q;
     }
   }
   P.inCov = !!c;
@@ -1069,7 +1083,7 @@ function swap(i) {
 }
 function reload() {
   const w = wpn();
-  if (P.rel > 0 || P.ammo[P.w] >= w.mag) return;
+  if (w.single || P.rel > 0 || P.ammo[P.w] >= w.mag) return;
   P.rel = 1;
   S.reload();
 }
@@ -1176,7 +1190,7 @@ function fire() {
   }
   P.ammo[P.w]--;
   P.cd = (1 / w.rate) * (P.caught ? 1 / C.slow : 1);
-  P.chT = w.chamber && P.ammo[P.w] > 0 ? P.cd : 0;
+  P.chT = w.chamber && (w.single || P.ammo[P.w] > 0) ? P.cd : 0;
   if (w.bolt) P.boltT = 0;
   P.combat = 1.3;
   pm.alt = !pm.alt;
@@ -1822,7 +1836,7 @@ function hitNet(b, s, part, e) {
   }
   if (!b.alive || !NET.fight() || b.away) return Fx.burst(e, 4, '#f0a070', 2);
   const z = ZONE[part],
-    oneTap = s.melee || (part === 'head' && (s.wid !== 'pompe' || s.gone < POMPE_HEAD)),
+    oneTap = s.melee || s.wp.one || (part === 'head' && (s.wid !== 'pompe' || s.gone < POMPE_HEAD)),
     d = oneTap ? 200 : s.dmg * falloff(s.wp, s.gone) * z.k;
   flinch(b.m, s.d, part === 'head' ? 1.3 : 0.8);
   b.flash = 0.07;
@@ -1834,7 +1848,15 @@ function hitNet(b, s, part, e) {
   P.adr = Math.min(100, P.adr + C.adrHit);
   num(
     e,
-    s.melee ? 'Crosse' : oneTap ? 'Tête' : part === 'body' ? Math.round(d) : z.n + ' ' + Math.round(d),
+    s.melee
+      ? 'Crosse'
+      : oneTap
+        ? part === 'head'
+          ? 'Tête'
+          : 'Mortel'
+        : part === 'body'
+          ? Math.round(d)
+          : z.n + ' ' + Math.round(d),
     part === 'head' ? 'crit' : part === 'arm' || part === 'leg' ? 'limb' : '',
   );
   Fx.burst(e, 7, part === 'head' ? '#fff0c8' : '#f0a070', 2.2);
@@ -1845,7 +1867,7 @@ function hitNet(b, s, part, e) {
 function hitBot(b, s, part, e) {
   if (!b.alive) return;
   const z = ZONE[part],
-    oneTap = s.melee || (part === 'head' && (s.wid !== 'pompe' || s.gone < POMPE_HEAD)),
+    oneTap = s.melee || s.wp.one || (part === 'head' && (s.wid !== 'pompe' || s.gone < POMPE_HEAD)),
     d = oneTap ? Math.max(100, b.hp) : s.dmg * falloff(s.wp, s.gone) * z.k;
   if (b.hp >= 100) {
     b.t0 = now;
@@ -1866,7 +1888,15 @@ function hitBot(b, s, part, e) {
   P.adr = Math.min(100, P.adr + C.adrHit);
   num(
     e,
-    s.melee ? 'Crosse' : oneTap ? 'Tête' : part === 'body' ? Math.round(d) : z.n + ' ' + Math.round(d),
+    s.melee
+      ? 'Crosse'
+      : oneTap
+        ? part === 'head'
+          ? 'Tête'
+          : 'Mortel'
+        : part === 'body'
+          ? Math.round(d)
+          : z.n + ' ' + Math.round(d),
     part === 'head' ? 'crit' : part === 'arm' || part === 'leg' ? 'limb' : '',
   );
   Fx.burst(e, 7, part === 'head' ? '#fff0c8' : '#f0a070', 2.2);
@@ -2428,6 +2458,7 @@ export function tick(dt) {
       }
     }
     P.cd -= dt;
+    if (w.single && P.cd <= 0) P.ammo[P.w] = 1;
     if (P.chT && P.cd <= 0) {
       P.chT = 0;
       rdyT = 0.16;

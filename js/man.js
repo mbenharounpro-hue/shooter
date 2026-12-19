@@ -87,7 +87,6 @@ export function makeGun(id) {
     b(0, 0.015, -0.34, 0.044, 0.045, 0.34, w);
     b(0, -0.045, 0.02, 0.035, 0.11, 0.05, w).rotation.x = 0.4;
     b(0, 0.015, 0.2, 0.04, 0.1, 0.28, w);
-    b(0, -0.035, -0.12, 0.03, 0.06, 0.09);
     const t = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.026, 0.27, 14), d);
     t.rotation.x = Math.PI / 2;
     t.position.set(0, 0.112, -0.1);

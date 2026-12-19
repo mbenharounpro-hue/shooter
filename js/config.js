@@ -178,9 +178,11 @@ export const WEAPONS = [
     id: 'sniper',
     name: 'Fusil à verrou',
     role: 'Longue distance, 25 m et plus',
-    mag: 5,
+    mag: 1,
+    single: true, // pas de chargeur : une balle à la fois, glissée à la main après chaque tir
     rate: 1.08,
-    dmg: 90,
+    dmg: 100,
+    one: true, // mortel où que la balle touche
     near: 70,
     far: 110,
     min: 0.85,
