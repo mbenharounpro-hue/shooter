@@ -253,12 +253,15 @@ export function poseMan(m, s, dt) {
   if (omni) want = s.aimYaw;
   if (['dive', 'land', 'lroll', 'roll', 'slide', 'vault', 'mantle', 'wheel', 'getup'].includes(mode) && s.dd && !omni)
     want = yawOf(V(s.dd.x, 0, s.dd.z));
-  // roulade vers l'arrière : on garde l'ennemi en face et on roule sur le dos
+  // roulade : de côté et en arrière, ou dès qu'on vise, le corps reste face à l'avant, comme en course
   if (mode === 'roll') {
-    if (m.was !== 'roll') m.back = s.dd.x * -Math.sin(s.aimYaw) + s.dd.z * -Math.cos(s.aimYaw) < -0.5;
-    if (m.back) want = wrap(want + Math.PI);
-    if (m.was !== 'roll') m.fr = m.yaw ?? want;
-    if (tac) want = s.aimYaw;
+    if (m.was !== 'roll') {
+      m.fr = m.yaw ?? want;
+      m.rd = m.was === 'dive'; // sortie de plongeon : le corps est déjà couché, la roulade reprend de là
+      m.rs = Math.abs(wrap(yawOf(V(s.dd.x, 0, s.dd.z)) - s.aimYaw)) > 0.95;
+    }
+    if (tac || m.rs) want = s.aimYaw;
+    if (m.rd && m.was !== 'roll') m.fr = want;
     m.fr += wrap(want - m.fr) * (1 - Math.exp(-20 * dt));
   }
   m.lt = mode === m.was ? (m.lt || 0) + dt : 0; // temps passé dans ce mouvement
@@ -908,7 +911,7 @@ export function poseMan(m, s, dt) {
       legR = V().crossVectors(legF, A).normalize(),
       tuck = Math.sin(Math.PI * u),
       e = sm(Math.min(u, 1 - u) / 0.22);
-    rate = 20;
+    rate = 20 * (0.5 + 0.5 * sm(u / 0.14)); // les jambes se rejoignent avant que le corps parte
     hipF = L.face(rh);
     chF = f.clone();
     look = f.clone().addScaledVector(A, 0.8);
@@ -1015,7 +1018,7 @@ export function poseMan(m, s, dt) {
       r = rgt(m.fr),
       to = V(s.dd.x, 0, s.dd.z), // sens du déplacement : c'est autour de lui que le corps bascule
       ax = V(-to.z, 0, to.x),
-      u = cl(s.prog / 0.9, 0, 1), // relevé un peu avant la fin
+      u = mix(m.rd ? 0.27 : 0, 1, cl(s.prog / 0.9, 0, 1)), // relevé un peu avant la fin
       side = Math.abs(r.dot(to)),
       a = -2 * Math.PI * mix(u, sm(u), 0.45),
       q = new THREE.Quaternion().setFromAxisAngle(ax, a),
@@ -1023,7 +1026,7 @@ export function poseMan(m, s, dt) {
       // hauteur du bassin : plus haut tête en bas, plus bas sur le dos, pour rester au contact du sol sans le traverser
       c = V(0, 0.38 + 0.05 * Math.max(0, -Math.cos(a)) + 0.16 * hi - 0.13 * Math.max(0, Math.sin(a) * D.dot(to)), 0),
       ro = (x, y, z) => r.clone().multiplyScalar(x).addScaledVector(UP, y).addScaledVector(D, z).applyQuaternion(q).add(c);
-    rate = 22;
+    rate = 22 * (0.45 + 0.55 * sm(s.prog / 0.16)); // on se laisse tomber dans la roulade, sans à-coup
     pel = ro(0, -0.18, -0.1);
     pelUp = UP.clone().addScaledVector(D, 0.5).applyQuaternion(q);
     chU = UP.clone()
