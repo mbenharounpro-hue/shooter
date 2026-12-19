@@ -608,7 +608,7 @@ function player(dt, pd) {
       return;
     }
     case 'lroll': {
-      const T = 0.42,
+      const T = LROLL,
         u = cl(P.t / T, 0, 1),
         s = (1.2 / T) * (Math.PI / 2) * Math.sin(Math.PI * u) * P.side;
       setH(0.55);
@@ -987,6 +987,7 @@ const axis = (d, b) => {
       ? { x: Math.sign(d.x), z: 0 }
       : { x: 0, z: Math.sign(d.z) };
 };
+const LROLL = 0.5; // durée de la roulade allongée
 const stName = () => (P.st === 'move' && !P.g && P.coy < 0.02 ? 'air' : P.st);
 
 // ---------- armes et balles ----------
@@ -2250,7 +2251,7 @@ function pose(pd) {
         : mode === 'roll'
           ? P.t / 0.55
           : mode === 'lroll'
-            ? P.t / 0.42
+            ? P.t / LROLL
             : mode === 'getup'
               ? P.t / C.getup
               : 0,
