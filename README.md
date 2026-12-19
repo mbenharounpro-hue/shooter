@@ -49,6 +49,10 @@ Dans **Settings → Pages**, choisis **Deploy from a branch**, branche `main`, d
 - Pas d'anti-triche : c'est l'ordinateur du tireur qui décide si la balle touche.
 - Three.js et Jolt sont chargés depuis jsDelivr.
 
+## Équipement
+
+Un pistolet à la cuisse et deux armes longues au choix, visibles sur le personnage. Au pistolet, la dernière arme longue reste dans la main gauche.
+
 ## Pièces et caisses
 
 Chaque élimination rapporte des pièces, plus en ligne, dans la tête, en pleine figure ou en série. 150 pièces ouvrent une caisse : une finition d'arme, purement visuelle. Rien ne s'achète avec de l'argent, et tout est gardé dans le navigateur.

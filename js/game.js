@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { C, DEF, NETDEF, TUNE, WEAPONS, PRESETS, POMPE_HEAD, ZONE, falloff } from './config.js';
+import { C, DEF, NETDEF, TUNE, WEAPONS, PRESETS, POMPE_HEAD, ZONE, falloff, kitOk } from './config.js';
 import {
   B,
   R,
@@ -22,7 +22,23 @@ import {
   sideNormal,
   setWorld,
 } from './level.js';
-import { makeMan, setGun, poseMan, hitSpheres, raySpheres, flinch, V, wrap, cl, mix, sm, fwd, rgt } from './man.js';
+import {
+  makeMan,
+  setGun,
+  setKit,
+  drawTime,
+  poseMan,
+  hitSpheres,
+  raySpheres,
+  flinch,
+  V,
+  wrap,
+  cl,
+  mix,
+  sm,
+  fwd,
+  rgt,
+} from './man.js';
 import * as W from './world.js';
 import * as Ph from './physics.js';
 import * as Fx from './fx.js';
@@ -136,6 +152,8 @@ const P = {
   dd: { x: 0, z: -1 },
   ammo: WEAPONS.map((w) => w.mag),
   w: 0,
+  kit: [0, 1, 2], // pistolet et deux armes longues
+  lw: 1, // dernière arme longue en main
   rel: 0,
   cd: 0,
   combat: 0,
@@ -164,9 +182,27 @@ function wear() {
   if (pm) {
     Ph.unrag(pm);
     trash(pm);
+  } else {
+    P.kit = STASH.kit();
+    P.lw = P.kit[1];
   }
   P.m = pm = makeMan(scene, { accent: '#19c3e6', ...SKINS[X.skin] });
   pm.fins = STASH.fins();
+  setKit(pm, P.kit, P.lw);
+  setGun(pm, WEAPONS[P.w]);
+}
+// équipement choisi dans les options : tout de suite hors combat, sinon au prochain retour en jeu
+function takeKit(now) {
+  const k = STASH.kit();
+  if (String(k) === String(P.kit)) return;
+  if (!now && NET.live && P.st !== 'dead') return feed('Nouvel équipement au prochain retour en jeu');
+  P.kit = k;
+  if (!k.includes(P.lw)) P.lw = k[1];
+  if (!k.includes(P.w)) {
+    P.w = P.lw;
+    P.rel = P.chT = 0;
+  }
+  setKit(pm, k, P.lw);
   setGun(pm, WEAPONS[P.w]);
 }
 const trash = (m) => {
@@ -259,10 +295,12 @@ const STASH = createStash({
   snap: snapGun,
   onEquip() {
     pm.fins = STASH.fins();
-    if (showGun && !started) P.w = STASH.weapon();
+    if (showGun && !started && P.kit.includes(STASH.weapon())) P.w = STASH.weapon();
+    setKit(pm, P.kit, P.lw);
     setGun(pm, WEAPONS[P.w]);
     NET.setSkin();
   },
+  onKit: () => takeKit(),
 });
 const say = (t) => t.replace(/\{(\w+)\}/g, (_, c) => X.key(c)); // consignes : touche réelle du joueur
 let showMe = false,
@@ -297,7 +335,7 @@ let M0 = false,
   started = false,
   scoped = false;
 // Les touches arrivent ici déjà traduites : le jeu ne connaît que les noms d'origine (voir prefs.js)
-const ACT = new Set(['Space', 'Tab', 'ShiftLeft', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyF', 'KeyC', 'KeyR', 'KeyQ', 'KeyX', 'KeyZ', 'KeyT', 'KeyV', 'KeyG', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'WheelUp', 'WheelDown']); // prettier-ignore
+const ACT = new Set(['Space', 'Tab', 'ShiftLeft', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyF', 'KeyC', 'KeyR', 'KeyQ', 'KeyX', 'KeyZ', 'KeyT', 'KeyV', 'KeyG', 'Digit1', 'Digit2', 'Digit3', 'WheelUp', 'WheelDown']); // prettier-ignore
 function press(c, again) {
   if (c === 'Tab') {
     if (NET.on) tabHeld = true;
@@ -310,7 +348,7 @@ function press(c, again) {
     M0 = M0p = true;
   } else if (c === 'Mouse2') M2 = X.aimToggle ? !M2 : true;
   else if (c === 'WheelDown' || c === 'WheelUp') {
-    if (!again) swap((P.w + (c === 'WheelDown' ? 1 : WEAPONS.length - 1)) % WEAPONS.length);
+    if (!again) swap(P.kit[(P.kit.indexOf(P.w) + (c === 'WheelDown' ? 1 : 2)) % 3]);
   } else {
     if (!again) hit.add(c);
     K[c] = true;
@@ -598,7 +636,40 @@ function lift(o, dir) {
     vault = b.t !== 'stair' && o.rel < 1.35 && (dir.x ? b.x2 - b.x1 : b.z2 - b.z1) < 1.4,
     sp = Math.max(hsp(), vault ? 6.8 : 3.5);
   P.dd = dir;
-  if (vault) return leap(o, dir, sp);
+  const quick = K.ShiftLeft;
+  if (vault) return leap(o, dir, quick ? Math.max(sp * 1.12, C.sprint * 1.12) : sp, quick);
+  /* Montée rapide, Maj maintenu : une seule main, le corps bascule et finit à plat ventre sur le rebord, prêt à tirer.
+     Il faut la place de s'allonger, sinon montée normale. */
+  const deep = dir.x ? b.x2 - b.x1 : b.z2 - b.z1,
+    in_ = o.d + 0.62;
+  if (
+    quick &&
+    b.t !== 'stair' &&
+    o.rel > (P.g ? 0.95 : 0.5) &&
+    deep > 1.25 &&
+    free(P.p.x + dir.x * in_, o.y + 0.03, P.p.z + dir.z * in_, 0.6)
+  ) {
+    P.lift = {
+      fast: true,
+      y0: P.p.y,
+      y1: o.y + 0.02,
+      T: 0.2 + 0.1 * o.rel,
+      sp: cl(sp * 0.6, 3.4, 5.2),
+      rel: o.rel,
+      plant: { x: P.p.x + dir.x * (o.d + 0.05), y: o.y, z: P.p.z + dir.z * (o.d + 0.05) },
+      go: in_,
+      b,
+    };
+    P.style = 1;
+    P.styleN = 'montée rapide';
+    P.side = 1;
+    P.v.x = P.v.y = P.v.z = 0;
+    P.crouch = P.inCov = false;
+    go('mantle');
+    S.cloth();
+    S.woosh();
+    return;
+  }
   // plus c'est haut, plus c'est long : 0,34 s pour une marche, 0,6 s pour un rebord à bout de bras
   P.lift = {
     y0: P.p.y,
@@ -620,17 +691,18 @@ function lift(o, dir) {
 /* Franchissement au vol : une seule courbe, sans arrêt au pied du muret.
    La vitesse au sol ne change pas, le corps monte avant la face, culmine au milieu et retombe avec la vraie gravité.
    Les pieds étant repliés, le point bas du personnage peut passer un peu sous l'arête. */
-function leap(o, dir, sp) {
+function leap(o, dir, sp, fast) {
   const b = o.b,
     w = dir.x ? b.x2 - b.x1 : b.z2 - b.z1,
     to = Math.max(0.02, o.d - 0.12),
-    tF = Math.max(0.12, to / sp), // face avant
+    tF = Math.max(fast ? 0.08 : 0.12, to / sp), // face avant
     tM = tF + (w / 2 + 0.12) / sp, // sommet
     tB = tF + (w + 0.45) / sp, // dégagé
     fall = Math.sqrt((2 * Math.max(0.3, o.y - P.p.y)) / C.gravity);
   P.lift = {
     b,
     sp,
+    fast,
     s0: to / tF,
     tF,
     tM,
@@ -642,7 +714,7 @@ function leap(o, dir, sp) {
     plant: { x: P.p.x + dir.x * (o.d + Math.min(0.3, w * 0.45)), y: b.y2, z: P.p.z + dir.z * (o.d + Math.min(0.3, w * 0.45)) },
   };
   P.style = 1;
-  P.styleN = 'franchissement';
+  P.styleN = fast ? 'speed vault' : 'franchissement';
   P.side = 1;
   P.skip = b;
   P.crouch = P.inCov = false;
@@ -742,7 +814,14 @@ function player(dt, pd) {
       P.combat = 0.2;
     }
   }
-  for (let i = 0; i < WEAPONS.length; i++) if (hit.has('Digit' + (i + 1))) swap(i);
+  for (let i = 0; i < WEAPONS.length; i++)
+    if (hit.has('Digit' + (i + 1))) {
+      if (TEST && !window.__KIT) {
+        // bancs d'essai : la touche désigne l'arme elle-même
+        if (!P.kit.includes(i)) setKit(pm, (P.kit = kitOk([0, i, P.kit[1]])), P.lw);
+        swap(i);
+      } else if (P.kit[i] != null) swap(P.kit[i]);
+    }
   if (hit.has('KeyR')) reload();
   // appui gauche / droite gardé un court instant, pour enchaîner les roulades au sol
   P.lrQT = (P.lrQT || 0) - dt;
@@ -811,7 +890,7 @@ function player(dt, pd) {
       P.over = { s, near };
       P.skip = o.b;
     }
-    P.g = false;
+    P.g = P.belly = false;
     P.top = P.p.y;
     P.crouch = false;
     P.vs = 0;
@@ -916,7 +995,12 @@ function player(dt, pd) {
         Fx.dust(P.p, 3, 0.6);
         return;
       }
-      if (jump || !K.Space) go('getup');
+      if (K.Space) P.belly = false;
+      if (jump || (P.belly ? crouch || (wl && P.t > 0.14) : !K.Space)) {
+        P.upT = C.getup * (P.belly ? 0.6 : 1); // sorti d'une montée rapide, il est déjà en appui
+        P.belly = false;
+        go('getup');
+      }
       return;
     }
     case 'lroll': {
@@ -941,7 +1025,7 @@ function player(dt, pd) {
       return;
     }
     case 'getup': {
-      const k = cl(P.t / C.getup, 0, 1);
+      const k = cl(P.t / (P.upT || C.getup), 0, 1);
       setH(k > 0.5 ? 1.8 : 1.05);
       const a = 2.2 * k;
       const q = 1 - Math.exp(-6 * pd); // garde l'élan restant de la glissade
@@ -989,7 +1073,7 @@ function player(dt, pd) {
         P.g = false;
         P.coy = 0;
         setH(STAND);
-        flow(0.25);
+        flow(L.fast ? 0.45 : 0.25);
         P.leapT = L.st > 0.12 ? null : t; // la réception continue le même geste jusqu'au sol
         go('move');
       }
@@ -1026,19 +1110,33 @@ function player(dt, pd) {
     case 'mantle': {
       const L = P.lift,
         k = Math.min(1, P.t / L.T);
-      setH(1.05);
-      P.p.y = Math.max(P.p.y, mix(L.y0, L.y1, sm((k - 0.06) / 0.62)));
-      if (k > 0.6) {
-        const q = (L.go / (0.4 * L.T)) * pd,
+      const k0 = L.fast ? 0.42 : 0.6;
+      setH(L.fast ? 0.55 : 1.05);
+      P.p.y = Math.max(P.p.y, mix(L.y0, L.y1, sm((k - 0.04) / (L.fast ? 0.5 : 0.64))));
+      if (k > k0) {
+        const q = (L.go / ((1 - k0) * L.T)) * pd,
           nx = P.p.x + P.dd.x * q,
           nz = P.p.z + P.dd.z * q;
-        if (free(nx, P.p.y, nz, 1.05)) {
+        if (free(nx, P.p.y, nz, L.fast ? 0.55 : 1.05)) {
           P.p.x = nx;
           P.p.z = nz;
         }
       }
       if (k >= 1) {
         P.p.y = Math.max(P.p.y, L.y1);
+        if (L.fast) {
+          // à plat ventre, avec un reste d'élan ; il se relève dès qu'on avance
+          P.v.x = P.dd.x * L.sp;
+          P.v.z = P.dd.z * L.sp;
+          P.v.y = 0;
+          P.g = true;
+          P.belly = true;
+          P.lrQ = 0;
+          flow(0.2);
+          go('land');
+          S.slide();
+          return;
+        }
         const a = wl ? L.sp * 0.7 : 0.8;
         P.v.x = P.dd.x * a;
         P.v.z = P.dd.z * a;
@@ -1117,6 +1215,14 @@ function player(dt, pd) {
       P.topT = top ? (P.topT || 0) + pd : 0;
       P.canTop = !!top;
       // en haut du mur : sauter, ou pousser vers lui, fait passer par-dessus sans quitter le sens de la course
+      if (top && crouch && top.b.t !== 'stair') {
+        const q = K.ShiftLeft;
+        K.ShiftLeft = true;
+        P.canTop = false;
+        lift(top, { x: -n.x, z: -n.z });
+        K.ShiftLeft = q;
+        return;
+      }
       if (top && ((jump && into > -0.35) || (into > 0.3 && P.topT > (into > 0.75 ? 0.06 : 0.2)))) {
         if (top.b.t !== 'stair' && wheel(top, n, { x: tx, z: tz }, w, wl)) return;
         P.canTop = false;
@@ -1455,12 +1561,14 @@ function swap(i) {
   if (i === P.w) return;
   // changer d'arme ne fait pas sauter le temps de chambrage : il reprend au retour
   P.wait[P.w] = P.chT ? Math.max(0, P.cd) : 0;
+  const T = drawTime(WEAPONS[i], wpn(), WEAPONS[P.lw]);
+  if (!WEAPONS[i].short) P.lw = i;
   P.w = i;
   P.rel = 0;
-  P.cd = WEAPONS[i].draw + (P.wait[i] || 0);
+  P.cd = T + (P.wait[i] || 0);
   P.chT = P.wait[i] ? P.cd : 0;
   feed(WEAPONS[i].name + ' · ' + WEAPONS[i].role);
-  setGun(pm, WEAPONS[i]);
+  setGun(pm, WEAPONS[i], undefined, T);
   S.reload();
 }
 function reload() {
@@ -2056,6 +2164,7 @@ function addBot(zone, i, at, fixed) {
     dd: { x: 1, z: 0 },
     cyc: 0,
   };
+  setKit(b.m, [0, 1, 2], 1);
   setGun(b.m, b.w);
   bots.push(b);
   return b;
@@ -2841,10 +2950,11 @@ function pose(pd) {
             : mode === 'lroll'
               ? P.t / LROLL
               : mode === 'getup'
-                ? P.t / C.getup
+                ? P.t / (P.upT || C.getup)
                 : 0,
     plant: P.lift?.plant,
     rel: P.lift?.rel,
+    fast: !!P.lift?.fast && (mode === 'vault' || mode === 'mantle'),
     g: P.g,
     cover: P.cover,
     cs: P.cs,
@@ -3103,7 +3213,11 @@ function hud(dt) {
   $('#ad').classList.toggle('rdy', P.adr >= C.costDive);
   put('#ammo b', P.rel > 0 ? '··' : String(P.ammo[P.w]));
   put('#ammo span', w.name + (P.rel > 0 ? ' · recharge' : ''));
-  document.querySelectorAll('#slots i').forEach((e, i) => (e.className = i === P.w ? 'a' : ''));
+  document.querySelectorAll('#slots i').forEach((e, i) => {
+    const q = WEAPONS[P.kit[i]];
+    e.className = P.kit[i] === P.w ? 'a' : '';
+    if (e.textContent !== q.tag) e.textContent = q.tag;
+  });
   const cr = $('#cross'),
     gap =
       X.cross.gap +
@@ -3187,9 +3301,11 @@ function hud(dt) {
               : !P.g && P.st === 'move' && P.v.y < -8.5
                 ? X.key('KeyV') + ' juste avant le sol : roulade'
                 : P.st === 'wallrun' && P.canTop
-                  ? X.key('KeyE') + ' ou vers le mur : passer par-dessus'
+                  ? X.key('KeyE') + ' : passer par-dessus · ' + X.key('KeyC') + ' : monter à plat ventre'
                   : P.st === 'land'
-                    ? 'Au sol · roule de côté ou relâche ' + X.key('Space')
+                    ? P.belly
+                      ? 'À plat ventre · avance pour te relever'
+                      : 'Au sol · roule de côté ou relâche ' + X.key('Space')
                     : P.blind
                       ? 'Tir à l’aveugle'
                       : P.cover
@@ -3294,6 +3410,7 @@ const heard = (p, fn) => {
 const watching = () => (NET.live && P.st === 'dead' && (P.out || (NET.M.mode === 'elim' && P.t > 1.8)) ? NET.spectate() : null);
 function netSpawn() {
   P.out = false;
+  takeKit(true);
   tp(NET.spawnAt());
   P.hp = 100;
   P.inv = 2.5;
@@ -3477,7 +3594,7 @@ const NET = createNet({
     delBots('parti');
   },
   // side : 0 au hub, 1 allié, 2 adversaire. La tenue reste visible, la couleur d'équipe passe devant.
-  dress(b, sk, side, w, fins) {
+  dress(b, sk, side, w, fins, kit, lw) {
     const look = sk + ':' + side + ':' + X.plain;
     if (b.look !== look && b.alive) {
       b.look = look;
@@ -3503,9 +3620,15 @@ const NET = createNet({
       trash(old);
       b.wi = -1;
     }
-    if (b.wi !== w || b.fk !== fins) {
+    const kk = kit + ':' + lw;
+    if (b.wi !== w || b.fk !== fins || b.kk !== kk) {
+      const from = WEAPONS[b.wi],
+        T = from && b.wi !== w && b.alive ? drawTime(WEAPONS[w], from, WEAPONS[b.lw]) : 0;
       b.m.fins = b.fk = fins;
-      setGun(b.m, WEAPONS[(b.wi = w)]);
+      if (b.wi === w || !from || !kit.includes(b.wi)) setKit(b.m, kit, lw);
+      b.kk = kk;
+      b.lw = lw;
+      setGun(b.m, WEAPONS[(b.wi = w)], undefined, T);
     }
   },
   fall(b, out) {
@@ -3845,6 +3968,13 @@ if (TEST)
         return pm;
       },
       seq: () => seq,
+      kit(k) {
+        P.kit = kitOk(k);
+        P.lw = P.kit[1];
+        P.w = 0;
+        setKit(pm, P.kit, P.lw);
+        setGun(pm, WEAPONS[0]);
+      },
       NET,
       LOB,
     },

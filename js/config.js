@@ -123,6 +123,7 @@ export const WEAPONS = [
   {
     id: 'pistolet',
     name: 'Pistolet 9 mm',
+    tag: 'Pistolet',
     role: 'Mobile et précis, 0 à 15 m',
     mag: 17,
     rate: 6.6,
@@ -135,7 +136,7 @@ export const WEAPONS = [
     move: 0.0012,
     stunt: 0.006,
     walk: 4.3,
-    draw: 0.15,
+    draw: 0.24,
     kick: 0.0085,
     pellets: 1,
     speed: 350,
@@ -146,6 +147,7 @@ export const WEAPONS = [
   {
     id: 'fusil',
     name: 'Fusil d’assaut',
+    tag: 'Assaut',
     role: 'Polyvalent, 12 à 50 m',
     mag: 30,
     rate: 9,
@@ -158,7 +160,7 @@ export const WEAPONS = [
     move: 0.0032,
     stunt: 0.02,
     walk: 3.2,
-    draw: 0.38,
+    draw: 0.34,
     kick: 0.0085,
     pellets: 1,
     speed: 460,
@@ -169,6 +171,7 @@ export const WEAPONS = [
     id: 'pompe',
     chamber: true, // une cartouche à remonter entre deux tirs
     name: 'Fusil à pompe',
+    tag: 'Pompe',
     role: 'Contact, 0 à 8 m',
     mag: 7,
     rate: 1.45,
@@ -191,6 +194,7 @@ export const WEAPONS = [
   {
     id: 'sniper',
     name: 'Fusil à verrou',
+    tag: 'Verrou',
     role: 'Longue distance, 25 m et plus',
     mag: 1,
     single: true, // pas de chargeur : une balle à la fois, glissée à la main après chaque tir
@@ -205,7 +209,7 @@ export const WEAPONS = [
     move: 0.009,
     stunt: 0.018,
     walk: 2.3,
-    draw: 0.5,
+    draw: 0.44,
     kick: 0.03,
     pellets: 1,
     speed: 760,
@@ -216,6 +220,13 @@ export const WEAPONS = [
     scope: 17,
   },
 ];
+// Équipement : toujours le pistolet, plus deux armes longues différentes
+export const LONGS = WEAPONS.map((w, i) => i).filter((i) => !WEAPONS[i].short);
+export const kitOk = (k) => {
+  const a = LONGS.includes(k?.[1]) ? k[1] : LONGS[0],
+    b = LONGS.includes(k?.[2]) && k[2] !== a ? k[2] : LONGS.find((i) => i !== a);
+  return [0, a, b];
+};
 export const falloff = (w, d) => (d <= w.near ? 1 : d >= w.far ? w.min : 1 + ((w.min - 1) * (d - w.near)) / (w.far - w.near));
 // Dégâts par zone : 3 balles au torse ou au ventre, 4 dans un bras ou une jambe (pistolet et fusil, à portée pleine).
 // slow : ralentit la cible, shake : dérègle sa visée (durées en secondes).

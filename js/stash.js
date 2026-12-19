@@ -1,6 +1,6 @@
 /* Pièces, combo, caisses et inventaire de finitions d'armes.
    Les pièces se gagnent en jouant, jamais avec de l'argent. Rien ici ne change une partie : c'est de l'apparence. */
-import { WEAPONS } from './config.js';
+import { WEAPONS, LONGS, kitOk } from './config.js';
 import { FINISH, RARITY } from './guns.js';
 export const PRICE = 150,
   COMBO = 7; // secondes pour enchaîner
@@ -13,7 +13,7 @@ const el = (t, c, x) => {
   if (x != null) e.textContent = x;
   return e;
 };
-export function createStash({ store, $, S, feed, onEquip, snap }) {
+export function createStash({ store, $, S, feed, onEquip, onKit, snap }) {
   const ok = (k) => /^[0-3]:\d+$/.test(k) && FINISH[+k.slice(2)]?.r > 0,
     own = new Set((Array.isArray(store.get('inv', [])) ? store.get('inv', []) : []).filter(ok));
   let coins = Math.max(0, Math.floor(+store.get('coins', PRICE)) || 0), // la première caisse est offerte
@@ -21,6 +21,7 @@ export function createStash({ store, $, S, feed, onEquip, snap }) {
       const f = store.get('eq', [])?.[w] | 0;
       return own.has(w + ':' + f) ? f : 0;
     }),
+    kit = kitOk(store.get('kit', [0, 1, 2])),
     tabW = 1,
     rolling = null,
     comboN = 0,
@@ -30,7 +31,7 @@ export function createStash({ store, $, S, feed, onEquip, snap }) {
       store.set('inv', [...own]);
       store.set('eq', eq);
     },
-    Z = { fins: () => eq, weapon: () => tabW };
+    Z = { fins: () => eq, weapon: () => tabW, kit: () => kit };
 
   // ---------- gagner ----------
   /* Un combo, c'est enchaîner les éliminations avant la fin du chrono. Il multiplie les pièces, jamais la puissance. */
@@ -160,6 +161,31 @@ export function createStash({ store, $, S, feed, onEquip, snap }) {
         ? 'Encore ' + fr(PRICE - coins) + ' pièces : elles se gagnent à chaque élimination.'
         : 'Chances : ' + [1, 2, 3, 4].map((r) => RARITY[r].n.toLowerCase() + ' ' + RARITY[r].odds + ' %').join(', ') + '. Un doublon est remboursé en pièces.'; // prettier-ignore
     if ($('#t-armes').hidden) return;
+    // armes portées : choisir une arme déjà prise à l'autre place échange les deux
+    for (const n of [1, 2]) {
+      const row = $('#kit' + n);
+      row.textContent = '';
+      for (const i of LONGS) {
+        const q = el('button', 'kit'),
+          m = el('img');
+        m.alt = '';
+        snap(i, eq[i], (u) => (m.src = u));
+        q.append(m, el('b', '', WEAPONS[i].name), el('small', '', WEAPONS[i].role));
+        q.setAttribute('aria-pressed', kit[n] === i);
+        q.onclick = () => {
+          const k = [...kit];
+          if (k[3 - n] === i) k[3 - n] = k[n];
+          k[n] = i;
+          kit = kitOk(k);
+          store.set('kit', kit);
+          tabW = i;
+          draw();
+          onKit();
+          onEquip();
+        };
+        row.append(q);
+      }
+    }
     const tabs = $('#gtabs');
     tabs.textContent = '';
     WEAPONS.forEach((w, i) => {

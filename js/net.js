@@ -7,7 +7,7 @@
      le match et tient équipes, manches et scores ; s'il part, le suivant reprend l'état.
    - Étapes : hub -> (tour de la carte) -> count -> play -> end -> over -> hub.
    Les données reçues viennent d'autres joueurs : elles sont vérifiées et bornées avant usage. */
-import { WEAPONS } from './config.js';
+import { WEAPONS, kitOk } from './config.js';
 import { MAPS, FORMATS, buildMap } from './maps.js';
 import { los } from './level.js';
 import { SKINS } from './prefs.js';
@@ -344,7 +344,8 @@ export function createNet(g) {
       (P.inv > 0 && N.live ? 1024 : 0) |
       (g.scoped() ? 2048 : 0) |
       (P.melT < 1 ? 4096 : 0) |
-      (q.tuck ? 8192 : 0);
+      (q.tuck ? 8192 : 0) |
+      (q.fast ? 16384 : 0);
     return [
       Math.round(performance.now()),
       r3(P.p.x),
@@ -380,10 +381,11 @@ export function createNet(g) {
       c ? r2(c.lo) : 0,
       r2(P.t),
       r3(g.body()),
+      P.kit[1] * 100 + P.kit[2] * 10 + P.lw,
     ];
   };
   const dec = (a) => {
-    if (!Array.isArray(a) || a.length < 34 || !a.every(Number.isFinite)) return null;
+    if (!Array.isArray(a) || a.length < 35 || !a.every(Number.isFinite)) return null;
     const f = a[10];
     return {
       t: a[0],
@@ -410,6 +412,7 @@ export function createNet(g) {
       scoped: !!(f & 2048),
       mel: !!(f & 4096),
       tuck: f & 8192 ? 0.45 : 0,
+      fast: !!(f & 16384),
       hp: num(a[11], 0, 100),
       w: WEAPONS[a[12]] ? a[12] : 0,
       h: num(a[13], 0.4, 1.9, 1.8),
@@ -433,6 +436,7 @@ export function createNet(g) {
       lo: num(a[31], 0, 60),
       st: num(a[32], 0, 99),
       by: wrap(a[33]),
+      kt: num(a[34], 0, 999),
     };
   };
   const push = (L, n, a) => {
@@ -634,7 +638,13 @@ export function createNet(g) {
     b.scoped = q.scoped;
     if (q.mel && !b.mel) g.swung(b);
     b.mel = q.mel;
-    g.dress(b, r.sk || 0, !N.live ? 0 : b.team === N.team ? 1 : 2, q.w, r.gs);
+    // équipement annoncé : deux armes longues différentes, sinon l'équipement de base
+    if (r.kt !== q.kt) {
+      r.kt = q.kt;
+      r.kit = kitOk([0, Math.floor(q.kt / 100), Math.floor(q.kt / 10) % 10]);
+    }
+    const lw = r.kit.includes(q.kt % 10) && q.kt % 10 ? q.kt % 10 : r.kit[1];
+    g.dress(b, r.sk || 0, !N.live ? 0 : b.team === N.team ? 1 : 2, r.kit.includes(q.w) ? q.w : 0, r.gs, r.kit, lw);
     const dead = q.mode === 'dead';
     if (dead && b.alive) g.fall(b, q.out);
     else if (!dead && !b.alive && !(b.diedT > t - 400)) g.rise(b);
@@ -660,6 +670,7 @@ export function createNet(g) {
       plant: { x: q.px, y: q.py, z: q.pz },
       rel: q.lr,
       tuck: q.mode === 'air' ? q.tuck : 0,
+      fast: q.fast,
       tip: q.mode === 'dive' && q.near ? 1 - num(q.st / 0.24, 0, 1) : 0,
       cover: q.cov ? { low: q.low, n: { x: q.nx, z: q.nz }, d: q.d, top: q.top, hi: q.hi, lo: q.lo, tx: -q.nz, tz: q.nx } : null,
     };

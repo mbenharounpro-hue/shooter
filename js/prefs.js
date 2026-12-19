@@ -33,9 +33,8 @@ export const ACTS = [
   ['KeyX', 'Coup de crosse'],
   ['KeyR', 'Recharger'],
   ['Digit1', 'Pistolet'],
-  ['Digit2', 'Fusil d’assaut'],
-  ['Digit3', 'Fusil à pompe'],
-  ['Digit4', 'Fusil à verrou'],
+  ['Digit2', 'Arme longue 1'],
+  ['Digit3', 'Arme longue 2'],
   ['WheelDown', 'Arme suivante'],
   ['WheelUp', 'Arme précédente'],
   ['KeyT', 'Lancer l’exercice'],
@@ -215,16 +214,24 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, preview }) {
       box = $('#help');
     box.textContent = '';
     for (const [a, t] of [
-      [k('KeyW') + k('KeyA') + k('KeyS') + k('KeyD'), 'Se déplacer, ' + k('ShiftLeft') + ' pour sprinter'],
+      [
+        k('KeyW') + k('KeyA') + k('KeyS') + k('KeyD'),
+        'Se déplacer, ' + k('ShiftLeft') + ' pour sprinter et franchir les murets en speed vault',
+      ],
       [
         k('Space'),
         'Shootdodge, par-dessus les couverts bas ; depuis un wallrun, prend de la hauteur. Maintenu : glissade et tir au sol, gauche ou droite pour rouler allongé ; relâché : debout',
       ],
       [k('KeyV'), 'Roulade dans la direction tenue ; juste avant le sol, réception sans perdre de vitesse'],
-      [k('KeyE'), 'Sauter, grimper ; en wallrun, se détacher ; en haut du mur, passer par-dessus en roue'],
+      [
+        k('KeyE'),
+        'Sauter, grimper ; avec ' +
+          k('ShiftLeft') +
+          ', montée rapide à une main qui finit à plat ventre ; en wallrun, se détacher, ou passer par-dessus en haut du mur',
+      ],
       [
         k('KeyC'),
-        'S’accroupir ; en sprint, glisser dans n’importe quelle direction, même en visant ; en l’air, replier les jambes pour passer un obstacle, maintenu jusqu’au sol pour glisser',
+        'S’accroupir ; en sprint, glisser dans n’importe quelle direction, même en visant ; en haut d’un wallrun, monter à plat ventre ; en l’air, replier les jambes pour passer un obstacle, maintenu jusqu’au sol pour glisser',
       ],
       [
         k('Mouse2') + ', ' + k('Mouse0').toLowerCase(),
@@ -236,7 +243,7 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, preview }) {
         : [k('KeyZ'), 'Se mettre à couvert contre un mur ; encore, s’éloigner ou sprinter pour sortir'],
       [k('KeyF'), 'Ralenti, la moitié de l’adrénaline. Encore ' + k('KeyF') + ' pour le couper'],
       [k('KeyQ'), 'Changer d’épaule'],
-      [k('Digit1') + ' à ' + k('Digit4') + ', ' + k('KeyR'), 'Choisir l’arme, recharger'],
+      [k('Digit1') + ' à ' + k('Digit3') + ', ' + k('KeyR'), 'Pistolet, armes longues 1 et 2, recharger'],
       [k('KeyT') + ', ' + k('Tab'), 'Lancer l’exercice, ouvrir les réglages'],
     ])
       box.append(el('dt', { textContent: a }), el('dd', { textContent: t }));
