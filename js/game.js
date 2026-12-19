@@ -48,7 +48,7 @@ import { createLobby } from './lobby.js';
 import { createPrefs, sensRow, SKINS } from './prefs.js';
 import { createStash } from './stash.js';
 import { makeGun } from './guns.js';
-import { showHit } from './body.js';
+import { showHit, warm } from './body.js';
 const $ = (s) => document.querySelector(s),
   S = A.S,
   rnd = (a = 1, b = 0) => b + Math.random() * (a - b),
@@ -2161,7 +2161,12 @@ function breakGlass() {
 // ---------- bots ----------
 const bots = [],
   NAMES = ['Rouge', 'Violet', 'Bleu', 'Jaune', 'Vert'],
-  BCOL = ['#ff4b2b', '#9a5cf0', '#ff7a1a', '#ffb01f', '#f0308a'];
+  BCOL = ['#ff4b2b', '#9a5cf0', '#ff7a1a', '#ffb01f', '#f0308a'],
+  // bots : corps de couleur vive, haut crème, une tenue différente chacun
+  botLook = (i, zone) => {
+    const c = zone === 'couvert' ? '#ff8a1f' : BCOL[i];
+    return { sub: c, shell: '#fff2d8', boot: '#fff2d8', accent: c, o: [3, 1, 2, 0, 3][i] ?? 3, g: [0, 2, 4, 3, 5][i] ?? 0 };
+  };
 function addBot(zone, i, at, fixed) {
   const b = {
     zone,
@@ -2188,7 +2193,7 @@ function addBot(zone, i, at, fixed) {
     cd: 0,
     see: 0,
     fixed,
-    m: makeMan(scene, { shell: zone === 'couvert' ? '#ff8a1f' : BCOL[i], accent: '#fff2d8', sub: '#17406e' }),
+    m: makeMan(scene, botLook(i, zone)),
     sph: [],
     dd: { x: 1, z: 0 },
     cyc: 0,
@@ -3634,14 +3639,15 @@ const NET = createNet({
       b.m = makeMan(
         scene,
         !side
-          ? { ...s, accent: '#19c3e6' }
+          ? s
           : X.plain
-            ? { shell: t, sub: '#17406e', accent: '#fff2d8' }
+            ? { shell: t, sub: tint('#ffffff', 0.88), boot: '#fff2d8', accent: '#fff2d8', o: 3 }
             : {
                 ...s,
-                shell: tint(s.shell, 0.85),
-                sub: tint(s.sub, 0.35),
-                accent: t,
+                shell: tint(s.shell, 0.93),
+                sub: tint(s.sub, 0.87),
+                boot: tint(s.boot, 0.15),
+                accent: tint('#ffffff', 0.35),
                 metal: 0.05,
               },
       );
@@ -3914,6 +3920,7 @@ async function boot() {
     $('#load').textContent = 'Physique Jolt indisponible ici : le jeu marche, sans corps désarticulés.';
   }
   window.ready = true;
+  warm();
   // 3D calculée par le processeur : jouable seulement en léger, autant le dire
   const gl = rd.getContext(),
     inf = gl.getExtension('WEBGL_debug_renderer_info'),

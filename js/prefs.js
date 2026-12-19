@@ -1,18 +1,19 @@
 // Préférences du joueur : touches, viseur, tenue, façon de plonger. Gardées sur cet ordinateur, jamais des avantages de jeu.
-// pat : 1 rayures, 2 écharpe, 3 pois, 4 dégradé
+// sub : corps ; shell : haut ; boot : bottes ; pat : 1 rayures, 2 écharpe, 3 pois, 4 dégradé (en accent)
+// o : 0 sweat à capuche, 1 doudoune, 2 maillot et short, 3 gilet ; g : 1 casque audio, 2 bonnet, 3 casquette, 4 bandeau, 5 crête
 export const SKINS = [
-  { n: 'Aqua', shell: '#2a9df4', sub: '#ffffff' },
-  { n: 'Nuit', shell: '#2b3f9e', sub: '#9fd8ff', pat: 2 },
-  { n: 'Soleil', shell: '#ffc21f', sub: '#ffffff' },
-  { n: 'Berry', shell: '#e0409a', sub: '#ffffff', pat: 3 },
-  { n: 'Menthe', shell: '#4fe0c0', sub: '#0e5f7a' },
-  { n: 'Nuage', shell: '#ffffff', sub: '#8fd6f7' },
-  { n: 'Lime', shell: '#a4e02a', sub: '#ffffff', pat: 2 },
-  { n: 'Chrome', shell: '#dfeaf2', sub: '#1f6fd0', metal: 0.9 },
-  { n: 'Zèbre', shell: '#ffffff', sub: '#26303c', pat: 1 },
-  { n: 'Pastèque', shell: '#3fbf6a', sub: '#ff8fb0', pat: 1 },
-  { n: 'Cosmo', shell: '#5a35d6', sub: '#4fe3ff', pat: 4 },
-  { n: 'Vanille', shell: '#fff1cf', sub: '#b98cff', pat: 3 },
+  { n: 'Aqua', sub: '#2a9df4', shell: '#f1f5f9', boot: '#ffffff', accent: '#19c3e6', o: 0, g: 1 },
+  { n: 'Nuit', sub: '#9fd8ff', shell: '#2b3f9e', boot: '#24347f', accent: '#ffd34d', o: 1, g: 2 },
+  { n: 'Soleil', sub: '#ffc21f', shell: '#f1f5f9', boot: '#ffffff', accent: '#ff7a1a', o: 2, g: 4 },
+  { n: 'Berry', sub: '#ff7cc0', shell: '#fff4fa', boot: '#ffffff', accent: '#e0409a', pat: 3, o: 0, g: 2 },
+  { n: 'Menthe', sub: '#4fe0c0', shell: '#0e5f7a', boot: '#f3fffb', accent: '#c8fff0', o: 3, g: 5 },
+  { n: 'Nuage', sub: '#ffffff', shell: '#8fd6f7', boot: '#ffffff', accent: '#4aa8f0', o: 1, g: 0 },
+  { n: 'Lime', sub: '#a4e02a', shell: '#f1f5f9', boot: '#ffffff', accent: '#3fae12', o: 2, g: 3 },
+  { n: 'Chrome', sub: '#dfeaf2', shell: '#1f6fd0', boot: '#26303c', accent: '#5fe3ff', metal: 0.9, o: 3, g: 1 },
+  { n: 'Zèbre', sub: '#f4f7fa', shell: '#f1f5f9', boot: '#26303c', accent: '#26303c', pat: 1, o: 0, g: 3 },
+  { n: 'Pastèque', sub: '#ff5d78', shell: '#3fbf6a', boot: '#ffffff', accent: '#c9f7b8', pat: 1, o: 2, g: 2 },
+  { n: 'Cosmo', sub: '#4fe3ff', shell: '#5a35d6', boot: '#ffffff', accent: '#ff6ad0', pat: 4, o: 1, g: 1 },
+  { n: 'Vanille', sub: '#fff1cf', shell: '#b98cff', boot: '#fffaf0', accent: '#ffb35c', o: 3, g: 4 },
 ];
 // [code interne (clavier américain), action]
 export const ACTS = [
@@ -387,10 +388,11 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, preview }) {
       save();
     };
     SKINS.forEach((s, i) => {
-      const b = el('button', {}, el('i'), el('i'), el('span', { textContent: s.n }));
+      const b = el('button', {}, el('i'), el('i'), el('i'), el('span', { textContent: s.n }));
       b.dataset.i = i;
       b.children[0].style.background = s.shell;
       b.children[1].style.background = s.sub;
+      b.children[2].style.background = s.accent;
       b.onclick = () => {
         X.skin = i;
         store.set('skin', i);

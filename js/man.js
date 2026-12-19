@@ -31,7 +31,10 @@ function qUF(up, front, out = new THREE.Quaternion()) {
   return out.setFromRotationMatrix(_m.makeBasis(_x, _y, _z));
 }
 // --- personnage : la peau et les zones touchées viennent de la même table (body.js)
-export function makeMan(scene, { shell = '#2f9df0', sub = '#ffffff', accent = '#19c3e6', pat = 0, metal = 0.04 } = {}) {
+export function makeMan(
+  scene,
+  { shell = '#2f9df0', sub = '#ffffff', accent = '#19c3e6', boot = '#ffffff', pat = 0, metal = 0.04, o = 0, g = 0 } = {},
+) {
   const b = {},
     root = new THREE.Group();
   scene.add(root);
@@ -39,7 +42,7 @@ export function makeMan(scene, { shell = '#2f9df0', sub = '#ffffff', accent = '#
     b[n] = new THREE.Bone();
     root.add(b[n]);
   }
-  const A = makeBody(root, b, { shell, sub, accent, pat, metal });
+  const A = makeBody(root, b, { shell, sub, accent, boot, pat, metal, o, g });
   const m = {
     root,
     b,
