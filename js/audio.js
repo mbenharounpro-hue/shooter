@@ -85,9 +85,10 @@ function tone(t, f, f2, g, type = 'sine') {
   o.stop(n + t + 0.02);
 }
 export const S = {
-  duo() {
-    noise(0.16, 2400, 0.7, 0.5, 'bandpass', 700);
-    tone(0.1, 210, 60, 0.5);
+  pistolet() {
+    noise(0.17, 2100, 0.7, 0.62, 'bandpass', 560);
+    tone(0.11, 190, 52, 0.62);
+    noise(0.03, 5200, 2, 0.1, 'bandpass', 3800);
   },
   fusil() {
     noise(0.13, 1900, 0.6, 0.5, 'bandpass', 500);

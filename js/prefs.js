@@ -27,7 +27,7 @@ export const ACTS = [
   ['Mouse2', 'Viser'],
   ['KeyX', 'Coup de crosse'],
   ['KeyR', 'Recharger'],
-  ['Digit1', 'Pistolets'],
+  ['Digit1', 'Pistolet'],
   ['Digit2', 'Fusil d’assaut'],
   ['Digit3', 'Fusil à pompe'],
   ['Digit4', 'Fusil à verrou'],
@@ -211,9 +211,12 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, preview }) {
     for (const [a, t] of [
       [k('KeyW') + k('KeyA') + k('KeyS') + k('KeyD'), 'Se déplacer, ' + k('ShiftLeft') + ' pour sprinter'],
       [k('Space'), 'Shootdodge, par-dessus les couverts bas. Maintenu : glissade et tir au sol ; relâché : debout'],
-      [k('KeyV'), 'Roulade dans la direction tenue ; au sol, gauche ou droite pour rouler allongé'],
-      [k('KeyE'), 'Sauter, grimper, se détacher d’un mur'],
-      [k('KeyC'), X.autoCover ? 'S’accroupir ; en sprint, glisser ou entrer en couvert' : 'S’accroupir ; en sprint, glisser'],
+      [k('KeyV'), 'Roulade dans la direction tenue ; juste avant le sol, réception sans perdre de vitesse'],
+      [k('KeyE'), 'Sauter, grimper ; en wallrun, se détacher, ou passer en roue par-dessus le haut du mur'],
+      [
+        k('KeyC'),
+        'S’accroupir ; en sprint, glisser ; en l’air, replier les jambes pour passer un obstacle, maintenu jusqu’au sol pour glisser',
+      ],
       [k('Mouse2') + ', ' + k('Mouse0').toLowerCase(), 'Viser, tirer ; au couvert bas sans viser, tir à l’aveugle'],
       [k('KeyX'), 'Coup de crosse, mortel à bout de bras'],
       X.autoCover

@@ -172,7 +172,7 @@ export const COURSE = [
     n: 'Wallrun',
     box: [-46, -38, -23, -15, 1.9, 6],
     at: [-42, 2, -17, 0],
-    tip: 'Saute contre le mur vert en sprintant, garde la direction, puis {KeyE} pour te détacher',
+    tip: 'Saute contre le mur vert en sprintant, garde la direction, puis {KeyE} pour te détacher, ou pour basculer par-dessus si le haut est à portée',
   },
   {
     n: 'Walljump',

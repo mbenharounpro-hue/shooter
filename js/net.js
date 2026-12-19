@@ -15,7 +15,22 @@ export const MODES = {
   elim: { n: 'Élimination', d: 'Une vie par manche, premier à 5', target: 5, time: 100 },
   tdm: { n: 'Mêlée par équipe', d: 'Retour en 3 s, premier à 25', target: 25, time: 420 },
 };
-const MD = ['ground', 'cover', 'dive', 'land', 'getup', 'slide', 'roll', 'vault', 'mantle', 'wallrun', 'air', 'dead', 'lroll'],
+const MD = [
+    'ground',
+    'cover',
+    'dive',
+    'land',
+    'getup',
+    'slide',
+    'roll',
+    'vault',
+    'mantle',
+    'wallrun',
+    'air',
+    'dead',
+    'lroll',
+    'wheel',
+  ],
   PARTS = ['arm', 'leg', 'belly', 'body', 'head'],
   DELAY = 110,
   STALE = 6000,
@@ -318,7 +333,8 @@ export function createNet(g) {
       (P.out ? 512 : 0) |
       (P.inv > 0 && N.live ? 1024 : 0) |
       (g.scoped() ? 2048 : 0) |
-      (P.melT < 1 ? 4096 : 0);
+      (P.melT < 1 ? 4096 : 0) |
+      (q.tuck ? 8192 : 0);
     return [
       Math.round(performance.now()),
       r3(P.p.x),
@@ -383,6 +399,7 @@ export function createNet(g) {
       prot: !!(f & 1024),
       scoped: !!(f & 2048),
       mel: !!(f & 4096),
+      tuck: f & 8192 ? 0.45 : 0,
       hp: num(a[11], 0, 100),
       w: WEAPONS[a[12]] ? a[12] : 0,
       h: num(a[13], 0.4, 1.9, 1.8),
@@ -623,11 +640,12 @@ export function createNet(g) {
       g: q.g,
       plant: { x: q.px, y: q.py, z: q.pz },
       rel: q.lr,
+      tuck: q.mode === 'air' ? q.tuck : 0,
       tip: q.mode === 'dive' && q.near ? 1 - num(q.st / 0.24, 0, 1) : 0,
       cover: q.cov ? { low: q.low, n: { x: q.nx, z: q.nz }, d: q.d, top: q.top, hi: q.hi, lo: q.lo, tx: -q.nz, tz: q.nx } : null,
     };
     if (b.s.mode === 'cover' && (!b.s.cover || (!q.nx && !q.nz))) b.s.mode = 'ground';
-    if (b.s.mode === 'wallrun' && !q.nx && !q.nz) b.s.mode = 'air';
+    if (['wallrun', 'wheel'].includes(b.s.mode) && !q.nx && !q.nz) b.s.mode = 'air';
   }
 
   // ---------- hôte ----------
