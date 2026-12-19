@@ -1264,7 +1264,8 @@ function player(dt, pd) {
   } else P.coy -= pd;
   P.stick = Math.max(0, (P.stick || 0) - dt);
   if (jump) {
-    const b = ledge(P.p, dir, P.g ? 1.6 : 2.15);
+    // en courant vers un muret, l'appui un peu en avance franchit au lieu de sauter dessus
+    const b = ledge(P.p, dir, P.g ? 1.6 : 2.15) || (P.g && hs > 3 && ledge(P.p, dir, 1.35, 0.9));
     if (b) return lift(b, axis(dir, b.b));
     if (P.g || P.coy > 0) {
       P.v.y = C.jump;
@@ -1292,14 +1293,17 @@ function player(dt, pd) {
       }
     }
   }
-  if (P.g && sprint && hs > 6 && !P.crouch) {
+  if (P.g && K.ShiftLeft && wl && (hs > 6 || (M2 && hs > 2.5)) && !P.crouch) {
+    // Maj gardé en visant : on franchit aussi, sans lâcher la cible
     const b = ledge(P.p, dir, 1.25, 0.45) || ledge(P.p, dir, 1.25, 0.85); // à pleine vitesse, l'appel se prend plus tôt
     if (b && b.b.t !== 'stair' && (dir.x * dir.x > dir.z * dir.z ? b.b.x2 - b.b.x1 : b.b.z2 - b.b.z1) < 1.4)
       return lift(b, axis(dir, b.b));
   }
-  if (!P.g && iz > 0 && P.v.y < 2.5 && !P.tuck) {
-    const b = ledge(P.p, dir, 2.05);
-    if (b && b.rel > 0.6) return lift(b, axis(dir, b.b));
+  if (!P.g && wl && P.v.y < 2.5 && !P.tuck) {
+    const b = ledge(P.p, dir, 2.05),
+      low = b && b.rel < 1.35 && (dir.x * dir.x > dir.z * dir.z ? b.b.x2 - b.b.x1 : b.b.z2 - b.b.z1) < 1.4;
+    // de côté ou en arrière : on franchit ce qui est bas, on ne grimpe pas sans regarder
+    if (b && b.rel > 0.6 && (iz > 0 || low)) return lift(b, axis(dir, b.b));
   }
   if (!P.g && P.wrCd <= 0 && wl && hs > 4.5 && P.v.y > -7 && P.v.y < 5.5) {
     const d = { x: P.v.x / hs, z: P.v.z / hs };

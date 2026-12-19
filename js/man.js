@@ -308,11 +308,14 @@ export function poseMan(m, s, dt) {
   /* Omni-mouvement : de côté ou en arrière, le buste et l'arme restent vers l'avant, seules les jambes suivent.
      rv : angle entre le déplacement et le regard ; deux seuils pour ne pas hésiter à la limite. */
   const rv =
-    sp > 0.6 || mode === 'slide' ? wrap((mode === 'slide' && s.dd ? yawOf(V(s.dd.x, 0, s.dd.z)) : yawOf(v)) - s.aimYaw) : 0;
-  m.om = (mode === 'ground' || mode === 'slide') && sp > 1 && !s.cover && Math.abs(rv) > (m.om ? 0.7 : 0.95);
+    sp > 0.6 || mode === 'slide'
+      ? wrap((['slide', 'vault'].includes(mode) && s.dd ? yawOf(V(s.dd.x, 0, s.dd.z)) : yawOf(v)) - s.aimYaw)
+      : 0;
+  m.om = ['ground', 'slide', 'vault'].includes(mode) && sp > 1 && !s.cover && Math.abs(rv) > (m.om ? 0.7 : 0.95);
   const omni = m.om && !s.combat;
-  if (omni) want = s.aimYaw;
-  if (['dive', 'land', 'lroll', 'roll', 'slide', 'vault', 'mantle', 'wheel', 'getup'].includes(mode) && s.dd && !omni)
+  const face = omni || (mode === 'vault' && m.om); // franchissement de côté ou en arrière : face à la cible, même en visant
+  if (face) want = s.aimYaw;
+  if (['dive', 'land', 'lroll', 'roll', 'slide', 'vault', 'mantle', 'wheel', 'getup'].includes(mode) && s.dd && !face)
     want = yawOf(V(s.dd.x, 0, s.dd.z));
   // roulade : de côté et en arrière, ou dès qu'on vise, le corps reste face à l'avant, comme en course
   if (mode === 'roll') {
@@ -1115,7 +1118,7 @@ export function poseMan(m, s, dt) {
       u = cl(s.prog, 0, 1),
       P3 = (x, y, z) => V(0, y, 0).addScaledVector(r, x).addScaledVector(D, z),
       // passe par chaque repère sans s'y arrêter
-      path = (K) => {
+      path = (K, P = P3) => {
         let k = 0;
         while (k < K.length - 2 && u > K[k + 1][0]) k++;
         const a = K[Math.max(0, k - 1)],
@@ -1131,7 +1134,7 @@ export function poseMan(m, s, dt) {
               t3 = t2 * t;
             return (2 * t3 - 3 * t2 + 1) * b[n] + (t3 - 2 * t2 + t) * m1 + (3 * t2 - 2 * t3) * c[n] + (t3 - t2) * m2;
           };
-        return P3(g(1), g(2), g(3));
+        return P(g(1), g(2), g(3));
       };
     rate = 24;
     pel = P3(0.12 * lie, mix(0.9, 0.7, lie), -0.05 * lie);
@@ -1244,7 +1247,34 @@ export function poseMan(m, s, dt) {
         .normalize();
       look = aim.clone();
     }
-    if (s.plant && !(s.fast && (m.short || m.vst === 2))) {
+    if (m.om) {
+      /* Franchissement omni : le buste et l'arme restent vers la cible, seules les jambes passent l'obstacle.
+         De côté : la jambe du bon côté passe la première, haute, l'autre suit. En arrière : le bassin d'abord, puis les genoux montent. */
+      const A = fwd(s.aimYaw),
+        ra = rgt(s.aimYaw),
+        B = sm((Math.abs(rv) - 1.95) / 0.5),
+        k = sm(u / 0.24) * (1 - sm((u - 0.58) / 0.34)),
+        Pa = (x, y, z) => V(0, y, 0).addScaledVector(A, x).addScaledVector(D, z), // x vers la cible, z dans le sens du passage
+        Pb = (x, y, z) => V(0, y, 0).addScaledVector(ra, x).addScaledVector(D, z),
+        L = (a, b) => a.lerp(b, B),
+        lead = path([[0, 0.04, 0.04, 0.05], [0.22, 0.06, 0.5, 0.48], [0.46, 0.06, 0.44, 0.74], [0.74, 0.03, 0.14, 0.6], [1, 0, 0.03, 0.3]], Pa), // prettier-ignore
+        trail = path([[0, 0.02, 0.04, -0.42], [0.22, 0.12, 0.3, -0.56], [0.46, 0.2, 0.5, -0.26], [0.74, 0.14, 0.42, 0], [1, 0.03, 0.24, -0.2]], Pa), // prettier-ignore
+        bL = path([[0, -0.1, 0.04, -0.32], [0.24, -0.11, 0.44, -0.56], [0.5, -0.11, 0.5, -0.46], [0.76, -0.1, 0.28, 0.08], [1, -0.1, 0.03, 0.36]], Pb), // prettier-ignore
+        bR = path([[0, 0.1, 0.04, -0.1], [0.24, 0.13, 0.5, -0.5], [0.5, 0.13, 0.58, -0.62], [0.76, 0.12, 0.42, -0.36], [1, 0.1, 0.2, -0.12]], Pb), // prettier-ignore
+        toA = (y) => A.clone().add(V(0, y, 0)),
+        left = rv > 0; // sens du passage, vu par le personnage
+      rate = 26;
+      pel = L(Pa(0, mix(0.9, 0.56, k), -0.02 * k), Pa(0, mix(0.9, 0.42, k), 0.06 * k));
+      pelUp = L(UP.clone().addScaledVector(D, 0.1 - 0.5 * k), UP.clone().addScaledVector(A, -0.28 * k));
+      chU = L(UP.clone().addScaledVector(D, 0.14 - 0.46 * k).addScaledVector(A, 0.22 * k), UP.clone().addScaledVector(A, 0.1 + 0.46 * k)); // prettier-ignore
+      hipF = L(A.clone().addScaledVector(D, 0.45), A.clone());
+      chF = fwd(s.aimYaw - (m.short ? 0.14 : 0.42) * sh);
+      ftL = [L(left ? lead.clone() : trail.clone(), bL), L(left ? toA(0.2 * k).addScaledVector(D, 0.7) : toA(-0.5 * k), toA(0.55 * k))]; // prettier-ignore
+      ftR = [L(left ? trail : lead, bR), L(left ? toA(-0.5 * k) : toA(0.2 * k).addScaledVector(D, 0.7), toA(0.55 * k))];
+      kL = L(toA(0.7).addScaledVector(D, left ? 0.5 : 0), toA(0.9));
+      kR = L(toA(0.7).addScaledVector(D, left ? 0 : 0.5), toA(0.9));
+      look = aim.clone();
+    } else if (s.plant && !(s.fast && (m.short || m.vst === 2))) {
       lp = V(s.plant.x - p.x, s.plant.y - p.y + 0.045, s.plant.z - p.z).addScaledVector(r, -0.3);
       lpk = sm((u - 0.06) / 0.2) * (1 - sm((u - 0.56) / 0.18)); // la main arrive et repart en douceur
     }
@@ -1683,7 +1713,7 @@ export function poseMan(m, s, dt) {
     down = ['dive', 'land', 'lroll'].includes(mode);
   m.tucked = mix(
     m.tucked || 0,
-    lg && (s.reload > 0 || ['mantle', 'wheel', 'lroll', 'roll'].includes(mode) || (mode === 'vault' && !s.fast)) ? 1 : 0,
+    lg && (s.reload > 0 || ['mantle', 'wheel', 'lroll', 'roll'].includes(mode) || (mode === 'vault' && !s.fast && !m.om)) ? 1 : 0,
     1 - Math.exp(-16 * dt),
   );
   if (lg && !(s.reload > 0)) {

@@ -216,7 +216,7 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, preview }) {
     for (const [a, t] of [
       [
         k('KeyW') + k('KeyA') + k('KeyS') + k('KeyD'),
-        'Se déplacer, ' + k('ShiftLeft') + ' pour sprinter et franchir les murets en speed vault',
+        'Se déplacer, ' + k('ShiftLeft') + ' pour sprinter et franchir les murets en speed vault, dans toutes les directions',
       ],
       [
         k('Space'),
