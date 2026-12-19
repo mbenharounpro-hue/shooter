@@ -55,8 +55,24 @@ const QS = new URLSearchParams(location.search),
   TEST = window.__TEST;
 
 // ---------- rendu ----------
-const canvas = $('#c'),
-  rd = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' }),
+const canvas = $('#c');
+// Le navigateur peut refuser la 3D un instant (pilote qui redémarre) : on réessaie avant d'abandonner
+const openGL = async () => {
+  for (let i = 0; ; i++) {
+    try {
+      const powerPreference = i % 2 ? 'default' : 'high-performance';
+      return new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference });
+    } catch (e) {
+      if (i > 3) {
+        window.noGL = true;
+        throw e;
+      }
+      $('#load').textContent = 'La carte graphique ne répond pas, nouvel essai…';
+      await new Promise((r) => setTimeout(r, 900));
+    }
+  }
+};
+const rd = await openGL(),
   scene = new THREE.Scene(),
   base = new THREE.Group(), // la map d'entraînement, masquée pendant un match
   cam = new THREE.PerspectiveCamera(70, 1, 0.06, 600);
@@ -3051,7 +3067,8 @@ const put = (s, t) => {
     $(s).textContent = t;
   }
 };
-let rdyT = 0;
+let rdyT = 0,
+  lostT = 0;
 // Sous le viseur : barre de recharge, cartouche qui remonte entre deux tirs, ou rappel quand c'est vide
 function gauge(dt, w) {
   const e = $('#rl');
@@ -3742,6 +3759,23 @@ async function boot() {
     $('#load').textContent = 'Physique Jolt indisponible ici : le jeu marche, sans corps désarticulés.';
   }
   window.ready = true;
+  // 3D calculée par le processeur : jouable seulement en léger, autant le dire
+  const gl = rd.getContext(),
+    inf = gl.getExtension('WEBGL_debug_renderer_info'),
+    gpu = String(gl.getParameter(inf ? inf.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+  if (/swiftshader|basic render|llvmpipe|software/i.test(gpu)) {
+    if (store.get('q', null) === null) setQ(0);
+    $('#load').textContent = 'Ta carte graphique n’est pas utilisée, le jeu va ramer. Active l’accélération graphique dans les paramètres du navigateur, puis relance-le.'; // prettier-ignore
+  }
+  canvas.addEventListener('webglcontextlost', () => {
+    lostT = setTimeout(() => {
+      pause();
+      $('#play').textContent = 'Relancer';
+      $('#play').onclick = () => location.reload();
+      $('#load').textContent = 'La carte graphique a décroché. Relance la page ; si ça revient, choisis Léger.';
+    }, 2500);
+  });
+  canvas.addEventListener('webglcontextrestored', () => clearTimeout(lostT));
   LOB.boot();
   NET.init();
 }
