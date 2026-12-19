@@ -210,12 +210,12 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, preview }) {
     box.textContent = '';
     for (const [a, t] of [
       [k('KeyW') + k('KeyA') + k('KeyS') + k('KeyD'), 'Se déplacer, ' + k('ShiftLeft') + ' pour sprinter'],
-      [k('Space'), 'Shootdodge, par-dessus les couverts bas. Maintenu : glissade et tir au sol ; relâché : debout'],
-      [k('KeyV'), 'Roulade dans la direction tenue ; juste avant le sol, réception sans perdre de vitesse'],
       [
-        k('KeyE'),
-        'Sauter, grimper ; en wallrun, se détacher, ou passer en roue par-dessus le haut du mur ; pousser vers lui pour monter en salto',
+        k('Space'),
+        'Shootdodge, par-dessus les couverts bas. Maintenu : glissade et tir au sol, gauche ou droite pour rouler allongé ; relâché : debout',
       ],
+      [k('KeyV'), 'Roulade dans la direction tenue ; juste avant le sol, réception sans perdre de vitesse'],
+      [k('KeyE'), 'Sauter, grimper ; en wallrun, se détacher ; en haut du mur, passer par-dessus en roue'],
       [
         k('KeyC'),
         'S’accroupir ; en sprint, glisser ; en l’air, replier les jambes pour passer un obstacle, maintenu jusqu’au sol pour glisser',

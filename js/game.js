@@ -558,16 +558,15 @@ function leap(o, dir, sp) {
 }
 /* Roue par-dessus le mur : en plein wallrun, une main sur l'arête et le corps bascule de l'autre côté sans ralentir.
    Le trajet est fixé au départ et on ne tire qu'à la sortie : rapide, mais lisible pour celui d'en face. */
-function wheel(o, n, t, w, wl, salto) {
+function wheel(o, n, t, w, wl) {
   const b = o.b,
     i = { x: -n.x, z: -n.z },
     deep = i.x ? b.x2 - b.x1 : b.z2 - b.z1,
     thin = deep < 0.95, // mur fin : on passe de l'autre côté
     need = o.d + (thin ? deep + R + 0.12 : R + 0.3),
-    sp = salto ? 4.6 : cl(hsp(), C.wallrunSpeed * 0.9, C.sprint * (1 + C.flowMax)),
-    T = (salto ? 0.5 : 0.4) + 0.1 * o.rel,
+    sp = cl(hsp(), C.wallrunSpeed * 0.9, C.sprint * (1 + C.flowMax)),
+    T = 0.42 + 0.1 * o.rel,
     y1 = o.y + 0.02;
-  if (salto && thin) return false;
   // sortie : où l'on veut aller, jamais en arrière vers le vide
   let ex = t.x * 0.8 + i.x * 0.35 + (wl ? w.x * 1.6 : 0),
     ez = t.z * 0.8 + i.z * 0.35 + (wl ? w.z * 1.6 : 0);
@@ -592,7 +591,6 @@ function wheel(o, n, t, w, wl, salto) {
     i,
     e: { x: ex / l, z: ez / l },
     need,
-    salto,
     y0: P.p.y,
     y1,
     rel: o.rel,
@@ -600,7 +598,7 @@ function wheel(o, n, t, w, wl, salto) {
   };
   P.dd = t;
   P.style = 1;
-  P.styleN = salto ? 'salto' : 'roue';
+  P.styleN = 'roue';
   P.side = i.x * -t.z + i.z * t.x > 0 ? 1 : -1; // côté du mur
   P.skip = b;
   P.canTop = P.crouch = P.inCov = false;
@@ -653,6 +651,12 @@ function player(dt, pd) {
   }
   for (let i = 0; i < WEAPONS.length; i++) if (hit.has('Digit' + (i + 1))) swap(i);
   if (hit.has('KeyR')) reload();
+  // appui gauche / droite gardé un court instant, pour enchaîner les roulades au sol
+  P.lrQT = (P.lrQT || 0) - dt;
+  if (hit.has('KeyA') || hit.has('KeyD')) {
+    P.lrQ = hit.has('KeyD') ? 1 : -1;
+    P.lrQT = 0.2;
+  } else if (P.lrQT <= 0) P.lrQ = 0;
   P.flowT = (P.flowT || 0) - dt;
   if (M2 || hsp() < 4 || P.inCov || P.crouch) P.flow = 0;
   else if (P.flowT < 0) P.flow = Math.max(0, (P.flow || 0) - dt * 0.8);
@@ -787,12 +791,13 @@ function player(dt, pd) {
         P.top = P.p.y;
         return;
       }
-      // roulade allongée : un appui sur le côté du corps décale d'un bon mètre sans se relever
-      const px = -P.dd.z,
-        pz = P.dd.x,
-        q = w.x * px + w.z * pz;
-      if (K.Space && wl && Math.abs(q) > 0.45 && P.t > 0.1) {
-        P.side = q > 0 ? 1 : -1;
+      // roulade allongée : un appui sur gauche ou droite, et rien d'autre, décale d'un bon mètre sans se relever
+      if (K.Space && P.lrQ && P.t > 0.06) {
+        // plongé de côté, le corps se remet d'abord dans l'axe du regard : gauche reste gauche, droite reste droite
+        if (Math.abs(P.dd.x * f.x + P.dd.z * f.z) < 0.6) P.dd = { x: f.x, z: f.z };
+        P.side = P.lrQ * (r.x * -P.dd.z + r.z * P.dd.x) > 0 ? 1 : -1;
+        P.lrV = P.v.x * -P.dd.z + P.v.z * P.dd.x;
+        P.lrQ = 0;
         go('lroll');
         S.cloth();
         Fx.dust(P.p, 3, 0.6);
@@ -804,7 +809,7 @@ function player(dt, pd) {
     case 'lroll': {
       const T = LROLL,
         u = cl(P.t / T, 0, 1),
-        s = (1.2 / T) * (Math.PI / 2) * Math.sin(Math.PI * u) * P.side;
+        s = (1.2 / T) * (Math.PI / 2) * Math.sin(Math.PI * u) * P.side + (P.lrV *= Math.exp(-5 * pd));
       setH(0.55);
       const al = (P.v.x * P.dd.x + P.v.z * P.dd.z) * Math.exp(-2.2 * pd); // garde l'élan de la glissade
       P.v.x = P.dd.x * al - P.dd.z * s;
@@ -880,7 +885,7 @@ function player(dt, pd) {
     case 'wheel': {
       const L = P.lift,
         k = Math.min(1, P.t / L.T),
-        y = mix(L.y0, L.y1, sm(k / 0.46)) + (L.salto ? 0.34 : 0.16) * Math.sin(Math.PI * cl((k - 0.3) / 0.7, 0, 1)),
+        y = mix(L.y0, L.y1, sm(k / 0.46)) + 0.18 * Math.sin(Math.PI * cl((k - 0.3) / 0.7, 0, 1)),
         u = sm((k - 0.4) / 0.5),
         a = k > 0.14 && k < 0.74 ? L.need / (0.6 * L.T) : 0; // passage de l'arête
       P.h = 0.95;
@@ -998,11 +1003,10 @@ function player(dt, pd) {
         into = -(w.x * n.x + w.z * n.z);
       P.topT = top ? (P.topT || 0) + pd : 0;
       P.canTop = !!top;
-      if (top && jump && into > -0.35 && top.b.t !== 'stair' && wheel(top, n, { x: tx, z: tz }, w, wl)) return;
-      // sans sauter : montée à une main en salto arrière, plus lente, mais on s'arrête sur le bord
-      if (top && ((jump && into > -0.35) || (into > 0.3 && P.topT > (into > 0.75 ? 0.14 : 0.3)))) {
+      // en haut du mur : sauter, ou pousser vers lui, fait passer par-dessus sans quitter le sens de la course
+      if (top && ((jump && into > -0.35) || (into > 0.3 && P.topT > (into > 0.75 ? 0.06 : 0.2)))) {
+        if (top.b.t !== 'stair' && wheel(top, n, { x: tx, z: tz }, w, wl)) return;
         P.canTop = false;
-        if (top.b.t !== 'stair' && wheel(top, n, { x: tx * 0.6, z: tz * 0.6 }, w, wl, true)) return;
         return lift(top, { x: -n.x, z: -n.z });
       }
       if (jump) {
@@ -1165,11 +1169,11 @@ function player(dt, pd) {
       see = f.x * I.tx + f.z * I.tz;
     // regarde vers le déplacement, sinon vers le bord le plus proche, sinon vers la caméra
     if (Math.abs(along) > 0.35) P.cs = along > 0 ? 1 : -1;
+    else if (Math.abs(see) > (Math.sign(see) === P.cs ? 0.2 : 0.35)) P.cs = see > 0 ? 1 : -1;
     else if (hs < 0.5 && Math.min(I.hi, I.lo) < 0.75) P.cs = I.hi < I.lo ? 1 : -1;
-    else if (hs < 0.5 && Math.abs(see) > 0.55) P.cs = see > 0 ? 1 : -1;
   }
   P.lean = corner || (I && wantAim ? peekSide(I, low) : 0);
-  if (corner) P.cs = corner * (r.x * I.tx + r.z * I.tz) > 0 ? 1 : -1;
+  if (P.lean) P.cs = P.lean * (r.x * I.tx + r.z * I.tz) > 0 ? 1 : -1;
   const over = low && M2 && !P.lean;
   // jambes repliées en l'air : 45 cm de passage en plus sous les pieds, une fois par saut
   if (P.g) {
@@ -1307,8 +1311,9 @@ function peekSide(I, low) {
     );
   };
   if (P.lean && clear(P.lean)) return P.lean; // garde le même côté tant qu'il convient
+  const fav = P.cs * (r.x * I.tx + r.z * I.tz) >= 0 ? 1 : -1; // d'abord le bord vers lequel il est déjà tourné
   for (const a of [0.42, 0.54, 0.66, 0.78])
-    for (const s of [P.sh, -P.sh])
+    for (const s of [fav, -fav])
       if (clear(a * s)) {
         P.sh = s;
         return a * s;
@@ -2675,7 +2680,7 @@ const wsg = () => (P.wn ? Math.sign(P.wn.x * Math.cos(yaw) - P.wn.z * Math.sin(y
 let lastS = { mode: 'ground' },
   zone = null,
   lastBt = false;
-const SWIFT = new Set(['dive', 'wallrun', 'vault', 'slide', 'wheel', 'salto']);
+const SWIFT = new Set(['dive', 'wallrun', 'vault', 'slide', 'wheel']);
 let myTrail = null;
 const BOLT = 0.8; // durée du geste de verrou
 function pose(pd) {
@@ -2688,12 +2693,11 @@ function pose(pd) {
       mode = 'vault';
     } else if (mode !== 'vault') P.leapT = null;
   }
-  if (mode === 'wheel' && P.lift.salto) mode = 'salto';
   if (mode === 'dead') {
     if (pm.rag) poseMan(pm, lastS, pd);
     return;
   }
-  const combat = P.combat > 0 && !['roll', 'lroll', 'mantle', 'wheel', 'salto'].includes(mode);
+  const combat = P.combat > 0 && !['roll', 'lroll', 'mantle', 'wheel'].includes(mode);
   const wr = mode === 'wallrun';
   lastS = {
     p: P.p,
@@ -3056,7 +3060,7 @@ function hud(dt) {
               : !P.g && P.st === 'move' && P.v.y < -8.5
                 ? X.key('KeyV') + ' juste avant le sol : roulade'
                 : P.st === 'wallrun' && P.canTop
-                  ? X.key('KeyE') + ' : roue par-dessus · vers le mur : salto'
+                  ? X.key('KeyE') + ' ou vers le mur : passer par-dessus'
                   : P.st === 'land'
                     ? 'Au sol · roule de côté ou relâche ' + X.key('Space')
                     : P.blind
