@@ -920,6 +920,27 @@ function player(dt, pd) {
     return;
   }
   const grav = () => (P.v.y -= C.gravity * pd);
+  // sortie d'une montée à plat ventre : roulade dans la direction tenue, sans repasser debout. Appuyer pendant la montée compte aussi.
+  P.rbT = (P.rbT || 0) - dt;
+  const climbed = (P.st === 'mantle' && P.lift?.fast) || (P.st === 'land' && P.belly) || (P.st === 'getup' && P.upB);
+  if (hit.has('KeyV') && climbed) P.rbT = 0.4;
+  const rollOut = () => {
+    if (!(P.rbT > 0) || !free(P.p.x, P.p.y + 0.02, P.p.z, 0.9)) return false;
+    const d = wl ? { x: w.x, z: w.z } : { ...P.dd };
+    P.dd = d;
+    P.v.x = d.x * C.rollSpeed;
+    P.v.z = d.z * C.rollSpeed;
+    P.rbT = 0;
+    P.belly = P.upB = false;
+    P.rollCd = 0.8;
+    P.style = 0.8;
+    P.styleN = 'roulade';
+    go('roll');
+    S.cloth();
+    S.woosh();
+    Fx.dust(P.p, 4, 0.8);
+    return true;
+  };
   switch (P.st) {
     case 'dive': {
       setH(0.7);
@@ -971,6 +992,7 @@ function player(dt, pd) {
       return;
     }
     case 'land': {
+      if (P.belly && P.g && rollOut()) return;
       setH(0.55);
       const s = Math.max(0, hsp() - (C.slideFriction + hsp() * 0.9) * pd);
       setHs(s);
@@ -997,6 +1019,7 @@ function player(dt, pd) {
       }
       if (K.Space) P.belly = false;
       if (jump || (P.belly ? crouch || (wl && P.t > 0.14) : !K.Space)) {
+        P.upB = P.belly;
         P.upT = C.getup * (P.belly ? 0.6 : 1); // sorti d'une montée rapide, il est déjà en appui
         P.belly = false;
         go('getup');
@@ -1025,6 +1048,7 @@ function player(dt, pd) {
       return;
     }
     case 'getup': {
+      if (P.upB && P.g && rollOut()) return;
       const k = cl(P.t / (P.upT || C.getup), 0, 1);
       setH(k > 0.5 ? 1.8 : 1.05);
       const a = 2.2 * k;
@@ -3308,7 +3332,7 @@ function hud(dt) {
                   ? X.key('KeyE') + ' : passer par-dessus · ' + X.key('KeyC') + ' : monter à plat ventre'
                   : P.st === 'land'
                     ? P.belly
-                      ? 'À plat ventre · avance pour te relever'
+                      ? 'À plat ventre · ' + X.key('KeyV') + ' : roulade · avance pour te relever'
                       : 'Au sol · roule de côté ou relâche ' + X.key('Space')
                     : P.blind
                       ? 'Tir à l’aveugle'

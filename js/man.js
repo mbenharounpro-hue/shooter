@@ -321,7 +321,7 @@ export function poseMan(m, s, dt) {
   if (mode === 'roll') {
     if (m.was !== 'roll') {
       m.fr = m.yaw ?? want;
-      m.rd = m.was === 'dive'; // sortie de plongeon : le corps est déjà couché, la roulade reprend de là
+      m.rd = m.was === 'dive' || m.was === 'land'; // sortie de plongeon : le corps est déjà couché, la roulade reprend de là
       m.rs = Math.abs(wrap(yawOf(V(s.dd.x, 0, s.dd.z)) - s.aimYaw)) > 0.95;
     }
     if (tac || m.rs) want = s.aimYaw;

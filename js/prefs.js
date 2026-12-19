@@ -227,7 +227,9 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, preview }) {
         k('KeyE'),
         'Sauter, grimper ; avec ' +
           k('ShiftLeft') +
-          ', montée rapide à une main qui finit à plat ventre ; en wallrun, se détacher, ou passer par-dessus en haut du mur',
+          ', montée rapide à une main qui finit à plat ventre, ' +
+          k('KeyV') +
+          ' pour en sortir en roulade ; en wallrun, se détacher, ou passer par-dessus en haut du mur',
       ],
       [
         k('KeyC'),
