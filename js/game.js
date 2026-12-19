@@ -641,7 +641,7 @@ function lift(o, dir) {
   /* Montée rapide, Maj maintenu : une seule main, le corps bascule et finit à plat ventre sur le rebord, prêt à tirer.
      Il faut la place de s'allonger, sinon montée normale. */
   const deep = dir.x ? b.x2 - b.x1 : b.z2 - b.z1,
-    in_ = o.d + 0.62;
+    in_ = o.d + Math.min(0.98, deep - 0.6); // les pieds dépassent à peine du bord
   if (
     quick &&
     b.t !== 'stair' &&
@@ -654,7 +654,7 @@ function lift(o, dir) {
       y0: P.p.y,
       y1: o.y + 0.02,
       T: 0.2 + 0.1 * o.rel,
-      sp: cl(sp * 0.6, 3.4, 5.2),
+      sp: deep > 1.9 ? 1.6 : 0.5, // à peine un ventriglisse
       rel: o.rel,
       plant: { x: P.p.x + dir.x * (o.d + 0.05), y: o.y, z: P.p.z + dir.z * (o.d + 0.05) },
       go: in_,

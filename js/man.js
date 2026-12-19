@@ -1688,8 +1688,13 @@ export function poseMan(m, s, dt) {
   );
   if (lg && !(s.reload > 0)) {
     two = 0;
-    if (cv || !lf || (s.combat && !s.blind))
-      lf = down ? at(-0.31, -0.1, -0.08) : at(-0.3, -0.2 + Math.abs(swing) * 0.03, -0.06 - swing * 0.12);
+    const run = mode === 'ground' ? cl((sp - 2) / 4, 0, 1) * m.amp : 0,
+      fw = -Math.cos(m.ph * 2 * Math.PI) * run; // le bras gauche part en arrière quand le droit avance
+    // porté à bout de bras le long de la jambe ; en course il se balance et le coude se plie un peu
+    if (cv || !lf || mode === 'ground' || (s.combat && !s.blind))
+      lf = down
+        ? at(-0.31, -0.1, -0.08)
+        : at(-0.31 - 0.02 * run, -0.24 + 0.05 * run + 0.03 * Math.abs(fw), -0.03 + fw * (s.combat || omni ? 0.06 : 0.2));
     if (mode === 'slide' || mode === 'wallrun') lp = null;
   }
   // la main gauche glisse entre l'arme et sa place libre, sans jamais sauter
@@ -1851,14 +1856,24 @@ function carry(m, s, dt, { p, B, sR, sL, cR, cB, dn, F }) {
     // main gauche : l'arme suit l'avant-bras, canon vers l'avant et un peu vers le bas, jamais dans le sol
     const h = B.haL.position,
       fd = h.clone().sub(B.faL.position).normalize(),
-      D = fd.multiplyScalar(0.5).addScaledVector(F, 0.8).addScaledVector(cR, -0.07);
+      low0 = h.y - p.y > 0.5 && !['dive', 'land', 'wallrun', 'vault'].includes(s.mode) ? 1 : 0, // debout : canon franchement vers le bas
+      D = fd
+        .multiplyScalar(low0 ? 0.5 : 0.7)
+        .addScaledVector(F, low0 ? 0.62 : 0.72)
+        .addScaledVector(UP, -0.24 * low0)
+        .addScaledVector(cR, -0.12);
     D.normalize();
     const len = -g.userData.muzzle,
       low = p.y + 0.07 - h.y;
-    if (h.y + D.y * len < p.y + 0.07) D.y = Math.max(D.y, low / len);
-    if (h.y - D.y * 0.3 < p.y + 0.08) D.y = Math.min(D.y, (h.y - p.y - 0.08) / 0.3);
     m.lD = (m.lD || D.clone()).lerp(D, 1 - Math.exp(-18 * dt)).normalize();
-    const q = qUF(UP.clone().addScaledVector(cR, 0.25), m.lD),
+    // ni le canon ni la crosse ne passent sous le sol : on règle la pente exacte, sans changer la direction
+    const y = Math.min(Math.max(m.lD.y, cl(low / len, -1, 0.9)), cl((h.y - p.y - 0.08) / 0.32, -0.9, 1));
+    if (y !== m.lD.y) {
+      const k = Math.sqrt(1 - y * y) / Math.max(1e-3, Math.hypot(m.lD.x, m.lD.z));
+      m.lD.set(m.lD.x * k, y, m.lD.z * k);
+    }
+    const top = UP.clone().addScaledVector(cR, 0.25),
+      q = qUF(top.addScaledVector(m.lD, -top.dot(m.lD)), m.lD),
       a = { q, p: h.clone().sub(V(0, -0.012, f * 0.42).applyQuaternion(q)) };
     if (m.tucked > 0.01) {
       // les deux mains occupées : l'arme se coince sous le bras droit
