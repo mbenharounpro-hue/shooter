@@ -436,6 +436,7 @@ function pause() {
   if (!$('#panel').hidden) return;
   $('#menu').hidden = false;
   $('#play').textContent = 'Reprendre';
+  X.help();
 }
 function play() {
   $('#menu').hidden = true;
@@ -3319,7 +3320,7 @@ function hud(dt) {
     P.inv > 0 && NET.live && P.st !== 'dead'
       ? 'Protégé ' + fr(P.inv) + ' s · tirer y met fin'
       : wt
-        ? 'Tu regardes ' + wt.name + ' · clic pour changer'
+        ? 'Tu regardes ' + wt.name + ' · ' + X.key('Mouse0').toLowerCase() + ' pour changer'
         : P.caught
           ? 'Pris dans le ralenti'
           : P.bt > 0

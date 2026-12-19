@@ -90,6 +90,8 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, preview }) {
   let inv = {},
     az = /^fr\b(?!-CA)/i.test(navigator.language || ''),
     layout = null;
+  const seen = store.get('lay', {}) || {}, // lettres réellement lues sur le clavier du joueur : marche aussi là où le navigateur ne donne pas sa disposition
+    last = {}; // dernière commande utilisée pour chaque action : c'est elle que les rappels affichent
   const rebuild = () => {
     inv = {};
     for (const k in bind) for (const p of bind[k]) if (p) inv[p] = k;
@@ -98,13 +100,14 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, preview }) {
   const name = (p) => {
     if (!p) return '—';
     if (NAME[p]) return NAME[p];
-    const l = layout?.get(p);
+    if (/^Digit\d$/.test(p)) return p.slice(5); // en AZERTY la disposition donnerait « & é " »
+    const l = seen[p] || layout?.get(p);
     if (l) return l.toUpperCase();
     if (p.startsWith('Key')) return (az && AZ[p]) || p.slice(3);
-    if (p.startsWith('Digit')) return p.slice(5);
     if (p.startsWith('Mouse')) return 'Souris ' + (+p.slice(5) + 1);
     return p.replace('Numpad', 'Pavé ');
   };
+  const X0 = (p) => inv[p] ?? ALT[p]; // action d'une commande physique
   const X = {
     cross: { ...CROSS, ...store.get('cross', {}) },
     skin: Math.max(0, Math.min(SKINS.length - 1, store.get('skin', 0) | 0)),
@@ -117,11 +120,21 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, preview }) {
     sAim: Math.max(0.05, Math.min(4, +store.get('sAim', 0.62) || 0.62)),
     sScope: Math.max(0.02, Math.min(3, +store.get('sScope', 0.24) || 0.24)),
     // touche physique -> action interne ; null si la touche a été réattribuée
-    act: (c) => inv[c] ?? (ALT[c] && !inv[c] ? ALT[c] : bind[c] ? null : c),
+    act: (c) => {
+      const a = inv[c] ?? (ALT[c] && !inv[c] ? ALT[c] : bind[c] ? null : c);
+      if (bind[a]) last[a] = c;
+      return a;
+    },
     key: (c) => {
       const b = bind[c];
-      return name(b ? (onMouse(c) ? b[1] || b[0] : b[0] || b[1]) : c);
+      if (!b) return name(c);
+      // la dernière utilisée, sinon celle que le joueur a choisie lui-même, sinon celle d'origine
+      if (last[c] && X0(last[c]) === c) return name(last[c]);
+      const p = b.find((q) => q && q !== c) || b.find((q) => q);
+      return p ? name(p) : 'touche à régler';
     },
+    // toutes les commandes de l'action, pour l'aide
+    keys: (c) => bind[c].filter(Boolean).map(name).join(' ou ') || 'touche à régler',
   };
   navigator.keyboard
     ?.getLayoutMap?.()
@@ -130,6 +143,26 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, preview }) {
       draw();
     })
     .catch(() => {});
+
+  addEventListener(
+    'keydown',
+    (e) => {
+      const l = e.key;
+      if (!/^(Key|Semicolon|Comma|Period|Slash|Quote|Bracket|Backquote|Backslash|Minus|Equal|Intl)/.test(e.code)) return;
+      if (!l || l.length !== 1 || l === ' ' || e.ctrlKey || e.altKey || e.metaKey) return;
+      if (e.shiftKey && l.toLowerCase() === l.toUpperCase()) return; // signe du haut de la touche, pas son nom
+      if (name(e.code) === l.toUpperCase()) return;
+      if (seen[e.code]) {
+        for (const k in seen) delete seen[k]; // le clavier a changé de disposition : on réapprend
+        layout = null;
+      }
+      seen[e.code] = l.toLowerCase();
+      if (AZ[e.code]) az = AZ[e.code] === l.toUpperCase(); // une seule lettre suffit à reconnaître AZERTY ou QWERTY
+      store.set('lay', seen);
+      if (!wait) draw();
+    },
+    true,
+  );
 
   // ---------- écran Options ----------
   let wait = null,
@@ -211,20 +244,21 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, preview }) {
   addEventListener('contextmenu', (e) => !$('#set').hidden && e.preventDefault());
   const help = () => {
     const k = X.key,
+      K = X.keys,
       box = $('#help');
     box.textContent = '';
     for (const [a, t] of [
       [
-        k('KeyW') + k('KeyA') + k('KeyS') + k('KeyD'),
+        ['KeyW', 'KeyA', 'KeyS', 'KeyD'].map(k).join(['KeyW', 'KeyA', 'KeyS', 'KeyD'].every((c) => k(c).length < 2) ? '' : ' '),
         'Se déplacer, ' + k('ShiftLeft') + ' pour sprinter et franchir les murets en speed vault, dans toutes les directions',
       ],
       [
-        k('Space'),
+        K('Space'),
         'Shootdodge, par-dessus les couverts bas ; depuis un wallrun, prend de la hauteur. Maintenu : glissade et tir au sol, gauche ou droite pour rouler allongé ; relâché : debout',
       ],
-      [k('KeyV'), 'Roulade dans la direction tenue ; juste avant le sol, réception sans perdre de vitesse'],
+      [K('KeyV'), 'Roulade dans la direction tenue ; juste avant le sol, réception sans perdre de vitesse'],
       [
-        k('KeyE'),
+        K('KeyE'),
         'Sauter, grimper ; avec ' +
           k('ShiftLeft') +
           ', montée rapide à une main qui finit à plat ventre, ' +
@@ -232,21 +266,21 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, preview }) {
           ' pour en sortir en roulade ; en wallrun, se détacher, ou passer par-dessus en haut du mur',
       ],
       [
-        k('KeyC'),
+        K('KeyC'),
         'S’accroupir ; en sprint, glisser dans n’importe quelle direction, même en visant ; en haut d’un wallrun, monter à plat ventre ; en l’air, replier les jambes pour passer un obstacle, maintenu jusqu’au sol pour glisser',
       ],
       [
-        k('Mouse2') + ', ' + k('Mouse0').toLowerCase(),
+        K('Mouse2') + ', ' + K('Mouse0').toLowerCase(),
         'Viser, tirer ; à couvert sans viser, tir à l’aveugle par-dessus le muret ou au coin du mur',
       ],
-      [k('KeyX'), 'Coup de crosse, mortel à bout de bras'],
+      [K('KeyX'), 'Coup de crosse, mortel à bout de bras'],
       X.autoCover
-        ? ['Vers un mur, ' + k('KeyZ'), 'Se mettre à couvert ; s’en éloigner ou sprinter pour sortir']
-        : [k('KeyZ'), 'Se mettre à couvert contre un mur ; encore, s’éloigner ou sprinter pour sortir'],
-      [k('KeyF'), 'Ralenti, la moitié de l’adrénaline. Encore ' + k('KeyF') + ' pour le couper'],
-      [k('KeyQ'), 'Changer d’épaule'],
+        ? ['Vers un mur, ' + K('KeyZ'), 'Se mettre à couvert ; s’en éloigner ou sprinter pour sortir']
+        : [K('KeyZ'), 'Se mettre à couvert contre un mur ; encore, s’éloigner ou sprinter pour sortir'],
+      [K('KeyF'), 'Ralenti, la moitié de l’adrénaline. Encore ' + k('KeyF') + ' pour le couper'],
+      [K('KeyQ'), 'Changer d’épaule'],
       [k('Digit1') + ' à ' + k('Digit3') + ', ' + k('KeyR'), 'Pistolet, armes longues 1 et 2, recharger'],
-      [k('KeyT') + ', ' + k('Tab'), 'Lancer l’exercice, ouvrir les réglages'],
+      [K('KeyT') + ', ' + K('Tab'), 'Lancer l’exercice, ouvrir les réglages'],
     ])
       box.append(el('dt', { textContent: a }), el('dd', { textContent: t }));
   };
@@ -285,6 +319,7 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, preview }) {
     $('#x-col').value = X.cross.col;
     onBind?.();
   }
+  X.help = help;
   X.show = (on) => preview(on && (tab === 'tenue' || tab === 'armes'), tab);
   X.tab = (t) => {
     tab = t;
