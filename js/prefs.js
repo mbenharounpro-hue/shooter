@@ -31,12 +31,14 @@ export const ACTS = [
   ['Digit2', 'Fusil d’assaut'],
   ['Digit3', 'Fusil à pompe'],
   ['Digit4', 'Fusil à verrou'],
+  ['WheelDown', 'Arme suivante'],
+  ['WheelUp', 'Arme précédente'],
   ['KeyT', 'Lancer l’exercice'],
   ['KeyG', 'Prêt, en ligne'],
   ['Tab', 'Réglages, scores'],
 ];
 const ALT = { ArrowUp: 'KeyW', ArrowDown: 'KeyS', ArrowLeft: 'KeyA', ArrowRight: 'KeyD', ShiftRight: 'ShiftLeft' },
-  NAME = { Space: 'Espace', ShiftLeft: 'Maj', ShiftRight: 'Maj droite', ControlLeft: 'Ctrl', ControlRight: 'Ctrl droite', AltLeft: 'Alt', AltRight: 'Alt Gr', Tab: 'Tab', Enter: 'Entrée', Backspace: 'Retour', CapsLock: 'Verr. maj', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', Mouse0: 'Clic gauche', Mouse1: 'Clic molette', Mouse2: 'Clic droit', Mouse3: 'Souris 4', Mouse4: 'Souris 5' }, // prettier-ignore
+  NAME = { Space: 'Espace', ShiftLeft: 'Maj', ShiftRight: 'Maj droite', ControlLeft: 'Ctrl', ControlRight: 'Ctrl droite', AltLeft: 'Alt', AltRight: 'Alt Gr', Tab: 'Tab', Enter: 'Entrée', Backspace: 'Retour', CapsLock: 'Verr. maj', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', Mouse0: 'Clic gauche', Mouse1: 'Clic molette', Mouse2: 'Clic droit', Mouse3: 'Souris 4', Mouse4: 'Souris 5', WheelUp: 'Molette haut', WheelDown: 'Molette bas' }, // prettier-ignore
   AZ = { KeyQ: 'A', KeyW: 'Z', KeyA: 'Q', KeyZ: 'W', KeyM: ',', Semicolon: 'M' };
 /* Sensibilité : un curseur progressif (fin dans les petites valeurs) et une case où taper la valeur exacte.
    k : facteur d'affichage (100 pour un pourcentage), d : décimales. */
@@ -67,17 +69,38 @@ export function sensRow(id, lo, hi, k, d, get, set) {
 export const CROSS = { st: 'croix', col: '#ffffff', len: 9, th: 2, gap: 5, dyn: true, dot: true, out: true };
 const COLS = ['#ffffff', '#5dff8f', '#4fe3ff', '#ffe14d', '#ff5cc8', '#ff4b3a'];
 
+const onMouse = (c) => /^(Mouse|Wheel)/.test(c);
 export function createPrefs({ store, $, onSkin, onCross, onBind, preview }) {
-  const bind = Object.fromEntries(ACTS.map(([c]) => [c, c]));
-  for (const [k, v] of Object.entries(store.get('bind', {}))) if (bind[k] && typeof v === 'string') bind[k] = v;
+  // deux cases par action, clavier et souris : les deux marchent en même temps, null = rien
+  const bind = {},
+    defaults = () => {
+      for (const [c] of ACTS) bind[c] = onMouse(c) ? [null, c] : [c, null];
+    };
+  defaults();
+  for (const [k, v] of Object.entries(store.get('bind', {}) || {})) {
+    if (!bind[k]) continue;
+    if (typeof v === 'string')
+      bind[k] = onMouse(v) ? [null, v] : [v, null]; // ancien format, une seule case
+    else if (Array.isArray(v)) bind[k] = [0, 1].map((n) => (typeof v[n] === 'string' ? v[n] : null));
+  }
   let inv = {},
     az = /^fr\b(?!-CA)/i.test(navigator.language || ''),
     layout = null;
   const rebuild = () => {
     inv = {};
-    for (const k in bind) inv[bind[k]] = k;
+    for (const k in bind) for (const p of bind[k]) if (p) inv[p] = k;
   };
   rebuild();
+  const name = (p) => {
+    if (!p) return '—';
+    if (NAME[p]) return NAME[p];
+    const l = layout?.get(p);
+    if (l) return l.toUpperCase();
+    if (p.startsWith('Key')) return (az && AZ[p]) || p.slice(3);
+    if (p.startsWith('Digit')) return p.slice(5);
+    if (p.startsWith('Mouse')) return 'Souris ' + (+p.slice(5) + 1);
+    return p.replace('Numpad', 'Pavé ');
+  };
   const X = {
     cross: { ...CROSS, ...store.get('cross', {}) },
     skin: Math.max(0, Math.min(SKINS.length - 1, store.get('skin', 0) | 0)),
@@ -90,14 +113,9 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, preview }) {
     sScope: Math.max(0.02, Math.min(3, +store.get('sScope', 0.24) || 0.24)),
     // touche physique -> action interne ; null si la touche a été réattribuée
     act: (c) => inv[c] ?? (ALT[c] && !inv[c] ? ALT[c] : bind[c] ? null : c),
-    key(c) {
-      const p = bind[c] || c;
-      if (NAME[p]) return NAME[p];
-      const l = layout?.get(p);
-      if (l) return l.toUpperCase();
-      if (p.startsWith('Key')) return (az && AZ[p]) || p.slice(3);
-      if (p.startsWith('Digit')) return p.slice(5);
-      return p.replace('Numpad', 'Pavé ');
+    key: (c) => {
+      const b = bind[c];
+      return name(b ? (onMouse(c) ? b[1] || b[0] : b[0] || b[1]) : c);
     },
   };
   navigator.keyboard
@@ -119,38 +137,72 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, preview }) {
   const keysBox = () => {
     const b = $('#keys');
     b.textContent = '';
+    b.append(el('span'), el('b', { textContent: 'Clavier' }), el('b', { textContent: 'Souris' }));
     for (const [c, n] of ACTS) {
-      const k = el('button', { textContent: wait === c ? 'Appuie…' : X.key(c) });
-      k.classList.toggle('wait', wait === c);
-      k.setAttribute('aria-label', n + ' : ' + X.key(c));
-      k.onclick = () => {
-        wait = wait === c ? null : c;
-        keysBox();
-      };
-      b.append(el('span', { textContent: n }), k);
+      b.append(el('span', { textContent: n }));
+      for (const s of [0, 1]) {
+        const on = wait?.c === c && wait.s === s,
+          k = el('button', { textContent: on ? (s ? 'Clique…' : 'Appuie…') : name(bind[c][s]) });
+        k.classList.toggle('wait', on);
+        k.setAttribute('aria-label', n + ', ' + (s ? 'souris' : 'clavier') + ' : ' + name(bind[c][s]));
+        k.dataset.k = c;
+        k.onclick = () => {
+          if (skip) return (skip = false);
+          wait = { c, s };
+          keysBox();
+        };
+        b.append(k);
+      }
     }
   };
-  const setKey = (c, p) => {
-    const other = inv[p];
-    if (other && other !== c) bind[other] = bind[c]; // la touche prise passe à l'autre action
-    bind[c] = p;
+  let skip = false; // le clic qui vient de servir à choisir « clic gauche » ne rouvre pas la case
+  const save = () => {
     rebuild();
-    const ch = {};
-    for (const k in bind) if (bind[k] !== k) ch[k] = bind[k];
-    store.set('bind', ch);
+    store.set('bind', bind);
     draw();
+  };
+  // La commande choisie va dans sa colonne ; si une autre action l'avait, elle reçoit l'ancienne en échange.
+  const setKey = (c, p) => {
+    const s = onMouse(p) ? 1 : 0,
+      other = inv[p];
+    if (other && other !== c) bind[other][bind[other].indexOf(p)] = bind[c][s];
+    bind[c][s] = p;
+    save();
   };
   const grab = (code, e) => {
     if (!wait) return;
     e.preventDefault();
     e.stopImmediatePropagation();
-    const c = wait;
+    const { c, s } = wait;
     wait = null;
-    if (code === 'Escape' || /^(F\d+|Meta)/.test(code)) keysBox();
+    if (code === 'Delete' || code === 'Backspace') {
+      bind[c][s] = null;
+      save();
+    } else if (!code || code === 'Escape' || /^(F\d+|Meta)/.test(code)) keysBox();
     else setKey(c, code);
   };
   addEventListener('keydown', (e) => grab(e.code, e), true);
-  addEventListener('mousedown', (e) => wait && !e.target.closest('#keys button,#tabs') && grab('Mouse' + e.button, e), true);
+  addEventListener(
+    'mousedown',
+    (e) => {
+      if (!wait) return;
+      const cell = e.target.closest?.('#keys button');
+      if (e.button === 0) {
+        if (e.target.closest?.('button,input') && !cell?.classList.contains('wait')) return; // autre case ou autre bouton : clic normal
+        if (wait.s === 0) return cell ? undefined : grab('', e); // case clavier : cliquer ailleurs annule
+        skip = !!cell;
+        setTimeout(() => (skip = false), 400);
+      }
+      grab('Mouse' + e.button, e);
+    },
+    true,
+  );
+  addEventListener('wheel', (e) => wait?.s === 1 && grab(e.deltaY > 0 ? 'WheelDown' : 'WheelUp', e), {
+    capture: true,
+    passive: false,
+  });
+  // boutons latéraux : pas de retour à la page précédente pendant le réglage
+  for (const t of ['mouseup', 'auxclick']) addEventListener(t, (e) => e.button && !$('#set').hidden && e.preventDefault(), true);
   addEventListener('contextmenu', (e) => !$('#set').hidden && e.preventDefault());
   const help = () => {
     const k = X.key,
@@ -265,10 +317,9 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, preview }) {
     );
     $('#x-reset').onclick = () => ((X.cross = { ...CROSS }), saveCross());
     $('#k-reset').onclick = () => {
-      for (const k in bind) bind[k] = k;
-      rebuild();
-      store.set('bind', {});
-      draw();
+      defaults();
+      wait = null;
+      save();
     };
     SKINS.forEach((s, i) => {
       const b = el('button', {}, el('i'), el('i'), el('span', { textContent: s.n }));

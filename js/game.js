@@ -203,7 +203,7 @@ let M0 = false,
   started = false,
   scoped = false;
 // Les touches arrivent ici déjà traduites : le jeu ne connaît que les noms d'origine (voir prefs.js)
-const ACT = new Set(['Space', 'Tab', 'ShiftLeft', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyF', 'KeyC', 'KeyR', 'KeyQ', 'KeyX', 'KeyZ', 'KeyT', 'KeyV', 'KeyG', 'Digit1', 'Digit2', 'Digit3', 'Digit4']); // prettier-ignore
+const ACT = new Set(['Space', 'Tab', 'ShiftLeft', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyF', 'KeyC', 'KeyR', 'KeyQ', 'KeyX', 'KeyZ', 'KeyT', 'KeyV', 'KeyG', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'WheelUp', 'WheelDown']); // prettier-ignore
 function press(c, again) {
   if (c === 'Tab') {
     if (NET.on) tabHeld = true;
@@ -215,7 +215,9 @@ function press(c, again) {
     if (watching()) return NET.nextSpec();
     M0 = M0p = true;
   } else if (c === 'Mouse2') M2 = X.aimToggle ? !M2 : true;
-  else {
+  else if (c === 'WheelDown' || c === 'WheelUp') {
+    if (!again) swap((P.w + (c === 'WheelDown' ? 1 : WEAPONS.length - 1)) % WEAPONS.length);
+  } else {
     if (!again) hit.add(c);
     K[c] = true;
     if (c === 'ShiftLeft' && X.aimToggle) M2 = false;
@@ -244,7 +246,7 @@ addEventListener('blur', letGo);
 canvas.addEventListener('mousedown', (e) => {
   if (!playing) return;
   if (!document.pointerLockElement && !free_) lock();
-  if (e.button > 2) e.preventDefault(); // boutons latéraux : pas de page précédente
+  if (e.button) e.preventDefault(); // ni page précédente, ni défilement automatique
   const c = X.act('Mouse' + e.button);
   if (c) press(c);
 });
@@ -253,10 +255,17 @@ addEventListener('mouseup', (e) => {
   release(X.act('Mouse' + e.button));
 });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+let wheelT = 0;
 addEventListener(
   'wheel',
   (e) => {
-    if (playing) swap((P.w + (e.deltaY > 0 ? 1 : WEAPONS.length - 1)) % WEAPONS.length);
+    const t = performance.now();
+    if (!playing || !e.deltaY || t - wheelT < 70) return; // un cran = une action
+    wheelT = t;
+    const c = X.act(e.deltaY > 0 ? 'WheelDown' : 'WheelUp');
+    if (!c) return;
+    press(c);
+    setTimeout(() => release(c), 90);
   },
   { passive: true },
 );
