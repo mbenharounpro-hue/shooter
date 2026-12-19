@@ -168,7 +168,7 @@ export const WEAPONS = [
     role: 'Contact, 0 à 8 m',
     mag: 7,
     rate: 1.45,
-    dmg: 13.5,
+    dmg: 15.7, // au torse, 8 plombs sur 9 suffisent de près
     near: 6,
     far: 16,
     min: 0.25,
