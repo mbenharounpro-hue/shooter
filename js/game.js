@@ -489,25 +489,62 @@ function lift(o, dir) {
     vault = b.t !== 'stair' && o.rel < 1.35 && (dir.x ? b.x2 - b.x1 : b.z2 - b.z1) < 1.4,
     sp = Math.max(hsp(), vault ? 6.8 : 3.5);
   P.dd = dir;
+  if (vault) return leap(o, dir, sp);
   // plus c'est haut, plus c'est long : 0,34 s pour une marche, 0,6 s pour un rebord à bout de bras
   P.lift = {
     y0: P.p.y,
     y1: o.y + 0.02,
-    T: vault ? 0.34 : 0.24 + 0.17 * o.rel,
+    T: 0.24 + 0.17 * o.rel,
     sp,
     rel: o.rel,
-    plant: { x: P.p.x + dir.x * (o.d + 0.05), y: vault ? b.y2 : o.y, z: P.p.z + dir.z * (o.d + 0.05) },
+    plant: { x: P.p.x + dir.x * (o.d + 0.05), y: o.y, z: P.p.z + dir.z * (o.d + 0.05) },
     go: o.d + R + 0.12,
     b,
-    vault,
   };
   P.style = 1;
-  P.styleN = vault ? 'franchissement' : 'escalade';
+  P.styleN = 'escalade';
   P.side = Math.random() < 0.5 ? 1 : -1;
   P.v.x = P.v.y = P.v.z = 0;
-  go(vault ? 'vault' : 'mantle');
+  go('mantle');
   S.cloth();
 }
+/* Franchissement au vol : une seule courbe, sans arrêt au pied du muret.
+   La vitesse au sol ne change pas, le corps monte avant la face, culmine au milieu et retombe avec la vraie gravité.
+   Les pieds étant repliés, le point bas du personnage peut passer un peu sous l'arête. */
+function leap(o, dir, sp) {
+  const b = o.b,
+    w = dir.x ? b.x2 - b.x1 : b.z2 - b.z1,
+    to = Math.max(0.02, o.d - 0.12),
+    tF = Math.max(0.12, to / sp), // face avant
+    tM = tF + (w / 2 + 0.12) / sp, // sommet
+    tB = tF + (w + 0.45) / sp, // dégagé
+    fall = Math.sqrt((2 * Math.max(0.3, o.y - P.p.y)) / C.gravity);
+  P.lift = {
+    b,
+    sp,
+    s0: to / tF,
+    tF,
+    tM,
+    tB,
+    T: tM + fall,
+    y0: P.p.y,
+    yA: o.y - 0.04,
+    rel: o.rel,
+    plant: { x: P.p.x + dir.x * (o.d + Math.min(0.3, w * 0.45)), y: b.y2, z: P.p.z + dir.z * (o.d + Math.min(0.3, w * 0.45)) },
+  };
+  P.style = 1;
+  P.styleN = 'franchissement';
+  P.side = 1;
+  P.skip = b;
+  P.crouch = P.inCov = false;
+  go('vault');
+  S.cloth();
+}
+// avancement du geste : appel 0 à 0,35 · passage 0,35 à 0,65 · réception 0,65 à 1
+const leapU = (t) => {
+  const L = P.lift;
+  return t < L.tF ? (0.35 * t) / L.tF : t < L.tB ? mix(0.35, 0.65, (t - L.tF) / (L.tB - L.tF)) : Math.min(1, mix(0.65, 1, (t - L.tB) / Math.max(0.05, L.T - L.tB))); // prettier-ignore
+};
 function player(dt, pd) {
   const ix = (K.KeyD ? 1 : 0) - (K.KeyA ? 1 : 0),
     iz = (K.KeyW ? 1 : 0) - (K.KeyS ? 1 : 0),
@@ -717,38 +754,58 @@ function player(dt, pd) {
       }
       return;
     }
-    case 'vault':
+    case 'vault': {
+      const L = P.lift,
+        t = P.t,
+        s = t < L.tF ? L.s0 : L.sp,
+        q = Math.min(1, t / L.tM),
+        y = t < L.tM ? L.y0 + (L.yA - L.y0) * (1 - (1 - q) ** 2) : L.yA - (C.gravity / 2) * (t - L.tM) ** 2;
+      P.h = 0.95;
+      P.v.x = P.dd.x * s;
+      P.v.z = P.dd.z * s;
+      P.v.y = pd > 0 ? (y - P.p.y) / pd : 0;
+      const x0 = P.p.x,
+        z0 = P.p.z;
+      move(P, pd);
+      const stuck = Math.hypot(P.p.x - x0, P.p.z - z0) < s * pd * 0.3;
+      if (stuck) P.t -= pd * 0.5; // quelque chose derrière le muret : on finit dessus
+      L.st = stuck ? (L.st || 0) + pd : 0;
+      if (t >= L.tB || L.st > 0.12) {
+        if (inside(P.p, L.b)) P.p.y = Math.max(P.p.y, L.b.y2 + 0.01);
+        P.skip = null;
+        P.v.x = P.dd.x * L.sp;
+        P.v.z = P.dd.z * L.sp;
+        P.v.y = -C.gravity * Math.max(0, t - L.tM);
+        P.g = false;
+        P.coy = 0;
+        setH(STAND);
+        P.leapT = L.st > 0.12 ? null : t; // la réception continue le même geste jusqu'au sol
+        go('move');
+      }
+      return;
+    }
     case 'mantle': {
       const L = P.lift,
         k = Math.min(1, P.t / L.T);
       setH(1.05);
-      P.p.y = Math.max(P.p.y, L.vault ? mix(L.y0, L.y1, Math.min(1, k / 0.5)) : mix(L.y0, L.y1, sm((k - 0.06) / 0.62)));
-      if (k > 0.6 || L.vault) {
-        const q = L.vault ? L.sp * pd : (L.go / (0.4 * L.T)) * pd,
-          o = P.p;
-        const nx = o.x + P.dd.x * q,
-          nz = o.z + P.dd.z * q;
+      P.p.y = Math.max(P.p.y, mix(L.y0, L.y1, sm((k - 0.06) / 0.62)));
+      if (k > 0.6) {
+        const q = (L.go / (0.4 * L.T)) * pd,
+          nx = P.p.x + P.dd.x * q,
+          nz = P.p.z + P.dd.z * q;
         if (free(nx, P.p.y, nz, 1.05)) {
-          o.x = nx;
-          o.z = nz;
+          P.p.x = nx;
+          P.p.z = nz;
         }
       }
-      if (k >= 1 && !L.vault) {
+      if (k >= 1) {
         P.p.y = Math.max(P.p.y, L.y1);
         const a = wl ? L.sp * 0.7 : 0.8;
         P.v.x = P.dd.x * a;
         P.v.z = P.dd.z * a;
         P.v.y = 0;
-        setH(1.8);
+        setH(STAND);
         P.g = true;
-        go('move');
-      } else if (k >= 1) {
-        P.p.y = Math.max(P.p.y, L.y1 - (free(P.p.x, P.p.y - 0.3, P.p.z, 1) ? 0.3 : 0));
-        P.v.x = P.dd.x * L.sp * (L.vault ? 1.04 : 0.7);
-        P.v.z = P.dd.z * L.sp * (L.vault ? 1.04 : 0.7);
-        P.v.y = 0;
-        setH(1.8);
-        P.g = false;
         go('move');
       }
       return;
@@ -879,7 +936,7 @@ function player(dt, pd) {
     }
   }
   if (P.g && sprint && hs > 6 && !P.crouch) {
-    const b = ledge(P.p, dir, 1.25);
+    const b = ledge(P.p, dir, 1.25, 0.45) || ledge(P.p, dir, 1.25, 0.85); // à pleine vitesse, l'appel se prend plus tôt
     if (b && b.b.t !== 'stair' && (dir.x * dir.x > dir.z * dir.z ? b.b.x2 - b.b.x1 : b.b.z2 - b.b.z1) < 1.4)
       return lift(b, axis(dir, b.b));
   }
@@ -1359,7 +1416,7 @@ function tp([x, y, z, a]) {
   P.st = 'move';
   P.crouch = false;
   P.slideTo = null;
-  P.over = P.skip = null;
+  P.over = P.skip = P.leapT = null;
   P.rel = 0;
   P.melT = 9;
   if (a != null) {
@@ -2382,6 +2439,13 @@ const BOLT = 0.8; // durée du geste de verrou
 function pose(pd) {
   let mode = P.st;
   if (mode === 'move') mode = !P.g && P.coy < 0.02 ? 'air' : P.cover ? 'cover' : 'ground';
+  // après le muret, le geste se prolonge en l'air jusqu'à la réception
+  if (P.leapT != null) {
+    if (mode === 'air') {
+      P.leapT += pd;
+      mode = 'vault';
+    } else if (mode !== 'vault') P.leapT = null;
+  }
   if (mode === 'dead') {
     if (pm.rag) poseMan(pm, lastS, pd);
     return;
@@ -2403,7 +2467,9 @@ function pose(pd) {
     side: wr ? (P.wn.x * -P.dd.z + P.wn.z * P.dd.x > 0 ? -1 : 1) : P.side,
     prog:
       P.lift && ['vault', 'mantle'].includes(mode)
-        ? P.t / P.lift.T
+        ? mode === 'vault'
+          ? leapU(P.leapT ?? P.t)
+          : P.t / P.lift.T
         : mode === 'roll'
           ? P.t / ROLL
           : mode === 'lroll'

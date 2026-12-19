@@ -365,9 +365,9 @@ const under = (p) => {
 };
 /* Rebord à escalader. Renvoie { b, y, d } : boîte, hauteur d'arrivée, distance à la face.
    Les murs d'enceinte ne se grimpent pas, et un escalier ne se grimpe que par le côté. */
-export function ledge(p, dir, maxRel) {
-  const qx = p.x + dir.x * (R + 0.45),
-    qz = p.z + dir.z * (R + 0.45),
+export function ledge(p, dir, maxRel, reach = 0.45) {
+  const qx = p.x + dir.x * (R + reach),
+    qz = p.z + dir.z * (R + reach),
     u = under(p),
     onStair = u?.t === 'stair';
   let best = null;

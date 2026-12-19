@@ -588,6 +588,7 @@ export function poseMan(m, s, dt) {
     gp = null,
     gd = null,
     lp = null,
+    lpk = 1,
     gu = UP.clone();
 
   // cycle de marche : pied au sol qui recule à la vitesse réelle (pas de patinage), puis retour en l'air
@@ -1178,39 +1179,41 @@ export function poseMan(m, s, dt) {
     gd = hipF.clone();
     lp = ro(-0.14, 0.02, 0.28);
   } else if (mode === 'vault') {
-    const D = V(s.dd.x, 0, s.dd.z),
-      r = V(-D.z, 0, D.x).multiplyScalar(s.side || 1),
+    /* Saut d'obstacle : une main prend appui, les jambes repliées passent ensemble sur le côté, l'arme reste braquée devant.
+       0 à 0,35 appel · 0,35 à 0,65 passage · 0,65 à 1 réception. */
+    const D = V(s.dd.x, 0, s.dd.z).normalize(),
+      r = V(-D.z, 0, D.x),
       u = cl(s.prog, 0, 1),
-      e = Math.sin(u * Math.PI);
-    rate = 20;
-    pel = V(0, 0.8 + e * 0.02, 0).addScaledVector(r, -0.05 * e);
+      inn = sm(u / 0.36),
+      outR = sm((u - 0.5) / 0.34), // la jambe de tête se déplie d'abord
+      outL = sm((u - 0.6) / 0.38),
+      tuck = inn * (1 - sm((u - 0.54) / 0.4)),
+      at3 = (a, b, c, k1, k2) => a.lerp(b, k1).lerp(c, k2),
+      P3 = (x, y, z) => V(0, y, 0).addScaledVector(r, x).addScaledVector(D, z);
+    rate = 22;
+    pel = P3(-0.03 * tuck, mix(0.9, 0.6, inn) + 0.26 * sm((u - 0.56) / 0.4), -0.04 + 0.04 * tuck);
     pelUp = UP.clone()
-      .addScaledVector(r, -0.75 * e)
-      .addScaledVector(D, 0.25);
+      .addScaledVector(D, 0.16 + 0.3 * tuck)
+      .addScaledVector(r, -0.55 * tuck);
     chU = UP.clone()
-      .addScaledVector(D, 0.55 * e + 0.1)
-      .addScaledVector(r, -0.35 * e);
-    hipF = chF = D;
-    ftL = [
-      pel
-        .clone()
-        .addScaledVector(r, 0.5 * e + 0.1)
-        .addScaledVector(D, mix(-0.45, 0.5, sm(u)))
-        .add(V(0, -0.8 + e * 0.68, 0)),
-      D.clone(),
-    ];
-    ftR = [
-      pel
-        .clone()
-        .addScaledVector(r, 0.62 * e - 0.05)
-        .addScaledVector(D, mix(-0.2, 0.25, sm(u * 1.2)))
-        .add(V(0, -0.8 + e * 0.5, 0)),
-      D.clone(),
-    ];
-    kL = kR = D.clone().addScaledVector(UP, 0.5);
-    look = D;
+      .addScaledVector(D, 0.3 + 0.34 * tuck - 0.12 * outL)
+      .addScaledVector(r, -0.2 * tuck);
+    hipF = D;
+    chF = D.clone().addScaledVector(r, -0.12 * tuck);
+    const toe = (k) =>
+      D.clone()
+        .addScaledVector(UP, -0.35 * k)
+        .addScaledVector(r, 0.25 * k);
+    ftR = [at3(P3(0.12, 0.34, 0.16), P3(0.4, 0.36, 0.06), P3(0.1, 0.05, 0.36), inn, outR), toe(inn * (1 - outR))];
+    ftL = [at3(P3(-0.1, 0.06, -0.5), P3(0.3, 0.3, -0.34), P3(-0.08, 0.2, -0.14), inn, outL), toe(inn * (1 - outL))];
+    kR = D.clone()
+      .addScaledVector(UP, 0.7)
+      .addScaledVector(r, 0.35 * tuck);
+    kL = D.clone()
+      .addScaledVector(UP, 0.5)
+      .addScaledVector(r, 0.3 * tuck);
+    look = D.clone();
     if (s.combat) {
-      // tir à la volée : une main prend appui, l'autre vise
       const h = V(aim.x, 0, aim.z).normalize();
       chF = D.clone()
         .lerp(h, h.dot(D) > -0.4 ? 0.62 : 0.3)
@@ -1218,7 +1221,8 @@ export function poseMan(m, s, dt) {
       look = aim.clone();
     }
     if (s.plant) {
-      lp = V(s.plant.x - p.x, s.plant.y - p.y + 0.04, s.plant.z - p.z).addScaledVector(r, -0.22);
+      lp = V(s.plant.x - p.x, s.plant.y - p.y + 0.045, s.plant.z - p.z).addScaledVector(r, -0.3);
+      lpk = sm((u - 0.06) / 0.2) * (1 - sm((u - 0.56) / 0.18)); // la main arrive et repart en douceur
     }
   } else if (mode === 'mantle') {
     // 1 accroche, 2 traction, 3 un genou puis l'autre sur le rebord, 4 debout. Mains et pieds visent l'arête réelle.
@@ -1412,6 +1416,21 @@ export function poseMan(m, s, dt) {
           .normalize();
         gu = aimU.clone();
       }
+    } else if (mode === 'vault') {
+      // arme braquée dans le sens de la course, même sans viser
+      const D = V(s.dd.x, 0, s.dd.z).normalize(),
+        r = V(-D.z, 0, D.x);
+      gd = D.clone().addScaledVector(UP, 0.03).normalize();
+      gu = UP.clone();
+      gp = neck
+        .clone()
+        .addScaledVector(UP, -0.1)
+        .addScaledVector(D, m.dual ? 0.5 : 0.3)
+        .addScaledVector(r, m.dual ? 0.14 : 0.1);
+      if (m.dual) {
+        gpL = gp.clone().addScaledVector(r, -0.28);
+        gdL = gd.clone();
+      }
     } else if (m.dual) {
       const a = swing * (st ? 0.36 : 0.27),
         fw = cl(-a / 0.36, -1, 1), // bras droit devant : 1, derrière : -1
@@ -1430,6 +1449,12 @@ export function poseMan(m, s, dt) {
       gd = (st ? V(-0.85, 0.35 + swing * 0.14, -0.5) : V(-0.75, -0.35 + swing * 0.12, -0.65)).applyQuaternion(Q).normalize();
       gu = V(0, 1, -0.2).applyQuaternion(Q);
     }
+  }
+  if (mode === 'vault' && m.dual && gpL && lp) {
+    // pistolets : le poing gauche s'appuie en gardant son arme vers l'avant
+    gpL.lerp(lp.clone().addScaledVector(UP, 0.07), lpk);
+    gdL = V(s.dd.x, 0.05, s.dd.z).normalize();
+    lp = null;
   }
   const flat = mode === 'land' || mode === 'lroll';
   if (gp && m.dual && !gpL) {
@@ -1554,7 +1579,12 @@ export function poseMan(m, s, dt) {
     m.gun[1].visible = true;
   } else {
     const t = lp
-        ? W('lp')
+        ? lpk < 1
+          ? V(-0.02, 0.0, m.gun[0].userData.fore || -0.3)
+              .applyQuaternion(m.gun[0].quaternion)
+              .add(m.gun[0].position)
+              .lerp(W('lp'), lpk)
+          : W('lp')
         : m.dual
           ? W('gL')
           : V(-0.02, 0.0, m.gun[0].userData.fore).applyQuaternion(m.gun[0].quaternion).add(m.gun[0].position),
