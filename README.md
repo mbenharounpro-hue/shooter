@@ -22,7 +22,7 @@ Puis ouvre http://localhost:8000.
 
 ## Mettre en ligne
 
-Dans **Settings → Pages**, choisis **Deploy from a branch**, branche `main`, dossier `/ (root)`. Chaque envoi sur `main` met le site à jour.
+Dans **Settings → Pages**, choisis **Deploy from a branch**, branche `main`, dossier `/ (root)`. Chaque envoi sur `main` met le site à jour. Avant d'envoyer, lance `./version.sh` : il numérote les scripts pour que les navigateurs ne gardent pas une ancienne version.
 
 ## Fichiers
 
