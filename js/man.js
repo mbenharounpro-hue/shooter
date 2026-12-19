@@ -250,9 +250,9 @@ export function poseMan(m, s, dt) {
   if (mode === 'roll') {
     if (m.was !== 'roll') m.back = s.dd.x * -Math.sin(s.aimYaw) + s.dd.z * -Math.cos(s.aimYaw) < -0.5;
     if (m.back) want = wrap(want + Math.PI);
-    if (m.was !== 'roll') m.ry = m.yaw ?? want;
+    if (m.was !== 'roll') m.fr = m.yaw ?? want;
     if (tac) want = s.aimYaw;
-    m.ry += wrap(want - m.ry) * (1 - Math.exp(-20 * dt));
+    m.fr += wrap(want - m.fr) * (1 - Math.exp(-20 * dt));
   }
   m.lt = mode === m.was ? (m.lt || 0) + dt : 0; // temps passé dans ce mouvement
   if (!['dive', 'land', 'lroll'].includes(mode)) m.pth = null;
@@ -979,8 +979,8 @@ export function poseMan(m, s, dt) {
     kR = UP.clone().addScaledVector(r, 0.8);
     look = s.combat ? aim : D;
   } else if (mode === 'roll') {
-    const D = fwd(m.ry), // devant du corps
-      r = rgt(m.ry),
+    const D = fwd(m.fr), // devant du corps
+      r = rgt(m.fr),
       to = V(s.dd.x, 0, s.dd.z), // sens du déplacement : c'est autour de lui que le corps bascule
       ax = V(-to.z, 0, to.x),
       u = cl(s.prog / 0.9, 0, 1), // relevé un peu avant la fin
