@@ -6,7 +6,9 @@ Maquette jouable d'un jeu de tir à la troisième personne : couverture, shootdo
 
 Il faut un ordinateur avec clavier et souris, et une version récente de Chrome, Edge ou Firefox.
 
-Pour une partie en ligne : **Multijoueur → Créer la partie → Copier le lien**, puis envoie le lien à tes amis.
+Pour une partie en ligne : **Multijoueur → Créer un groupe → Copier le lien**, puis envoie le lien à tes amis. Tout le monde se retrouve dans le hub. Le chef du groupe choisit le mode, la carte, le format et le ralenti ; chacun se dit prêt avec **G** et le match part quand tout le groupe est prêt.
+
+Touches, viseur, tenue et direction du shootdodge se règlent dans **Options**.
 
 ## Lancer sur son ordinateur
 
@@ -29,12 +31,14 @@ Dans **Settings → Pages**, choisis **Deploy from a branch**, branche `main`, d
 | `js/config.js` | tous les réglages : vitesses, armes, dégâts, ralenti |
 | `js/game.js` | joueur, tirs, bots, caméra, affichage |
 | `js/man.js` | personnages et animations |
-| `js/level.js` | géométrie de la carte et collisions |
+| `js/level.js` | map d'entraînement et collisions |
+| `js/maps.js` | les quatre cartes de match et leurs versions cloisonnées |
+| `js/prefs.js` | options du joueur : touches, viseur, tenue |
 | `js/world.js` | décor et lumière |
 | `js/physics.js` | corps désarticulés et caisses (Jolt) |
-| `js/net.js` | règles du multijoueur : équipes, manches, scores |
+| `js/net.js` | règles du multijoueur : groupe, prêt, manches, scores |
 | `js/p2p.js` | liaison directe entre les navigateurs |
-| `js/lobby.js` | menu du multijoueur |
+| `js/lobby.js` | menu du groupe et tableau des scores |
 
 ## Limites connues
 

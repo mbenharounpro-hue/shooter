@@ -1,6 +1,16 @@
-// Menu du multijoueur : créer, rejoindre, voir les équipes, tableau des scores.
+// Menu du multijoueur : créer ou rejoindre un groupe, choisir le match, se dire prêt, tableau des scores.
 // Les pseudos viennent d'autres joueurs : toujours posés avec textContent.
 import { MODES } from './net.js';
+import { MAPS, FORMATS } from './maps.js';
+const CHOIX = {
+  mode: Object.entries(MODES).map(([k, m]) => [k, m.n]),
+  map: [[-1, 'Rotation'], ...MAPS.map((m, i) => [i, m.n])],
+  f: [[0, 'Auto'], ...FORMATS.map((f) => [f, f + ' c ' + f])],
+  bt: [
+    [1, 'Avec'],
+    [0, 'Sans, pur skill'],
+  ],
+};
 const el = (t, c, x) => {
   const e = document.createElement(t);
   if (c) e.className = c;
@@ -9,7 +19,6 @@ const el = (t, c, x) => {
 };
 export function createLobby(N, { play, $ }) {
   let open = false,
-    mode = 'elim',
     busy = false,
     sig = '',
     bsig = '';
@@ -51,8 +60,10 @@ export function createLobby(N, { play, $ }) {
       c.append(h);
       const P = N.players().filter((p) => p.team === t);
       for (const p of P.sort((a, b) => b.st[0] - a.st[0])) {
-        const r = el('p', (p.me ? 'me ' : '') + (p.ok ? '' : 'off'));
-        r.append(el('span', '', p.n + (p.me ? ' (toi)' : '')));
+        const r = el('p', (p.me ? 'me ' : '') + (p.ok && !p.out ? '' : 'off')),
+          calm = !full && N.canReady();
+        r.append(el('span', p.host ? 'chef' : '', p.n + (p.me ? ' (toi)' : '')));
+        if (calm && p.rd) r.append(el('i', 'pret', 'prêt'));
         if (full) r.append(el('i', '', p.st[0] + ' / ' + p.st[1]));
         c.append(r);
       }
@@ -73,13 +84,31 @@ export function createLobby(N, { play, $ }) {
       ? 'Envoie le lien à tes amis, ou donne-leur le code. Garde cette page ouverte.'
       : 'Tes adversaires ouvrent cette page et entrent ce code ; pour leur donner accès, utilise Partager en haut à droite.';
     for (const b of document.querySelectorAll('#mpout button,#mpin button')) b.disabled = busy;
-    document.querySelectorAll('[data-m]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.m === mode));
-    $('#mdesc').textContent = MODES[mode].d + '.';
     if (N.on) {
       $('#mpcode').textContent = N.code.toUpperCase();
-      $('#mpgo').textContent = N.ready ? 'Reprendre' : 'Entrer dans l’arène';
-      $('#mpmode').textContent = MODES[N.M.mode].n + ' · ' + MODES[N.M.mode].d;
+      const M = N.M,
+        calm = M.ph === 'hub' || M.ph === 'tour',
+        boss = N.ready && N.host;
+      $('#mpgo').textContent = N.ready ? 'Reprendre' : 'Entrer dans le hub';
+      const me = N.players()[0],
+        [ok, all] = N.ready ? N.count() : [0, 0];
+      $('#mprdy').hidden = !N.canReady();
+      $('#mprdy').setAttribute('aria-pressed', me.rd);
+      $('#mprdy').textContent = me.rd ? 'Prêt, ' + ok + ' sur ' + all : 'Prêt';
+      $('#mpnow').hidden = !(boss && N.canReady() && all > 1);
+      $('#mptour').hidden = !(boss && M.ph === 'hub');
+      $('#mphub').hidden = !(boss && M.ph !== 'hub');
       $('#mpswap').hidden = !N.ready;
+      $('#mpcfg').classList.toggle('ro', !boss);
+      for (const b of document.querySelectorAll('#mpcfg button'))
+        b.setAttribute('aria-pressed', b.dataset.v === String(M.cfg[b.dataset.k]));
+      $('#mpmode').textContent =
+        MODES[M.cfg.mode].d +
+        '. ' +
+        (calm ? 'Prochain match : ' : 'En cours, puis : ') +
+        N.matchName() +
+        '.' +
+        (boss || !N.ready ? '' : ' Le chef du groupe (★) choisit.');
       teams($('#mpteams'), false);
     } else if (ok) {
       const G = N.games(),
@@ -93,7 +122,7 @@ export function createLobby(N, { play, $ }) {
         const b = el('button', 'game');
         b.append(
           el('strong', '', g.code.toUpperCase()),
-          el('span', '', MODES[g.mode].n + ' · ' + g.who.slice(0, 4).join(', ') + (g.who.length > 4 ? '…' : '')),
+          el('span', '', g.who.slice(0, 4).join(', ') + (g.who.length > 4 ? '…' : '')),
           el('em', '', g.who.length + '/10'),
         );
         b.onclick = () => run(() => N.join(g.code));
@@ -117,8 +146,30 @@ export function createLobby(N, { play, $ }) {
     $('#mpb').disabled = false;
     $('#mpb').onclick = () => show(true);
     $('#mpback').onclick = () => show(false);
-    document.querySelectorAll('[data-m]').forEach((b) => (b.onclick = () => ((mode = b.dataset.m), L.refresh())));
-    $('#mpnew').onclick = () => run(() => N.create(mode));
+    for (const box of document.querySelectorAll('[data-cfg]')) {
+      const k = box.dataset.cfg;
+      for (const [v, t] of CHOIX[k]) {
+        const b = el('button', '', t);
+        b.dataset.k = k;
+        b.dataset.v = v;
+        b.onclick = () => N.setCfg({ [k]: v });
+        box.append(b);
+      }
+    }
+    $('#mpnew').onclick = () => run(() => N.create());
+    $('#mprdy').onclick = () => {
+      N.toggleOk();
+      if (N.players()[0].rd) play();
+    };
+    $('#mpnow').onclick = () => {
+      N.startNow();
+      play();
+    };
+    $('#mptour').onclick = () => {
+      N.tour();
+      play();
+    };
+    $('#mphub').onclick = () => N.toHub();
     $('#mpjoin').onsubmit = (e) => {
       e.preventDefault();
       run(() => N.join($('#code').value));

@@ -123,18 +123,52 @@ export function sign(text, { w = 4, h = 1, bg = null, fg = '#f6f1e6', size = 150
     new THREE.MeshBasicMaterial({ map: t, transparent: true, polygonOffset: true, polygonOffsetFactor: -3, toneMapped: false }),
   );
 }
-export function build(scene) {
+function blocks(parent, list, col = {}) {
   const by = {};
-  for (const b of B) (by[b.t] ||= []).push(b);
-  for (const t in by) {
+  for (const b of list) (by[(b.c || b.t) + '|' + b.t] ||= []).push(b);
+  for (const k in by) {
+    const [c, t] = k.split('|');
     const m = new THREE.Mesh(
-      merged(by[t]),
-      new THREE.MeshStandardMaterial({ color: COL[t], map: grid, vertexColors: true, roughness: t === 'floor' ? 0.95 : 0.82 }),
+      merged(by[k]),
+      new THREE.MeshStandardMaterial({
+        color: col[c] || COL[c] || col[t] || COL[t],
+        map: grid,
+        vertexColors: true,
+        roughness: t === 'floor' ? 0.95 : 0.82,
+      }),
     );
     m.castShadow = t !== 'floor';
     m.receiveShadow = true;
-    scene.add(m);
+    parent.add(m);
   }
+}
+// Décor d'une carte de match ; l'ancien est libéré
+let cur = null;
+export function showMap(scene, map) {
+  if (cur) {
+    scene.remove(cur);
+    cur.traverse((o) => {
+      o.geometry?.dispose();
+      if (o.material) {
+        if (o.material.map && o.material.map !== grid) o.material.map.dispose();
+        o.material.dispose();
+      }
+    });
+    cur = null;
+  }
+  if (!map) return;
+  cur = new THREE.Group();
+  blocks(cur, map.boxes, map.col);
+  for (const k of [1, -1]) {
+    const m = sign(map.n.toUpperCase(), { w: 7, h: 1.8 });
+    m.position.set(0, 4.4, k * (map.lim.z2 - 0.03));
+    m.rotation.y = k > 0 ? Math.PI : 0;
+    cur.add(m);
+  }
+  scene.add(cur);
+}
+export function build(scene, base) {
+  blocks(base, B);
   // ciel de fin d'après-midi
   const sky = new THREE.Mesh(
     new THREE.SphereGeometry(300, 32, 16),
@@ -176,7 +210,7 @@ export function build(scene) {
     m.position.set(x, y, z);
     if (flat) m.rotation.set(-Math.PI / 2, 0, ry);
     else m.rotation.y = ry;
-    scene.add(m);
+    base.add(m);
     return m;
   };
   const A = '#e2502f',
@@ -192,16 +226,16 @@ export function build(scene) {
   // étapes du parcours
   const st = (t, s, x, y, z, ry) => put(sign(t, { w: 2.4, h: 0.8, bg: T, sub: s, size: 130 }), x, y, z, ry);
   st('Saute le muret', 'en sprintant', -18, 2.4, -3.97, 0);
-  st('Glisse', 'sprint + C', -28.5, 2.4, -3.97, 0);
-  st('Grimpe', 'E', -36.2, 2.6, -3.97, 0);
+  st('Glisse', 'sprint puis accroupi', -28.5, 2.4, -3.97, 0);
+  st('Grimpe', 'saute face au mur', -36.2, 2.6, -3.97, 0);
   st('Cours sur le mur', 'saut, garde la direction', -45.97, 3.6, 1.4, Math.PI / 2);
-  st('D’un mur à l’autre', 'E puis E', -38.02, 4.4, -24, -Math.PI / 2).position.set(-37.96, 5, -20.95);
-  st('Plonge', 'Espace', -23.6, 6.6, -23.97, 0);
+  st('D’un mur à l’autre', 'saute, puis saute encore', -38.02, 4.4, -24, -Math.PI / 2).position.set(-37.96, 5, -20.95);
+  st('Plonge', 'shootdodge dans la vitre', -23.6, 6.6, -23.97, 0);
   for (const d of [10, 20, 35, 50]) put(sign(d + ' m', { w: 2.4, h: 0.9, size: 220 }), 18 + d, 0.02, -12, -Math.PI / 2, true);
   const line = new THREE.Mesh(new THREE.PlaneGeometry(0.15, 24), new THREE.MeshBasicMaterial({ color: A }));
   line.rotation.x = -Math.PI / 2;
   line.position.set(16.2, 0.015, 0);
-  scene.add(line);
+  base.add(line);
 }
 export function gate(scene, b) {
   // portique d'un point de passage

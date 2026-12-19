@@ -47,16 +47,29 @@ export async function init(url, boxes) {
   sys = jolt.GetPhysicsSystem();
   bi = sys.GetBodyInterface();
   sys.SetGravity(new J.Vec3(0, -14, 0));
-  for (const b of boxes)
+  setStatic(boxes);
+  kin = body(new J.CapsuleShape(0.5, 0.34), { x: 0, y: -50, z: 0 }, { x: 0, y: 0, z: 0, w: 1 }, J.EMotionType_Kinematic, 2);
+  kinId = kin.GetID();
+}
+let fixed = [];
+export function setStatic(boxes) {
+  if (!J) return;
+  for (const b of fixed) {
+    bi.RemoveBody(b.GetID());
+    bi.DestroyBody(b.GetID());
+  }
+  fixed = boxes.map((b) =>
     body(
-      new J.BoxShape(new J.Vec3((b.x2 - b.x1) / 2, (b.y2 - b.y1) / 2, (b.z2 - b.z1) / 2), 0.02),
+      new J.BoxShape(
+        jv({ x: (b.x2 - b.x1) / 2, y: (b.y2 - b.y1) / 2, z: (b.z2 - b.z1) / 2 }),
+        Math.min(0.02, (b.x2 - b.x1) / 4, (b.z2 - b.z1) / 4, (b.y2 - b.y1) / 4),
+      ),
       { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2, z: (b.z1 + b.z2) / 2 },
       { x: 0, y: 0, z: 0, w: 1 },
       J.EMotionType_Static,
       0,
-    );
-  kin = body(new J.CapsuleShape(0.5, 0.34), { x: 0, y: -50, z: 0 }, { x: 0, y: 0, z: 0, w: 1 }, J.EMotionType_Kinematic, 2);
-  kinId = kin.GetID();
+    ),
+  );
 }
 function body(shape, p, q, type, layer, o = {}) {
   const c = new J.BodyCreationSettings(shape, rv(p), jq(q), type, layer);

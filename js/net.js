@@ -3,9 +3,14 @@
    - Tout passe par la « présence » : un objet par joueur, renvoyé en entier ~30 fois/s.
      Les événements (tirs, impacts, morts) y sont gardés quelques instants avec un numéro : rien ne se perd si un envoi saute.
    - Chacun calcule son personnage et ses tirs. Le tireur décide de l'impact, la victime applique ses dégâts.
-   - L'hôte (le plus ancien joueur présent) tient équipes, manches et scores ; s'il part, le suivant reprend l'état.
+   - Le groupe se retrouve dans le hub (la map d'entraînement). Le chef, c'est-à-dire le plus ancien joueur présent, choisit
+     le match et tient équipes, manches et scores ; s'il part, le suivant reprend l'état.
+   - Étapes : hub -> (tour de la carte) -> count -> play -> end -> over -> hub.
    Les données reçues viennent d'autres joueurs : elles sont vérifiées et bornées avant usage. */
 import { WEAPONS } from './config.js';
+import { MAPS, FORMATS, buildMap } from './maps.js';
+import { los } from './level.js';
+import { SKINS } from './prefs.js';
 export const MODES = {
   elim: { n: 'Élimination', d: 'Une vie par manche, premier à 5', target: 5, time: 100 },
   tdm: { n: 'Mêlée par équipe', d: 'Retour en 3 s, premier à 25', target: 25, time: 420 },
@@ -14,7 +19,10 @@ const MD = ['ground', 'cover', 'dive', 'land', 'getup', 'slide', 'roll', 'vault'
   PARTS = ['arm', 'leg', 'belly', 'body', 'head'],
   DELAY = 110,
   STALE = 6000,
+  HOLD = 15000,
   MAX = 10;
+const PH = ['hub', 'tour', 'count', 'play', 'end', 'over'],
+  CFG = { mode: 'elim', map: -1, f: 0, bt: 1 }; // carte -1 : rotation ; format 0 : selon le nombre de joueurs
 const r2 = (v) => Math.round(v * 100) / 100,
   r3 = (v) => Math.round(v * 1000) / 1000,
   num = (v, a, b, d = 0) => (Number.isFinite(v) ? Math.max(a, Math.min(b, v)) : d),
@@ -24,7 +32,12 @@ const r2 = (v) => Math.round(v * 100) / 100,
       .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, '')
       .trim()
       .slice(0, n);
-const SPAWN = [0, -6, 5, -12, 12];
+const cfgOk = (c) => ({
+  mode: MODES[c?.mode] ? c.mode : 'elim',
+  map: MAPS[c?.map] ? c.map : -1,
+  f: FORMATS.includes(c?.f) ? c.f : 0,
+  bt: c?.bt === 0 ? 0 : 1,
+});
 
 export function createNet(g) {
   const N = {
@@ -32,6 +45,7 @@ export function createNet(g) {
     code: '',
     team: 0,
     frozen: false,
+    live: false,
     name: clean(g.store.get('pseudo', '')) || 'Joueur ' + (10 + Math.floor(Math.random() * 89)),
     M: null,
     host: false,
@@ -53,9 +67,29 @@ export function createNet(g) {
     seenPh = '',
     deadRound = 0,
     spec = 0,
-    mode0 = 'elim';
-  const fresh = (r, t = performance.now()) => t - r.seen < STALE;
-  const M0 = () => ({ e: 0, ph: 'wait', n: 0, left: 0, sc: [0, 0], tm: {}, st: {}, pl: [], mode: mode0, w: -1 });
+    wkey = '',
+    okv = 0,
+    force = false,
+    falls = [];
+  const fresh = (r, t = performance.now(), lim = STALE) => t - r.seen < lim;
+  const M0 = () => ({
+    e: 0,
+    ph: 'hub',
+    n: 0,
+    left: 0,
+    sc: [0, 0],
+    tm: {},
+    st: {},
+    pl: [],
+    w: -1,
+    mode: 'elim',
+    map: 0,
+    f: 5,
+    bt: 1,
+    rot: 0,
+    cv: 1,
+    cfg: { ...CFG, ...cfgOk(g.store.get('match', CFG)) },
+  });
 
   // ---------- connexion ----------
   N.init = async () => {
@@ -94,7 +128,7 @@ export function createNet(g) {
     const G = new Map();
     for (const p of lobby?.peers?.() || []) {
       const c = p.presence?.g;
-      if (p.sameTab || typeof c !== 'string' || !/^[a-z]{4}$/.test(c)) continue;
+      if (p.sameTab || p.presence.v !== 3 || typeof c !== 'string' || !/^[a-z]{4}$/.test(c)) continue;
       const o = G.get(c) || { code: c, mode: MODES[p.presence.k] ? p.presence.k : 'elim', who: [] };
       o.who.push(clean(p.presence.n) || 'Joueur');
       G.set(c, o);
@@ -107,7 +141,7 @@ export function createNet(g) {
     if (N.on) send({ n: N.name });
   };
   const send = (p) => room?.presence(p).catch(() => {});
-  N.join = async (code, mode) => {
+  N.join = async (code, fresh_) => {
     code = String(code || '')
       .toLowerCase()
       .replace(/[^a-z]/g, '');
@@ -119,13 +153,13 @@ export function createNet(g) {
     }
     let r;
     try {
-      r = await lobby.join('tps-' + code);
+      r = await lobby.join('tps3-' + code);
     } catch (e) {
       return e.code === 'not_permitted'
         ? 'Ton accès à cette page ne permet pas de rejoindre une partie.'
         : 'Connexion impossible, réessaie dans un instant.';
     }
-    if (N.direct && !mode) {
+    if (N.direct && !fresh_) {
       // il faut trouver au moins un joueur de la partie
       for (let k = 0; k < 100 && !r.peers().some((p) => !p.sameTab); k++) await new Promise((s) => setTimeout(s, 250));
       if (!r.peers().some((p) => !p.sameTab)) {
@@ -141,19 +175,21 @@ export function createNet(g) {
       return 'Cette partie est pleine (10 joueurs).';
     }
     room = r;
-    mode0 = MODES[mode] ? mode : N.games().find((o) => o.code === code)?.mode || 'elim';
     recs = new Map();
     ev = [];
     fv = [];
     out.clear();
     seq = Math.floor((Date.now() - 1.7e12) / 100);
     me = null;
-    j0 = Infinity; // compte comme joueur une fois entré dans l'arène
+    j0 = Infinity; // compte comme joueur une fois entré dans le hub
     N.ready = false;
     N.want = null;
     clock = performance.now();
     seenRound = deadRound = 0;
-    seenPh = '';
+    seenPh = wkey = '';
+    okv = 0;
+    force = N.live = false;
+    falls = [];
     N.M = M0();
     N.host = false;
     N.frozen = false;
@@ -169,8 +205,8 @@ export function createNet(g) {
         g.lost('La connexion à la partie a été perdue.');
       },
     );
-    send({ n: N.name, j: null, e: [], f: [], s: null, m: null, wt: null });
-    lobby.presence({ g: code, n: N.name, k: mode0 }).catch(() => {});
+    send({ n: N.name, j: null, e: [], f: [], s: null, m: null, wt: null, rd: null, sk: g.skin() });
+    lobby.presence({ v: 3, g: code, n: N.name, k: N.M.cfg.mode }).catch(() => {});
     g.ui();
     return '';
   };
@@ -181,14 +217,72 @@ export function createNet(g) {
     j0 = Date.now();
     send({ j: j0 });
   };
-  N.create = (mode) => {
+  // ---------- groupe : choix du match, prêt ----------
+  N.setCfg = (p) => {
+    if (!N.on || !N.host) return;
+    const M = N.M;
+    M.cfg = cfgOk({ ...M.cfg, ...p });
+    M.cv++; // le match a changé : chacun reconfirme
+    if (M.ph === 'tour') M.map = M.cfg.map < 0 ? M.rot : M.cfg.map, M.f = M.cfg.f || M.f, M.bt = M.cfg.bt; // prettier-ignore
+    lastM = 0;
+    g.store.set('match', M.cfg);
+    lobby?.presence({ k: M.cfg.mode }).catch(() => {});
+    g.ui();
+  };
+  N.isOk = (id) => (id === me ? okv : recs.get(id)?.rd) === N.M.cv;
+  N.canReady = () => N.on && N.ready && ['hub', 'tour', 'over'].includes(N.M.ph);
+  N.toggleOk = () => {
+    if (!N.canReady()) return;
+    okv = okv === N.M.cv ? 0 : N.M.cv;
+    send({ rd: okv });
+    okv ? g.S.gate() : g.S.pop();
+    g.ui();
+  };
+  N.count = () => {
+    const L = ids(performance.now(), HOLD);
+    return [L.filter(N.isOk).length, Math.max(L.length, Math.min(MAX, recs.size + 1))]; // y compris ceux encore au menu
+  };
+  N.startNow = () => {
+    if (N.host && N.canReady()) force = true;
+  };
+  N.tour = () => {
+    const M = N.M;
+    if (!N.host || M.ph !== 'hub') return;
+    Object.assign(M, { map: M.cfg.map < 0 ? M.rot : M.cfg.map, f: M.cfg.f || (ids(performance.now(), HOLD).length > 1 ? autoF() : 5), bt: M.cfg.bt, ph: 'tour', left: 0 }); // prettier-ignore
+    lastM = 0;
+  };
+  N.toHub = () => {
+    const M = N.M;
+    if (!N.host || M.ph === 'hub') return;
+    Object.assign(M, { ph: 'hub', left: 0, cv: M.cv + 1 });
+    lastM = 0;
+  };
+  // plus petit format qui contient tout le monde
+  const autoF = () => {
+    const c = [0, 0];
+    for (const id of ids(performance.now(), HOLD)) c[N.M.tm[id] || 0]++;
+    return FORMATS.find((f) => f >= Math.max(...c, 1)) || 5;
+  };
+  N.matchName = () => {
+    const c = N.M.cfg;
+    return [
+      MODES[c.mode].n,
+      MAPS[c.map < 0 ? N.M.rot : c.map].n,
+      ((f) => f + ' contre ' + f)(c.f || autoF()),
+      c.bt ? '' : 'sans ralenti',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  };
+  N.setSkin = () => send({ sk: g.skin() });
+  N.create = () => {
     const a = 'abcdefghjkmnprstuvwxyz';
-    return N.join(Array.from({ length: 4 }, () => a[Math.floor(Math.random() * a.length)]).join(''), mode);
+    return N.join(Array.from({ length: 4 }, () => a[Math.floor(Math.random() * a.length)]).join(''), true);
   };
   N.leave = () => {
     if (!N.on) return;
     N.on = false;
-    N.frozen = false;
+    N.frozen = N.live = false;
     for (const r of recs.values()) if (r.bot) g.delBot(r.bot);
     recs.clear();
     room?.leave?.().catch?.(() => {});
@@ -221,7 +315,10 @@ export function createNet(g) {
       (P.caught ? 64 : 0) |
       (P.sh > 0 ? 128 : 0) |
       (P.near ? 256 : 0) |
-      (P.out ? 512 : 0);
+      (P.out ? 512 : 0) |
+      (P.inv > 0 && N.live ? 1024 : 0) |
+      (g.scoped() ? 2048 : 0) |
+      (P.melT < 1 ? 4096 : 0);
     return [
       Math.round(performance.now()),
       r3(P.p.x),
@@ -264,9 +361,9 @@ export function createNet(g) {
     const f = a[10];
     return {
       t: a[0],
-      x: num(a[1], -22, 22),
-      y: num(a[2], -1, 9),
-      z: num(a[3], 15, 51, 33),
+      x: num(a[1], -80, 80),
+      y: num(a[2], -12, 30),
+      z: num(a[3], -80, 80),
       vx: num(a[4], -20, 20),
       vy: num(a[5], -25, 25),
       vz: num(a[6], -20, 20),
@@ -283,6 +380,9 @@ export function createNet(g) {
       sh: f & 128 ? 1 : -1,
       near: !!(f & 256),
       out: !!(f & 512),
+      prot: !!(f & 1024),
+      scoped: !!(f & 2048),
+      mel: !!(f & 4096),
       hp: num(a[11], 0, 100),
       w: WEAPONS[a[12]] ? a[12] : 0,
       h: num(a[13], 0.4, 1.9, 1.8),
@@ -296,9 +396,9 @@ export function createNet(g) {
       lean: num(a[21], -1, 1),
       cs: a[22] < 0 ? -1 : 1,
       rel: num(a[23], 0, 1),
-      px: num(a[24], -60, 80),
-      py: num(a[25], -2, 12),
-      pz: num(a[26], -60, 60),
+      px: num(a[24], -80, 80),
+      py: num(a[25], -12, 30),
+      pz: num(a[26], -80, 80),
       lr: num(a[27], 0.3, 2.3, 1),
       d: num(a[28], 0, 1.2, 0.32),
       top: num(a[29], 0, 9, 1.2),
@@ -321,12 +421,15 @@ export function createNet(g) {
     out.set(peer, o);
   };
   N.died = (by, part) => {
+    if (!N.live) return;
+    falls.push([g.P.p.x, g.P.p.z, performance.now()]);
+    if (falls.length > 4) falls.shift();
     deadRound = N.M.n;
     spec = 0;
     push(ev, 10, ['d', by || '', Math.max(0, PARTS.indexOf(part))]);
     onDeath(me, by || '', part || 'body');
   };
-  N.fight = () => N.on && (N.M.ph === 'play' || N.M.ph === 'wait');
+  N.fight = () => N.on && N.M.ph === 'play';
 
   // ---------- réception ----------
   const nameOf = (id) => (id === me ? N.name : recs.get(id)?.name || 'Un joueur');
@@ -350,7 +453,9 @@ export function createNet(g) {
       !m ||
       typeof m !== 'object' ||
       !MODES[m.mode] ||
-      !['wait', 'count', 'play', 'end', 'over'].includes(m.ph) ||
+      !MAPS[m.map] ||
+      !FORMATS.includes(m.f) ||
+      !PH.includes(m.ph) ||
       !Array.isArray(m.sc)
     )
       return;
@@ -370,6 +475,12 @@ export function createNet(g) {
       st,
       pl: (Array.isArray(m.pl) ? m.pl : []).slice(0, MAX).map(String),
       mode: m.mode,
+      map: m.map,
+      f: m.f,
+      bt: m.bt ? 1 : 0,
+      rot: MAPS[m.rot] ? m.rot : 0,
+      cv: num(m.cv, 1, 1e6, 1),
+      cfg: cfgOk(m.cfg),
       w: num(m.w, -1, 1, -1),
     };
   }
@@ -397,6 +508,11 @@ export function createNet(g) {
       r.ep = num(q.ep, 0, 1e6);
       r.name = clean(q.n) || 'Joueur';
       r.wt = q.wt === 0 || q.wt === 1 ? q.wt : null;
+      if (r.rd !== q.rd) {
+        r.rd = num(q.rd, 0, 1e6);
+        g.ui();
+      }
+      r.sk = SKINS[q.sk] ? q.sk : 0;
       if (q.m) readMatch(q.m, p.peer);
       const s = dec(q.s);
       if (s && s.t !== r.buf.at(-1)?.t) {
@@ -478,7 +594,11 @@ export function createNet(g) {
     b.name = r.name;
     b.away = !fresh(r, t);
     b.team = N.M.tm[r.id] ?? 1 - N.team;
-    g.dress(b, b.team === N.team, q.w);
+    b.prot = q.prot && N.live;
+    b.scoped = q.scoped;
+    if (q.mel && !b.mel) g.swung(b);
+    b.mel = q.mel;
+    g.dress(b, r.sk || 0, !N.live ? 0 : b.team === N.team ? 1 : 2, q.w);
     const dead = q.mode === 'dead';
     if (dead && b.alive) g.fall(b, q.out);
     else if (!dead && !b.alive && !(b.diedT > t - 400)) g.rise(b);
@@ -511,8 +631,8 @@ export function createNet(g) {
   }
 
   // ---------- hôte ----------
-  const ids = (t) =>
-    [...[...recs.values()].filter((r) => fresh(r, t) && r.j < Infinity).map((r) => [r.j, r.id]), [j0, me]]
+  const ids = (t, lim) =>
+    [...[...recs.values()].filter((r) => fresh(r, t, lim) && r.j < Infinity).map((r) => [r.j, r.id]), [j0, me]]
       .filter((a) => a[1])
       .sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : 1))
       .map((a) => a[1])
@@ -521,7 +641,7 @@ export function createNet(g) {
     id === me ? g.P.st !== 'dead' : recs.get(id)?.buf.at(-1)?.mode !== 'dead' && recs.get(id)?.dead !== N.M.n;
   function rule(t, dt) {
     const M = N.M,
-      L = ids(t),
+      L = ids(t, HOLD), // un joueur figé quelques secondes ne fait pas tomber le match
       cnt = [0, 0],
       full = MODES[M.mode],
       set = (ph, left) => {
@@ -529,9 +649,11 @@ export function createNet(g) {
         M.left = left;
         lastM = 0;
       },
+      // ceux qui jouent : les premiers arrivés de chaque équipe, dans la limite du format
+      line = () => [0, 1].flatMap((k) => L.filter((id) => M.tm[id] === k).slice(0, M.f)),
       round = (left) => {
         M.n++;
-        M.pl = L.slice();
+        M.pl = line();
         M.w = -1;
         set('count', left);
       };
@@ -570,102 +692,158 @@ export function createNet(g) {
         for (const k in M.st) M.st[k] = [0, 0];
       };
     M.left = Math.max(0, M.left - dt);
-    if (M.ph !== 'wait' && !two) {
-      set('wait', 0);
+    const calm = M.ph === 'hub' || M.ph === 'tour';
+    if (!calm && !two) {
+      M.cv++;
+      set('hub', 0);
       return;
     }
-    if (M.ph === 'wait') {
-      if (two) {
+    if (calm || M.ph === 'over') {
+      if (two && (force || (L.every(N.isOk) && L.length >= Math.min(MAX, recs.size + 1)))) {
+        Object.assign(M, { mode: M.cfg.mode, map: M.cfg.map < 0 ? M.rot : M.cfg.map, f: M.cfg.f || autoF(), bt: M.cfg.bt });
         reset();
         round(6);
-      }
+      } else if (M.ph === 'over' && M.left <= 0) set('hub', 0);
+      force = false;
     } else if (M.ph === 'count') {
-      M.pl = L.slice();
-      if (M.left <= 0) set('play', full.time);
+      M.pl = line();
+      if (M.left <= 0) set('play', full.time + (M.f > 2 && M.mode === 'elim' ? 30 : 0));
     } else if (M.ph === 'play') {
       const up = [0, 0];
       for (const id of M.pl) if (L.includes(id) && alive(id)) up[M.tm[id]]++;
       const end = (w) => {
         M.w = w;
         if (w >= 0 && M.mode === 'elim') M.sc[w]++;
-        set(
-          M.mode === 'tdm' || Math.max(...M.sc) >= full.target ? 'over' : 'end',
-          M.mode === 'tdm' || Math.max(...M.sc) >= full.target ? 10 : 4,
-        );
+        const over = M.mode === 'tdm' || Math.max(...M.sc) >= full.target;
+        if (over) {
+          if (M.cfg.map < 0) M.rot = (M.map + 1) % MAPS.length;
+          M.cv++;
+        }
+        set(over ? 'over' : 'end', over ? 15 : 4);
       };
       if (M.mode === 'elim') {
-        if (full.time - M.left > 1.2 && (!up[0] || !up[1])) end(up[0] ? 0 : up[1] ? 1 : -1);
+        if (full.time + (M.f > 2 ? 30 : 0) - M.left > 1.2 && (!up[0] || !up[1])) end(up[0] ? 0 : up[1] ? 1 : -1);
         else if (M.left <= 0) end(up[0] === up[1] ? -1 : up[0] > up[1] ? 0 : 1);
       } else if (Math.max(...M.sc) >= full.target || M.left <= 0) end(M.sc[0] === M.sc[1] ? -1 : M.sc[0] > M.sc[1] ? 0 : 1);
-    } else if (M.left <= 0) {
-      if (M.ph === 'over') reset();
-      round(M.ph === 'over' ? 6 : 3.5);
+    } else if (M.left <= 0) round(3.5);
+    if (M.ph === 'play' && M.mode === 'tdm') {
+      const p = line().filter((id) => !M.pl.includes(id));
+      if (p.length)
+        M.pl = M.pl
+          .filter((id) => L.includes(id))
+          .concat(p)
+          .slice(0, MAX); // renfort en cours de mêlée
     }
   }
+  N.map = () => (N.on && N.M.ph !== 'hub' ? buildMap(N.M.map, N.M.f) : null);
   N.spawnAt = () => {
     const M = N.M,
-      L = Object.keys(M.tm)
+      m = N.map(),
+      mates = Object.keys(M.tm)
         .filter((k) => M.tm[k] === N.team)
         .sort(),
-      i = Math.max(0, L.indexOf(me)) % 5,
-      far = M.ph === 'play' || M.ph === 'wait' ? Math.floor(Math.random() * 5) : i,
-      x = SPAWN[far];
-    return N.team ? [-x, 0, 49.2, 0] : [x, 0, 16.8, Math.PI];
+      i = Math.max(0, mates.indexOf(me));
+    if (!m) return [[0, -2, 2, -4, 4][i % 5], 0, 5 + N.team * 1.6, 0];
+    const S = m.spawns[N.team];
+    if (M.ph !== 'play' || M.mode !== 'tdm') return S[(i * 2 + (M.n % 2)) % S.length];
+    // mêlée : l'endroit le plus sûr, loin des adversaires, hors de leur vue et près des siens
+    const t = performance.now(),
+      foes = [],
+      pals = [];
+    for (const r of recs.values()) if (r.bot?.alive) (r.bot.team === N.team ? pals : foes).push(r.bot.p);
+    let best = S[0],
+      bs = -1e9;
+    for (const q of [...m.spawns[0], ...m.spawns[1], ...m.extra]) {
+      let v = Math.random() * 5 + (S.includes(q) ? 5 : 0);
+      for (const p of foes) {
+        const d = Math.hypot(p.x - q[0], p.z - q[2]);
+        v -= Math.max(0, 22 - d) * 1.6;
+        if (los({ x: p.x, y: p.y + 1.6, z: p.z }, { x: q[0], y: 1.3, z: q[2] })) v -= 45;
+      }
+      let near = 99;
+      for (const p of pals) near = Math.min(near, Math.hypot(p.x - q[0], p.z - q[2]));
+      if (near < 1.4) v -= 60;
+      else if (near < 99) v -= Math.min(10, Math.abs(near - 7) * 0.5);
+      for (const [x, z, at] of falls) if (t - at < 15000 && Math.hypot(x - q[0], z - q[2]) < 10) v -= 12;
+      if (v > bs) {
+        bs = v;
+        best = q;
+      }
+    }
+    return best;
   };
   N.mayRespawn = (t) => {
     const M = N.M;
-    if (M.ph === 'wait') return t > 2.4;
-    if (M.ph === 'play' && M.mode === 'tdm') return t > 3;
-    return false;
+    if (M.ph === 'tour') return t > 2.4;
+    return M.ph === 'play' && M.mode === 'tdm' && M.pl.includes(me) && t > 3;
   };
   // réactions locales aux changements de phase
   function react() {
     const M = N.M,
       P = g.P,
-      mine = M.tm[me];
+      mine = M.tm[me],
+      key = g.key;
+    N.live = M.ph !== 'hub' && M.ph !== 'tour';
     if (mine != null && mine !== N.team) {
       N.team = mine;
       if (N.want === mine) {
         N.want = null;
         send({ wt: null });
       }
-      if (M.ph === 'wait') g.respawn();
+      if (N.live && M.ph !== 'play') g.respawn();
       g.ui();
     }
+    // la carte suit l'étape : hub, puis terrain du match ; règles (ralenti, adrénaline) posées au même moment
+    const w = M.ph === 'hub' ? 'hub' : M.map + ':' + M.f + ':' + M.bt + ':' + N.live;
+    if (w !== wkey) {
+      const first = !wkey;
+      wkey = w;
+      g.world(N.map(), M.bt, N.live);
+      if (!first || M.ph !== 'hub') g.respawn();
+      lastSend = 0;
+    }
+    const inn = M.pl.includes(me);
+    if (M.ph === 'play' && M.mode === 'tdm' && inn && P.out && M.n === seenRound) g.respawn();
     if (M.ph === seenPh && M.n === seenRound) return;
-    const newRound = M.n !== seenRound;
+    const newRound = M.n !== seenRound,
+      sc = M.sc[N.team] + ' à ' + M.sc[1 - N.team],
+      out = () => {
+        g.sitOut();
+        g.toast(
+          M.mode === 'elim' && M.ph === 'play' ? 'Manche en cours' : 'Équipe au complet',
+          M.mode === 'elim' && M.ph === 'play' ? 'Tu entres à la prochaine' : 'Tu regardes ce match',
+        );
+      };
     if (M.ph === 'count' && newRound) {
       deadRound = 0;
-      g.respawn(true);
-      const a = M.sc[N.team],
-        b = M.sc[1 - N.team];
-      g.toast(a || b ? a + ' à ' + b : MODES[M.mode].n, 'Prépare-toi');
+      falls = [];
+      if (!inn) out();
+      else {
+        g.respawn();
+        const a = M.sc[0] + M.sc[1] > 0;
+        g.toast(
+          a ? sc : MAPS[M.map].n,
+          a ? 'Prépare-toi' : MODES[M.mode].n + ' · ' + M.f + ' contre ' + M.f + (M.bt ? '' : ' · sans ralenti'),
+        );
+      }
       g.S.pop();
     } else if (M.ph === 'play') {
-      if (M.mode === 'elim' && newRound && !M.pl.includes(me)) {
-        g.sitOut();
-        g.toast('Manche en cours', 'Tu entres à la prochaine');
-      } else {
-        if (newRound) g.respawn(true);
+      if (!inn) out();
+      else {
+        if (newRound) g.respawn();
+        P.inv = Math.max(P.inv, 1.5);
         g.toast('Combat', '');
         g.S.gate();
       }
     } else if (M.ph === 'end') {
-      g.toast(
-        M.w < 0 ? 'Manche nulle' : M.w === N.team ? 'Manche gagnée' : 'Manche perdue',
-        M.sc[N.team] + ' à ' + M.sc[1 - N.team],
-      );
+      g.toast(M.w < 0 ? 'Manche nulle' : M.w === N.team ? 'Manche gagnée' : 'Manche perdue', sc);
       M.w === N.team ? g.S.win() : g.S.fail();
     } else if (M.ph === 'over') {
-      g.toast(
-        M.w < 0 ? 'Égalité' : M.w === N.team ? 'Victoire' : 'Défaite',
-        M.sc[N.team] + ' à ' + M.sc[1 - N.team] + ' · revanche dans 10 s',
-      );
+      g.toast(M.w < 0 ? 'Égalité' : M.w === N.team ? 'Victoire' : 'Défaite', sc + ' · ' + key('KeyG') + ' pour enchaîner');
       M.w === N.team ? g.S.win() : g.S.fail();
-    } else if (M.ph === 'wait') {
-      if (seenPh) g.toast('En attente d’un adversaire', 'La partie reprend dès qu’il arrive');
-      if (P.st === 'dead') P.t = Math.max(P.t, 1);
-    }
+    } else if (M.ph === 'tour') g.toast(MAPS[M.map].n, 'Visite libre, ' + key('KeyG') + ' quand tu es prêt');
+    else if (seenPh) g.toast('Retour au hub', key('KeyG') + ' quand tu es prêt');
+    else g.toast('Hub du groupe', 'Entraîne-toi, puis ' + key('KeyG') + ' quand tu es prêt');
     seenPh = M.ph;
     seenRound = M.n;
     g.ui();
@@ -719,6 +897,7 @@ export function createNet(g) {
           tm: { ...M.tm },
           st: JSON.parse(JSON.stringify(M.st)),
           pl: M.pl.slice(),
+          cfg: { ...M.cfg },
         };
       }
       send(q);
@@ -735,18 +914,21 @@ export function createNet(g) {
       m = Math.floor(M.left / 60),
       s = String(Math.floor(M.left % 60)).padStart(2, '0'),
       a = M.sc[N.team],
-      b = M.sc[1 - N.team];
+      b = M.sc[1 - N.team],
+      [ok, all] = N.count(),
+      wait = all < 2 ? 'En attente d’un autre joueur, code ' + N.code.toUpperCase() : ok + ' sur ' + all + ' prêts',
+      mine = N.isOk(me) ? 'Tu es prêt' : g.key('KeyG') + ' : prêt';
+    if (M.ph === 'hub') return { zone: null, sub: N.matchName(), clock: wait, ok: mine };
     return {
-      zone: MODES[M.mode].n + ' · ' + N.code.toUpperCase(),
-      sub: M.ph === 'wait' ? 'En attente d’un adversaire, échauffe-toi' : 'Maintiens Tab pour le tableau',
+      zone: (M.ph === 'tour' ? 'Visite' : MODES[M.mode].n) + ' · ' + MAPS[M.map].n,
+      sub: M.ph === 'tour' ? N.matchName() : 'Maintiens ' + g.key('Tab') + ' pour le tableau',
       clock:
-        M.ph === 'wait'
-          ? recs.size
-            ? 'Un joueur arrive'
-            : 'Personne d’autre ici'
+        M.ph === 'tour'
+          ? wait
           : M.ph === 'count'
             ? String(Math.ceil(M.left))
             : a + ' – ' + b + (M.ph === 'play' ? ' · ' + m + ':' + s : ''),
+      ok: M.ph === 'tour' || M.ph === 'over' ? mine + (M.ph === 'over' ? ' · ' + ok + ' sur ' + all : '') : '',
     };
   };
   N.players = () =>
@@ -758,8 +940,10 @@ export function createNet(g) {
         ok,
         me: id === me,
         host: id === N.hostId,
+        rd: N.isOk(id),
+        out: N.live && !N.M.pl.includes(id),
         st: N.M?.st[id] || [0, 0],
-        dead: !alive(id),
+        dead: N.live && !alive(id),
       }),
     );
   N._ = {

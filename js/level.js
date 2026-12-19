@@ -18,6 +18,8 @@ export const COL = {
   beam: '#e2502f',
   roof: '#e3dccd',
   counter: '#4c4a47',
+  cloison: '#5f6f80',
+  ecran: '#8d8577',
 };
 
 // --- sol et enceinte
@@ -110,22 +112,42 @@ sy(3.5, 6.5, -3, -2.4, 0, 1.2, 'low');
 sy(10, 11.4, -3.6, -2, 0, 2.3, 'high');
 sy(16.5, 17.1, -5, -2, 0, 1.2, 'low');
 sy(-19, -17.6, -4, -2.4, 0, 2.3, 'high');
-for (const b of B)
-  b.run = b.t === 'run' || ((b.t === 'block' || b.t === 'wall' || b.t === 'plat' || b.t === 'roof') && b.y2 - b.y1 >= 3);
+/* Calcule ce qui dépend des voisins : murs où l'on peut courir, sens de montée des marches. */
+export function prep(L) {
+  for (const b of L)
+    b.run = b.t === 'run' || ((b.t === 'block' || b.t === 'wall' || b.t === 'plat' || b.t === 'roof') && b.y2 - b.y1 >= 3);
+  const S = L.filter((b) => b.t === 'stair'),
+    beside = (q, b) => Math.abs(q.z1 - b.z1) < 0.01 && Math.min(Math.abs(q.x1 - b.x2), Math.abs(q.x2 - b.x1)) < 0.01;
+  for (const b of S) {
+    const n = S.find((q) => Math.abs(q.y2 - b.y2 - 0.31) < 0.01 && beside(q, b)),
+      m = n || S.find((q) => Math.abs(b.y2 - q.y2 - 0.31) < 0.01 && beside(q, b));
+    b.up = m ? Math.sign((m.x1 - b.x1) * (n ? 1 : -1)) : 0; // vers la marche voisine plus haute
+  }
+}
+prep(B);
+// Un seul terrain actif à la fois : le camp d'entraînement ou une carte de match
+export const BASE = B.slice();
+const BLIM = { x1: -53.6, x2: 77.6, z1: -51.6, z2: 53.6 };
+export const LIM = { ...BLIM };
+export function setWorld(map) {
+  B.length = 0;
+  B.push(...(map ? map.boxes : BASE));
+  Object.assign(LIM, map ? { x1: map.lim.x1 + 0.4, x2: map.lim.x2 - 0.4, z1: map.lim.z1 + 0.4, z2: map.lim.z2 - 0.4 } : BLIM);
+}
 
 export const ZONES = [
-  { id: 'stand', name: 'Stand de tir', x1: 12, x2: 74, z1: -13.6, z2: 13.6, prompt: 'T · série de 30 s' },
-  { id: 'parcours', name: 'Parcours', x1: -54, x2: -12, z1: -26, z2: 6, prompt: 'T · reprendre au départ' },
-  { id: 'parcours', name: 'Parcours', x1: -22, x2: -1, z1: -26, z2: -14, prompt: 'T · reprendre au départ' },
-  { id: 'couvert', name: 'Couloir de couverts', x1: 4, x2: 28, z1: -49, z2: -14, prompt: 'T · relancer les sentinelles' },
-  { id: 'arene', name: 'Arène', x1: -23, x2: 23, z1: 14, z2: 52, prompt: 'T · nombre de bots' },
+  { id: 'stand', name: 'Stand de tir', x1: 12, x2: 74, z1: -13.6, z2: 13.6, prompt: '{KeyT} · série de 30 s' },
+  { id: 'parcours', name: 'Parcours', x1: -54, x2: -12, z1: -26, z2: 6, prompt: '{KeyT} · reprendre au départ' },
+  { id: 'parcours', name: 'Parcours', x1: -22, x2: -1, z1: -26, z2: -14, prompt: '{KeyT} · reprendre au départ' },
+  { id: 'couvert', name: 'Couloir de couverts', x1: 4, x2: 28, z1: -49, z2: -14, prompt: '{KeyT} · relancer les sentinelles' },
+  { id: 'arene', name: 'Arène', x1: -23, x2: 23, z1: 14, z2: 52, prompt: '{KeyT} · nombre de bots' },
 ];
 export const zoneAt = (p) =>
   ZONES.find((z) => p.x > z.x1 && p.x < z.x2 && p.z > z.z1 && p.z < z.z2) || { id: 'hub', name: 'Hub', prompt: '' };
 
 // Étapes du parcours : volume à traverser, point de reprise, consigne
 export const COURSE = [
-  { n: 'Départ', box: [-15, -13.6, -4, 4, 0, 3], at: [-12.5, 0, 0, Math.PI / 2], tip: 'Sprinte : Maj' },
+  { n: 'Départ', box: [-15, -13.6, -4, 4, 0, 3], at: [-12.5, 0, 0, Math.PI / 2], tip: 'Sprinte : {ShiftLeft}' },
   {
     n: 'Franchissement',
     box: [-27.5, -26, -4, 4, 0, 4],
@@ -136,26 +158,26 @@ export const COURSE = [
     n: 'Glissade',
     box: [-34.5, -33, -4, 4, 0, 4],
     at: [-34, 0, 0, Math.PI / 2],
-    tip: 'Sprint puis C pour glisser sous la poutre',
+    tip: 'Sprint puis {KeyC} pour glisser sous la poutre',
   },
-  { n: 'Escalade', box: [-46, -38, -4, 4, 1.9, 5], at: [-43, 2, 1, 0], tip: 'E face au mur pour grimper' },
+  { n: 'Escalade', box: [-46, -38, -4, 4, 1.9, 5], at: [-43, 2, 1, 0], tip: '{KeyE} face au mur pour grimper' },
   {
     n: 'Wallrun',
     box: [-46, -38, -23, -15, 1.9, 6],
     at: [-42, 2, -17, 0],
-    tip: 'Saute contre le mur vert en sprintant, garde la direction, puis E pour te détacher',
+    tip: 'Saute contre le mur vert en sprintant, garde la direction, puis {KeyE} pour te détacher',
   },
   {
     n: 'Walljump',
     box: [-32, -28, -24, -18, 5.4, 9],
     at: [-30, 5.5, -21, -Math.PI / 2],
-    tip: 'E contre un mur, puis E contre l’autre',
+    tip: '{KeyE} contre un mur, puis {KeyE} contre l’autre',
   },
   {
     n: 'Plongeon',
     box: [-16.4, -8, -24, -18, 4.4, 8],
     at: [-13, 4.5, -21, -Math.PI / 2],
-    tip: 'Espace : plonge à travers la vitre et tire les cibles en vol, garde-le enfoncé pour glisser',
+    tip: '{Space} : plonge à travers la vitre et tire les cibles en vol, garde-le enfoncé pour glisser',
   },
   {
     n: 'Arrivée',
@@ -223,8 +245,8 @@ export function move(o, dt) {
         }
       }
   }
-  p.x = Math.max(-53.6, Math.min(77.6, p.x));
-  p.z = Math.max(-51.6, Math.min(53.6, p.z)); // limite invisible de la map
+  p.x = Math.max(LIM.x1, Math.min(LIM.x2, p.x));
+  p.z = Math.max(LIM.z1, Math.min(LIM.z2, p.z)); // limite invisible de la map
   if (!o.g && v.y <= 0) {
     // colle au sol dans les escaliers
     const down = wasG ? 0.42 : 0.05;
@@ -341,27 +363,6 @@ const under = (p) => {
   for (const q of B) if (p.x > q.x1 && p.x < q.x2 && p.z > q.z1 && p.z < q.z2 && q.y2 <= p.y + 0.4 && (!b || q.y2 > b.y2)) b = q;
   return b;
 };
-// Sens de montée d'une marche : vers sa voisine plus haute
-for (const b of B)
-  if (b.t === 'stair') {
-    const n = B.find(
-      (q) =>
-        q.t === 'stair' &&
-        Math.abs(q.y2 - b.y2 - 0.31) < 0.01 &&
-        Math.abs(q.z1 - b.z1) < 0.01 &&
-        Math.min(Math.abs(q.x1 - b.x2), Math.abs(q.x2 - b.x1)) < 0.01,
-    );
-    const m =
-      n ||
-      B.find(
-        (q) =>
-          q.t === 'stair' &&
-          Math.abs(b.y2 - q.y2 - 0.31) < 0.01 &&
-          Math.abs(q.z1 - b.z1) < 0.01 &&
-          Math.min(Math.abs(q.x1 - b.x2), Math.abs(q.x2 - b.x1)) < 0.01,
-      );
-    b.up = m ? Math.sign((m.x1 - b.x1) * (n ? 1 : -1)) : 0;
-  }
 /* Rebord à escalader. Renvoie { b, y, d } : boîte, hauteur d'arrivée, distance à la face.
    Les murs d'enceinte ne se grimpent pas, et un escalier ne se grimpe que par le côté. */
 export function ledge(p, dir, maxRel) {

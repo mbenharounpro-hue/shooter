@@ -53,7 +53,11 @@ const SPH = new THREE.SphereGeometry(1, 20, 14),
 export function makeGun(id) {
   const g = new THREE.Group(),
     d = new THREE.MeshStandardMaterial({ color: '#25262a', roughness: 0.38, metalness: 0.75 }),
-    w = new THREE.MeshStandardMaterial({ color: id === 'pompe' ? '#7a4a2a' : '#4a4d55', roughness: 0.6, metalness: 0.2 });
+    w = new THREE.MeshStandardMaterial({
+      color: id === 'pompe' ? '#7a4a2a' : id === 'sniper' ? '#5b4a38' : '#4a4d55',
+      roughness: 0.6,
+      metalness: 0.2,
+    });
   const b = (x, y, z, sx, sy, sz, m = d) => {
     const q = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), m);
     q.position.set(x, y, z);
@@ -76,6 +80,29 @@ export function makeGun(id) {
     b(0, 0.02, 0.17, 0.035, 0.09, 0.2, w);
     b(0, 0.1, -0.12, 0.02, 0.03, 0.16);
     g.userData = { muzzle: -0.66, fore: -0.36, my: 0.05, mag: m };
+  } else if (id === 'sniper') {
+    b(0, 0.035, -0.12, 0.042, 0.06, 0.36);
+    b(0, 0.05, -0.62, 0.022, 0.022, 0.7);
+    b(0, 0.05, -0.95, 0.034, 0.034, 0.07);
+    b(0, 0.015, -0.34, 0.044, 0.045, 0.34, w);
+    b(0, -0.045, 0.02, 0.035, 0.11, 0.05, w).rotation.x = 0.4;
+    b(0, 0.015, 0.2, 0.04, 0.1, 0.28, w);
+    b(0, -0.035, -0.12, 0.03, 0.06, 0.09);
+    const t = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.026, 0.27, 14), d);
+    t.rotation.x = Math.PI / 2;
+    t.position.set(0, 0.112, -0.1);
+    t.castShadow = true;
+    g.add(t);
+    b(0, 0.08, -0.04, 0.014, 0.03, 0.02);
+    b(0, 0.08, -0.17, 0.014, 0.03, 0.02);
+    const k = new THREE.Mesh(
+      new THREE.CircleGeometry(0.019, 14),
+      new THREE.MeshStandardMaterial({ color: '#7fd4ff', roughness: 0.05, metalness: 0.4, emissive: '#2a6f95' }),
+    );
+    k.rotation.y = Math.PI;
+    k.position.set(0, 0.112, -0.2365);
+    g.add(k);
+    g.userData = { muzzle: -0.99, fore: -0.38, my: 0.05, bolt: b(0.04, 0.05, 0.02, 0.05, 0.016, 0.016) };
   } else {
     b(0, 0.04, -0.1, 0.045, 0.07, 0.3);
     b(0, 0.055, -0.42, 0.026, 0.026, 0.42);
@@ -86,8 +113,11 @@ export function makeGun(id) {
   }
   return g;
 }
-export function makeMan(scene, { shell = '#dcd7cc', joint = '#2c2e33', accent = '#e2502f', coat = null } = {}) {
-  const A = new THREE.MeshStandardMaterial({ color: shell, roughness: 0.45, metalness: 0.05 }),
+export function makeMan(
+  scene,
+  { shell = '#dcd7cc', joint = '#2c2e33', accent = '#e2502f', coat = null, head = null, hc = '#222', metal = 0.05 } = {},
+) {
+  const A = new THREE.MeshStandardMaterial({ color: shell, roughness: metal > 0.5 ? 0.22 : 0.45, metalness: metal }),
     CT = coat ? new THREE.MeshStandardMaterial({ color: coat, roughness: 0.8 }) : A,
     J = new THREE.MeshStandardMaterial({ color: joint, roughness: 0.6, metalness: 0.15 }),
     K = new THREE.MeshStandardMaterial({
@@ -128,6 +158,39 @@ export function makeMan(scene, { shell = '#dcd7cc', joint = '#2c2e33', accent = 
   add('head', SPH, A, 0, 0.12, 0, 0.1, 0.135, 0.118);
   add('head', SPH, J, 0, 0.125, -0.035, 0.083, 0.062, 0.092);
   add('head', new THREE.BoxGeometry(0.12, 0.018, 0.02), K, 0, 0.13, -0.12);
+  if (head) {
+    // couvre-chef : simple décor, il ne compte pas dans la zone touchée
+    const H = new THREE.MeshStandardMaterial({ color: hc, roughness: 0.8 }),
+      cy = (a, b_, h) => new THREE.CylinderGeometry(a, b_, h, 24);
+    if (head === 'chapeau') {
+      add('head', cy(0.172, 0.178, 0.012), H, 0, 0.185, 0, 1, 1, 1.12).rotation.x = -0.06;
+      add('head', cy(0.092, 0.108, 0.1), H, 0, 0.238, 0.004, 1, 1, 1.12);
+      add('head', cy(0.111, 0.112, 0.022), K, 0, 0.2, 0.002, 1, 1, 1.12);
+    } else if (head === 'bonnet') {
+      add('head', SPH, H, 0, 0.175, 0.008, 0.108, 0.1, 0.124);
+      add('head', cy(0.111, 0.111, 0.04), H, 0, 0.178, 0.004, 1, 1, 1.16);
+    } else if (head === 'beret') {
+      add('head', SPH, H, 0.022, 0.228, 0.01, 0.138, 0.036, 0.142).rotation.z = -0.18;
+      add('head', cy(0.1, 0.104, 0.025), H, 0, 0.2, 0.004, 1, 1, 1.14);
+    } else if (head === 'casquette') {
+      add('head', SPH, H, 0, 0.17, 0.006, 0.107, 0.095, 0.124);
+      add('head', new THREE.BoxGeometry(0.15, 0.012, 0.11), H, 0, 0.183, -0.155).rotation.x = 0.12;
+    } else if (head === 'capuche') add('head', SPH, H, 0, 0.12, 0.034, 0.126, 0.155, 0.136);
+    else if (head === 'bandana') {
+      add('head', cy(0.106, 0.107, 0.04), H, 0, 0.172, 0.002, 1, 1, 1.17);
+      add('head', new THREE.BoxGeometry(0.03, 0.13, 0.008), H, -0.02, 0.11, 0.132).rotation.x = -0.25;
+      add('head', new THREE.BoxGeometry(0.026, 0.1, 0.008), H, 0.018, 0.12, 0.134).rotation.x = -0.35;
+    } else if (head === 'crete')
+      for (let i = 0; i < 5; i++)
+        add(
+          'head',
+          new THREE.BoxGeometry(0.016, 0.06, 0.04),
+          H,
+          0,
+          0.255 - Math.abs(i - 1.6) * 0.012,
+          -0.06 + i * 0.036,
+        ).rotation.x = 0.3 - i * 0.22;
+  }
   for (const s of ['L', 'R']) {
     add('ua' + s, SPH, coat ? CT : J, 0, 0, 0, 0.074, 0.074, 0.074);
     add('ua' + s, cap(coat ? 0.059 : 0.052, 0.16), CT, 0, 0.14, 0);
@@ -1147,6 +1210,14 @@ export function poseMan(m, s, dt) {
     ];
     kL = kR = D.clone().addScaledVector(UP, 0.5);
     look = D;
+    if (s.combat) {
+      // tir à la volée : une main prend appui, l'autre vise
+      const h = V(aim.x, 0, aim.z).normalize();
+      chF = D.clone()
+        .lerp(h, h.dot(D) > -0.4 ? 0.62 : 0.3)
+        .normalize();
+      look = aim.clone();
+    }
     if (s.plant) {
       lp = V(s.plant.x - p.x, s.plant.y - p.y + 0.04, s.plant.z - p.z).addScaledVector(r, -0.22);
     }
@@ -1379,6 +1450,22 @@ export function poseMan(m, s, dt) {
       lp = at(-0.1, k > 0 ? -0.14 : 0.0, -0.2 - (k > 0 ? 0 : 0.12));
     }
   }
+  // coup de crosse : armé en arrière, l'épaule droite part, la crosse passe devant
+  if (s.mel > 0 && s.mel < 1 && !busy && gp) {
+    const u = s.mel,
+      a = sm(u / 0.2) * (1 - sm((u - 0.22) / 0.16)),
+      b = sm((u - 0.22) / 0.16) * (1 - sm((u - 0.55) / 0.45));
+    rate = 34;
+    gu ||= UP.clone();
+    const L = (q, x, w) => q.lerp(x, w);
+    L(gp, m.dual ? at(0.34, 0.34, 0.0) : at(0.27, 0.14, -0.04), a);
+    L(gd, (m.dual ? V(-0.2, 0.9, -0.4) : V(-0.45, 0.45, -0.75)).applyQuaternion(Q), a);
+    L(gp, m.dual ? at(-0.06, 0.24, -0.52) : at(-0.04, 0.24, -0.46), b);
+    L(gd, (m.dual ? V(-0.85, 0.3, -0.4) : V(0.62, 0.3, 0.72)).applyQuaternion(Q), b).normalize();
+    L(gu, V(0, 1, 0), b);
+    if (m.dual && gpL) L(gpL, at(-0.2, 0.02, -0.18), Math.max(a, b));
+    T.q.ch = new THREE.Quaternion().setFromAxisAngle(UP, -0.45 * a + 0.65 * b).multiply(T.q.ch);
+  }
   if (mode === 'slide' && !m.dual && !s.combat && !lp)
     lp = V(0, 0.03, 0)
       .addScaledVector(V(s.dd.x, 0, s.dd.z), -0.35)
@@ -1437,6 +1524,11 @@ export function poseMan(m, s, dt) {
     sL = V(-0.2, 0.25, 0).applyQuaternion(m.qout.ch).add(cb),
     dn = V(0, -1, 0),
     cR = V(1, 0, 0).applyQuaternion(m.qout.ch);
+  // verrou : lever, tirer, pousser, revenir
+  const bu = s.bolt > 0 && s.bolt < 1 ? s.bolt : 0,
+    bk = bu ? sm((bu - 0.28) / 0.2) - sm((bu - 0.56) / 0.2) : 0,
+    bh = bu ? sm((bu - 0.06) / 0.16) - sm((bu - 0.84) / 0.16) : 0;
+  if (m.gun[0].userData.bolt) m.gun[0].userData.bolt.position.z = 0.02 + bk * 0.1;
   const hold = (S, g, G, D, U, sho, si) => {
     qUF(U, D, g.quaternion);
     const x = V().crossVectors(D, U).normalize(),
@@ -1449,6 +1541,7 @@ export function poseMan(m, s, dt) {
         .addScaledVector(cR, si * 0.65)
         .addScaledVector(D, -0.25);
     if (flat) pole.addScaledVector(cR, si * 0.5).add(V(0, 0.35, 0)); // coudes écartés, posés au sol
+    if (bh && S === 'R') wr.add(V(0.045 * bh, 0.1 * bh, -0.05 * bh + bk * 0.1).applyQuaternion(g.quaternion));
     const tgt = wr.clone();
     limb(B['ua' + S], B['fa' + S], sho, wr, LEN.ua, LEN.fa, pole);
     g.position.add(wr).sub(tgt);
@@ -1488,24 +1581,31 @@ export function poseMan(m, s, dt) {
         : null,
     );
 }
-// Sphères de collision pour les balles, calées sur la pose réelle : un corps en plongeon offre moins de prise.
+/* Volumes touchés par les balles : des capsules calées sur la pose réelle, au plus près du mannequin.
+   Chaque entrée : [centre, rayon, zone, bout A, bout B]. */
+const HB = [
+  ['head', 0, 0.095, 0, 0, 0.15, 0, 0.106, 'head'],
+  ['chest', -0.1, 0.2, 0, 0.1, 0.2, 0, 0.128, 'body'],
+  ['chest', -0.055, 0.06, 0, 0.055, 0.06, 0, 0.118, 'body'],
+  ['chest', 0, 0.28, 0, 0, 0.36, 0, 0.065, 'body'],
+  ['spine', -0.045, 0.05, 0, 0.045, 0.05, 0, 0.112, 'belly'],
+  ['pelvis', -0.075, 0, 0, 0.075, 0, 0, 0.115, 'belly'],
+];
+for (const s of ['L', 'R'])
+  HB.push(
+    ['ua' + s, 0, 0, 0, 0, LEN.ua, 0, 0.062, 'arm'],
+    ['fa' + s, 0, 0, 0, 0, LEN.fa + 0.06, 0, 0.05, 'arm'],
+    ['th' + s, 0, 0.03, 0, 0, LEN.th, 0, 0.084, 'leg'],
+    ['sh' + s, 0, 0, 0, 0, LEN.sh, 0, 0.062, 'leg'],
+    ['ft' + s, 0, -0.035, 0.03, 0, -0.035, -0.17, 0.05, 'leg'],
+  );
 export function hitSpheres(m) {
-  const b = m.b,
-    at = (n, y) => V(0, y, 0).applyQuaternion(b[n].quaternion).add(b[n].position);
-  return [
-    [at('head', 0.125), 0.138, 'head'],
-    [at('chest', 0.22), 0.23, 'body'],
-    [at('chest', 0.04), 0.2, 'body'],
-    [at('pelvis', 0.02), 0.19, 'belly'],
-    [at('uaL', 0.14), 0.085, 'arm'],
-    [at('uaR', 0.14), 0.085, 'arm'],
-    [at('faL', 0.13), 0.075, 'arm'],
-    [at('faR', 0.13), 0.075, 'arm'],
-    [at('thL', 0.22), 0.12, 'leg'],
-    [at('thR', 0.22), 0.12, 'leg'],
-    [at('shL', 0.2), 0.1, 'leg'],
-    [at('shR', 0.2), 0.1, 'leg'],
-  ];
+  return HB.map(([n, ax, ay, az, bx, by, bz, r, part]) => {
+    const g = m.b[n],
+      a = V(ax, ay, az).applyQuaternion(g.quaternion).add(g.position),
+      b = V(bx, by, bz).applyQuaternion(g.quaternion).add(g.position);
+    return [a.clone().lerp(b, 0.5), r, part, a, b];
+  });
 }
 /* Renvoie l'impact le plus proche et la zone la plus vitale traversée :
    un bras levé devant le visage ne protège jamais la tête. Tir à bout portant compris. */
@@ -1514,26 +1614,39 @@ export function raySpheres(list, o, d, max) {
   let t = max,
     part = null,
     far = Infinity;
-  for (let pass = 0; pass < 2; pass++)
-    for (const [c, r, n] of list) {
-      const x = c.x - o.x,
-        y = c.y - o.y,
-        z = c.z - o.z,
-        b = x * d.x + y * d.y + z * d.z,
-        l2 = x * x + y * y + z * z,
-        q = l2 - b * b;
-      if (q > r * r) continue;
-      const w = Math.sqrt(r * r - q);
-      if (b + w < 0) continue;
-      const h = Math.max(0, b - w);
-      if (!pass) {
-        if (h < t) {
-          t = h;
-          far = h + 1.1;
-        }
-      } else if (far < Infinity && h <= far && (part === null || RANK[n] > RANK[part])) part = n;
+  const H = [];
+  for (const [, r, n, a, b] of list) {
+    // plus courte distance entre le rayon et l'axe de la capsule
+    const ux = b.x - a.x,
+      uy = b.y - a.y,
+      uz = b.z - a.z,
+      wx = a.x - o.x,
+      wy = a.y - o.y,
+      wz = a.z - o.z,
+      uu = ux * ux + uy * uy + uz * uz,
+      ud = ux * d.x + uy * d.y + uz * d.z,
+      uw = ux * wx + uy * wy + uz * wz,
+      wd = wx * d.x + wy * d.y + wz * d.z,
+      den = uu - ud * ud,
+      k = cl(den > 1e-9 ? (ud * wd - uw) / den : 0, 0, 1),
+      x = wx + ux * k,
+      y = wy + uy * k,
+      z = wz + uz * k,
+      s = x * d.x + y * d.y + z * d.z,
+      q = x * x + y * y + z * z - s * s;
+    if (q > r * r) continue;
+    const w = Math.sqrt(r * r - Math.max(0, q));
+    if (s + w < 0) continue;
+    const h = Math.max(0, s - w);
+    H.push(h, n);
+    if (h < t) {
+      t = h;
+      far = h + 1.1;
     }
-  return part === null ? null : { t, part };
+  }
+  if (far === Infinity) return null;
+  for (let i = 0; i < H.length; i += 2) if (H[i] <= far && (part === null || RANK[H[i + 1]] > RANK[part])) part = H[i + 1];
+  return { t, part };
 }
 export function flinch(m, d, k = 1) {
   m.fvx += d.x * 5 * k;

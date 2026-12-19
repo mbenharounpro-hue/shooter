@@ -97,6 +97,23 @@ export const S = {
     noise(0.38, 1200, 0.5, 0.9, 'lowpass', 220);
     tone(0.22, 120, 36, 0.9);
   },
+  swing() {
+    noise(0.13, 900, 0.9, 0.32, 'bandpass', 2400);
+  },
+  butt() {
+    noise(0.08, 700, 1.2, 0.85, 'lowpass', 180);
+    tone(0.14, 130, 45, 0.7);
+  },
+  sniper() {
+    noise(0.5, 1500, 0.5, 0.95, 'lowpass', 260);
+    noise(0.07, 4200, 0.8, 0.5);
+    tone(0.26, 150, 34, 0.9);
+  },
+  bolt() {
+    noise(0.035, 3000, 2.4, 0.26);
+    setTimeout(() => noise(0.04, 2100, 2.4, 0.3), 190);
+    setTimeout(() => noise(0.04, 2700, 2.4, 0.3), 430);
+  },
   enemy(d) {
     const g = 0.4 / (1 + d * 0.09);
     noise(0.15, 1300, 0.7, g, 'bandpass', 400);

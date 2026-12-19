@@ -141,6 +141,10 @@ export function decal(p, n) {
   decals.instanceMatrix.needsUpdate = true;
   di = (di + 1) % D;
 }
+export function clearDecals() {
+  for (let i = 0; i < D; i++) decals.setMatrixAt(i, hide);
+  decals.instanceMatrix.needsUpdate = true;
+}
 let ft = 0;
 export function muzzle(p, d) {
   flash.position.set(p.x + d.x * 0.16, p.y + d.y * 0.16, p.z + d.z * 0.16);
