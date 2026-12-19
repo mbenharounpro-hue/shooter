@@ -111,8 +111,8 @@ export const S = {
   },
   bolt() {
     noise(0.035, 3000, 2.4, 0.26);
-    setTimeout(() => noise(0.04, 2100, 2.4, 0.3), 190);
-    setTimeout(() => noise(0.04, 2700, 2.4, 0.3), 430);
+    setTimeout(() => noise(0.04, 2100, 2.4, 0.3), 150);
+    setTimeout(() => noise(0.04, 2700, 2.4, 0.3), 330);
   },
   enemy(d) {
     const g = 0.4 / (1 + d * 0.09);

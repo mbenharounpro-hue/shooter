@@ -57,6 +57,9 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, preview }) {
     dive: store.get('dive', 'move') === 'view' ? 'view' : 'move',
     aimToggle: !!store.get('aimToggle', false),
     plain: !!store.get('plain', false),
+    // sensibilité en visant et à la lunette, en part de la sensibilité générale
+    sAim: Math.max(0.1, Math.min(1.5, +store.get('sAim', 0.62) || 0.62)),
+    sScope: Math.max(0.05, Math.min(1, +store.get('sScope', 0.24) || 0.24)),
     // touche physique -> action interne ; null si la touche a été réattribuée
     act: (c) => inv[c] ?? (ALT[c] && !inv[c] ? ALT[c] : bind[c] ? null : c),
     key(c) {
@@ -210,6 +213,17 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, preview }) {
     }
     $('#x-col').oninput = (e) => ((X.cross.col = e.target.value), saveCross());
     for (const k of ['len', 'th', 'gap']) $('#x-' + k).oninput = (e) => ((X.cross[k] = +e.target.value), saveCross());
+    for (const k of ['sAim', 'sScope']) {
+      const i = $('#' + k),
+        show = () => (i.nextElementSibling.textContent = Math.round(X[k] * 100) + ' %');
+      i.value = X[k];
+      i.oninput = () => {
+        X[k] = +i.value;
+        store.set(k, X[k]);
+        show();
+      };
+      show();
+    }
     $('#x-reset').onclick = () => ((X.cross = { ...CROSS }), saveCross());
     $('#k-reset').onclick = () => {
       for (const k in bind) bind[k] = k;

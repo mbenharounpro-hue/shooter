@@ -263,7 +263,7 @@ addEventListener(
 addEventListener('mousemove', (e) => {
   if (!playing || !(document.pointerLockElement || free_)) return;
   if (Math.abs(e.movementX) > 350 || Math.abs(e.movementY) > 350) return; // saut parasite au verrouillage
-  const k = 0.0021 * sens * (scoped ? 0.24 : mix(1, 0.62, aimAmt));
+  const k = 0.0021 * sens * (scoped ? X.sScope : mix(1, X.sAim, aimAmt));
   yaw = wrap(yaw - e.movementX * k);
   pitch = cl(pitch - e.movementY * k, -1.25, 1.15);
 });
@@ -2237,8 +2237,8 @@ function camera(dt) {
     if (seen !== P || F !== P) camP.y = pRaw;
     seen = F;
   }
-  scoped = aim && F === P && !!wpn().scope && aimAmt > 0.88 && P.rel <= 0 && P.melT >= 1 && ['move', 'land', 'dive'].includes(st) && (st !== 'move' || !P.blind); // prettier-ignore
-  aimAmt += ((aim ? 1 : 0) - aimAmt) * (1 - Math.exp(-14 * dt));
+  scoped = aim && F === P && !!wpn().scope && aimAmt > 0.78 && P.rel <= 0 && P.melT >= 1 && ['move', 'land', 'dive'].includes(st) && (st !== 'move' || !P.blind); // prettier-ignore
+  aimAmt += ((aim ? 1 : 0) - aimAmt) * (1 - Math.exp(-(wpn().scope ? 30 : 14) * dt));
   const I = F === P && st === 'move' ? P.cover : null,
     ry = rgt(yaw);
   // Épaule. En couvert la caméra glisse vers le côté où l'on regarde et s'ouvre au bord, pour voir au-delà de l'angle ;
@@ -2328,7 +2328,7 @@ function camera(dt) {
     );
   }
   const fov = scoped ? wpn().scope : mix(70 + (hsp() > 7.5 ? 5 : 0), 48, aimAmt) - slowAmt * 4;
-  cam.fov += (fov - cam.fov) * (1 - Math.exp(-(scoped ? 24 : 10) * dt));
+  cam.fov += (fov - cam.fov) * (1 - Math.exp(-(scoped ? 45 : 10) * dt));
   cam.updateProjectionMatrix();
   pm.root.visible = !P.out && !scoped && (F !== P || cam.userData.k * dist > 0.55 || !!top);
   cam.updateMatrixWorld();
@@ -2341,7 +2341,7 @@ const wsg = () => (P.wn ? Math.sign(P.wn.x * Math.cos(yaw) - P.wn.z * Math.sin(y
 let lastS = { mode: 'ground' },
   zone = null,
   lastBt = false;
-const BOLT = 1.1; // durée du geste de verrou
+const BOLT = 0.8; // durée du geste de verrou
 function pose(pd) {
   let mode = P.st;
   if (mode === 'move') mode = !P.g && P.coy < 0.02 ? 'air' : P.cover ? 'cover' : 'ground';
@@ -2435,7 +2435,7 @@ export function tick(dt) {
     if (w.bolt && P.boltT < BOLT) {
       const o = P.boltT;
       P.boltT += dt * (P.caught ? C.slow : 1);
-      if (o < 0.3 && P.boltT >= 0.3) S.bolt();
+      if (o < 0.14 && P.boltT >= 0.14) S.bolt();
     }
     if ((w.auto ? M0 : M0p) && P.cd <= 0 && P.rel <= 0 && P.melT >= 1 && !['mantle', 'roll', 'lroll'].includes(P.st)) fire();
     if (map) {
