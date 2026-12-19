@@ -1217,10 +1217,11 @@ function fire() {
   }
   stats.shot++;
   const hs = hsp(),
-    still = w.scope && scoped && P.st === 'land' && hs < 1.5, // allongé et posé : la lunette reste juste
+    still = w.scope && scoped && ['dive', 'land', 'lroll'].includes(P.st), // shootdodge à la lunette : la balle va où l'on vise
     tricky = ['dive', 'land', 'wallrun', 'slide', 'vault'].includes(P.st) && !still,
     ads = M2 && (!w.scope || scoped);
   let sp = tricky ? w.stunt : (ads ? w.ads : w.hip) + Math.min(0.03, hs * w.move * (ads ? 0.6 : 1)) + (P.g ? 0 : 0.015);
+  if (still) sp = 0.0025;
   if (P.blind) sp = Math.max(sp, w.hip) + 0.045;
   if (P.shakeT > 0) sp += 0.022;
   if (P.ducking) sp += 0.02; // tirer pendant qu'on s'accroupit coûte en précision

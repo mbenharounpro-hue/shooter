@@ -189,7 +189,7 @@ export const WEAPONS = [
     ads: 0.0003,
     hip: 0.085,
     move: 0.009,
-    stunt: 0.045,
+    stunt: 0.018,
     walk: 2.3,
     draw: 0.5,
     kick: 0.03,
