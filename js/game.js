@@ -1285,6 +1285,7 @@ function fire() {
     ads = M2 && (!w.scope || scoped);
   let sp = tricky ? w.stunt : (ads ? w.ads : w.hip) + Math.min(0.03, hs * w.move * (ads ? 0.6 : 1)) + (P.g ? 0 : 0.015);
   if (still) sp = 0.0025;
+  if (w.scope && scoped && P.scT < 0.3) sp = Math.min(sp, 0.0015); // quick scope : juste à l'ouverture, même en mouvement ou en l'air
   if (P.blind) sp = Math.max(sp, w.hip) + 0.045;
   if (P.shakeT > 0) sp += 0.022;
   if (P.ducking) sp += 0.02; // tirer pendant qu'on s'accroupit coûte en précision
@@ -1419,6 +1420,8 @@ function tp([x, y, z, a]) {
   P.over = P.skip = P.leapT = null;
   P.rel = 0;
   P.melT = 9;
+  P.qs = 0;
+  swing_ = null;
   if (a != null) {
     yaw = a;
     pitch = -0.04;
@@ -2319,7 +2322,8 @@ function result(t, rows) {
 }
 
 // ---------- caméra ----------
-let seen = null;
+let seen = null,
+  swing_ = null;
 function camera(dt) {
   const F = watching() || P,
     st = F === P ? P.st : 'move',
@@ -2331,7 +2335,9 @@ function camera(dt) {
     if (seen !== P || F !== P) camP.y = pRaw;
     seen = F;
   }
-  scoped = aim && F === P && !!wpn().scope && aimAmt > 0.78 && P.rel <= 0 && P.melT >= 1 && ['move', 'land', 'dive'].includes(st) && (st !== 'move' || !P.blind); // prettier-ignore
+  const was = scoped,
+    hold = !!wpn().scope && F === P && playing && started ? aimPoint() : null; // point visé avant le changement de vue
+  scoped = aim && F === P && !!wpn().scope && aimAmt > 0.7 && P.rel <= 0 && P.melT >= 1 && ['move', 'land', 'dive'].includes(st) && (st !== 'move' || !P.blind); // prettier-ignore
   aimAmt += ((aim ? 1 : 0) - aimAmt) * (1 - Math.exp(-(wpn().scope ? 30 : 14) * dt));
   const I = F === P && st === 'move' ? P.cover : null,
     ry = rgt(yaw);
@@ -2352,11 +2358,14 @@ function camera(dt) {
     sd = P.lean || P.sh * 0.14; // l'œil derrière la lunette
     sk = 16;
   }
+  const open = scoped && !was;
+  if (open) camSh = sd;
   camSh += (sd - camSh) * (1 - Math.exp(-sk * dt));
   const dk = scoped
     ? 0.12
     : mix(lowS ? 3.9 : I ? (I.low ? 3.2 : 3.2) : 3.1, lowS ? 2.5 : 1.45, aimAmt) +
       (F === P && K.ShiftLeft && hsp() > 7 ? 0.45 : 0);
+  if (open) camD = dk;
   camD += (dk - camD) * (1 - Math.exp(-(aim ? 16 : 6) * dt));
   const eye =
     st === 'dead'
@@ -2372,6 +2381,7 @@ function camera(dt) {
               ? 1.44
               : 1.52
           : Math.max(1.12, F.h - 0.16);
+  if (open) camH = eye;
   camH += (eye - camH) * (1 - Math.exp(-9 * dt));
   camP.x = F.p.x;
   camP.z = F.p.z;
@@ -2405,6 +2415,30 @@ function camera(dt) {
   }
   cam.userData.k = Math.min(k, mix(cam.userData.k ?? 1, k, 1 - Math.exp(-7 * dt)));
   cam.position.copy(piv).addScaledVector(back, dist * cam.userData.k);
+  // La vue passe de l'épaule à l'œil : on garde exactement le même point au centre, à l'ouverture comme à la fermeture
+  if (hold && open) {
+    const o = cam.position,
+      q = hold.pt.clone().sub(o),
+      near = q.length() < 4;
+    if (!near) {
+      const c = P.qs > 0 ? P.qp : null; // tir déjà demandé : le pas fait pendant l'ouverture ne décale pas la balle, un geste de souris si
+      if (c) q.copy(c.pt).sub(o);
+      const y2 = Math.atan2(-q.x, -q.z) + (c ? wrap(yaw - c.yaw) : 0),
+        p2 = Math.atan2(q.y, Math.hypot(q.x, q.z)) + (c ? pitch - c.pitch : 0);
+      swing_ = { y: wrap(yaw - y2), p: pitch - p2, k: 0 };
+      yaw = y2;
+      pitch = cl(p2, -1.25, 1.15);
+      d.set(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
+    }
+  } else if (was && !scoped && swing_) swing_.k = 1;
+  if (swing_?.k && !scoped) {
+    const u = 1 - Math.exp(-11 * dt); // retour progressif, au rythme du recul de la caméra
+    yaw = wrap(yaw + swing_.y * u);
+    pitch = cl(pitch + swing_.p * u, -1.25, 1.15);
+    swing_.y *= 1 - u;
+    swing_.p *= 1 - u;
+    if (Math.abs(swing_.y) + Math.abs(swing_.p) < 1e-4) swing_ = null;
+  }
   shake = Math.max(0, shake - dt * 1.4);
   kick *= Math.exp(-11 * dt);
   const q = shake * shake;
@@ -2422,6 +2456,7 @@ function camera(dt) {
     );
   }
   const fov = scoped ? wpn().scope : mix(70 + (hsp() > 7.5 ? 5 : 0), 48, aimAmt) - slowAmt * 4;
+  if (open) cam.fov = fov;
   cam.fov += (fov - cam.fov) * (1 - Math.exp(-(scoped ? 45 : 10) * dt));
   cam.updateProjectionMatrix();
   pm.root.visible = !P.out && !scoped && (F !== P || cam.userData.k * dist > 0.55 || !!top);
@@ -2541,7 +2576,22 @@ export function tick(dt) {
       P.boltT += dt * (P.caught ? C.slow : 1);
       if (o < 0.14 && P.boltT >= 0.14) S.bolt();
     }
-    if ((w.auto ? M0 : M0p) && P.cd <= 0 && P.rel <= 0 && P.melT >= 1 && !['mantle', 'roll', 'lroll'].includes(P.st)) fire();
+    const can = P.cd <= 0 && P.rel <= 0 && P.melT >= 1 && !['mantle', 'roll', 'lroll'].includes(P.st);
+    // Quick scope : un clic donné pendant que la lunette s'ouvre part dès qu'elle est ouverte, pas au jugé
+    let shoot = (w.auto ? M0 : M0p) && can;
+    if (w.scope && (shoot || P.qs > 0)) {
+      if (shoot) {
+        P.qp = { pt: aimPoint().pt, yaw, pitch }; // ce que le viseur montrait au moment du clic
+        P.qs = M2 ? 0.2 : 0.045; // clic gauche un rien avant le droit : on attend un instant
+      } else if (M2 && !P.qsA) P.qs = 0.2;
+      P.qsA = M2;
+      P.qs -= dt;
+      shoot = can && (scoped || P.qs <= 0);
+      if (shoot || !can) P.qs = 0;
+    }
+    if (!(P.qs > 0)) P.qsA = M2;
+    P.scT = scoped ? (P.scT || 0) + dt : 0;
+    if (shoot) fire();
     if (map) {
       if (P.p.y < -5) tp(NET.spawnAt());
     } else if (P.p.y < -5) tp([0, 0, 5, 0]);
