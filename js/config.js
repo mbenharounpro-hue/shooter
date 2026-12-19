@@ -122,7 +122,7 @@ export const WEAPONS = [
     role: 'Mobile et précis, 0 à 15 m',
     mag: 17,
     rate: 6.6,
-    dmg: 29,
+    dmg: 42,
     near: 14,
     far: 30,
     min: 0.5,
@@ -145,7 +145,7 @@ export const WEAPONS = [
     role: 'Polyvalent, 12 à 50 m',
     mag: 30,
     rate: 9,
-    dmg: 21,
+    dmg: 36,
     near: 32,
     far: 60,
     min: 0.75,
@@ -168,7 +168,7 @@ export const WEAPONS = [
     role: 'Contact, 0 à 8 m',
     mag: 7,
     rate: 1.45,
-    dmg: 15.7, // au torse, 8 plombs sur 9 suffisent de près
+    dmg: 14.5, // au torse, 7 plombs sur 9 suffisent de près
     near: 6,
     far: 16,
     min: 0.25,
@@ -213,13 +213,14 @@ export const WEAPONS = [
   },
 ];
 export const falloff = (w, d) => (d <= w.near ? 1 : d >= w.far ? w.min : 1 + ((w.min - 1) * (d - w.near)) / (w.far - w.near));
-// Dégâts par zone. slow : ralentit la cible, shake : dérègle sa visée (durées en secondes).
+// Dégâts par zone : 3 balles au torse ou au ventre, 4 dans un bras ou une jambe (pistolet et fusil, à portée pleine).
+// slow : ralentit la cible, shake : dérègle sa visée (durées en secondes).
 export const ZONE = {
   head: { n: 'Tête', k: 2 },
-  body: { n: 'Torse', k: 0.86 },
-  belly: { n: 'Ventre', k: 0.78 },
-  arm: { n: 'Bras', k: 0.52, shake: 0.45 },
-  leg: { n: 'Jambe', k: 0.57, slow: 0.7 },
+  body: { n: 'Torse', k: 1 },
+  belly: { n: 'Ventre', k: 0.95 },
+  arm: { n: 'Bras', k: 0.7, shake: 0.45 },
+  leg: { n: 'Jambe', k: 0.72, slow: 0.7 },
 };
 // Portée (m) où un seul plomb de pompe dans la tête suffit. Au-delà, il faut en grouper plusieurs.
 export const POMPE_HEAD = 12;
