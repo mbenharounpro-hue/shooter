@@ -142,7 +142,8 @@ let yaw = 0,
   kick = 0,
   slowAmt = 0,
   caughtAmt = 0,
-  camSh = 1,
+  camSh = 0.62,
+  camD = 3.1,
   ts = 1,
   now = 0;
 
@@ -169,6 +170,7 @@ const KEYS = new Set([
   'KeyQ',
   'KeyT',
   'KeyX',
+  'KeyV',
   'Tab',
   'ShiftLeft',
   'ShiftRight',
@@ -320,6 +322,7 @@ const SEG = {
   getup: ['Relevé', '#8c8f96'],
   slide: ['Glissade', '#1f9e93'],
   roll: ['Roulade', '#e8b23a'],
+  lroll: ['Roulade au sol', '#e8b23a'],
   vault: ['Franchissement', '#1f9e93'],
   mantle: ['Escalade', '#1f9e93'],
   wallrun: ['Wallrun', '#1f9e93'],
@@ -525,6 +528,24 @@ function player(dt, pd) {
     if (P.adr >= C.costDive && P.bt <= 0 && C.costDive < 100.1) goSlow(C.btDive, C.costDive);
     return;
   }
+  // roulade dans la direction tenue ; sans direction : droit devant, ou le long du couvert
+  P.rollCd = (P.rollCd || 0) - dt;
+  if (hit.has('KeyV') && P.g && P.rollCd <= 0 && ['move', 'slide'].includes(P.st)) {
+    const I = P.was,
+      on = P.inCov && I && (!wl || w.x * I.n.x + w.z * I.n.z < -0.4), // contre la paroi : on roule le long
+      s = cl(hsp(), C.rollSpeed, C.rollSpeed * 1.15);
+    P.dd = on ? { x: I.tx * P.cs, z: I.tz * P.cs } : dir;
+    P.v.x = P.dd.x * s;
+    P.v.z = P.dd.z * s;
+    P.slideTo = null;
+    P.crouch = P.inCov = false;
+    P.rollCd = 0.9;
+    go('roll');
+    S.cloth();
+    S.woosh();
+    Fx.dust(P.p, 4, 0.8);
+    return;
+  }
   const grav = () => (P.v.y -= C.gravity * pd);
   switch (P.st) {
     case 'dive': {
@@ -572,7 +593,39 @@ function player(dt, pd) {
         P.top = P.p.y;
         return;
       }
+      // roulade allongée : un appui sur le côté du corps décale d'un bon mètre sans se relever
+      const px = -P.dd.z,
+        pz = P.dd.x,
+        q = w.x * px + w.z * pz;
+      if (K.Space && wl && Math.abs(q) > 0.45 && P.t > 0.1) {
+        P.side = q > 0 ? 1 : -1;
+        go('lroll');
+        S.cloth();
+        Fx.dust(P.p, 3, 0.6);
+        return;
+      }
       if (jump || !K.Space) go('getup');
+      return;
+    }
+    case 'lroll': {
+      const T = 0.42,
+        u = cl(P.t / T, 0, 1),
+        s = (1.2 / T) * (Math.PI / 2) * Math.sin(Math.PI * u) * P.side;
+      setH(0.55);
+      const al = (P.v.x * P.dd.x + P.v.z * P.dd.z) * Math.exp(-2.2 * pd); // garde l'élan de la glissade
+      P.v.x = P.dd.x * al - P.dd.z * s;
+      P.v.z = P.dd.z * al + P.dd.x * s;
+      grav();
+      move(P, pd);
+      P.combat = Math.max(P.combat, 0.3);
+      if (!P.g && P.v.y < -2) {
+        P.st = 'dive';
+        P.top = P.p.y;
+      } else if (u >= 1) {
+        P.v.x = P.dd.x * al;
+        P.v.z = P.dd.z * al;
+        go('land');
+      }
       return;
     }
     case 'getup': {
@@ -594,6 +647,7 @@ function player(dt, pd) {
       move(P, pd);
       if (P.t > 0.55) {
         setH(1.8);
+        P.stick = 0.25; // une roulade qui finit contre un couvert s'y accroche
         go('move');
       }
       return;
@@ -813,8 +867,9 @@ function player(dt, pd) {
   }
   P.inCov = !!c;
   const I = (P.cover = c && coverInfo(P.p, c)),
-    low = !!I?.low,
-    wantAim = !!I && (M2 || (M0 && !low) || (P.combat > 0 && !low));
+    low = !!I?.low;
+  P.was = I;
+  const wantAim = !!I && (M2 || (M0 && !low) || (P.combat > 0 && !low));
   if (!I) P.pushT = P.pushT && P.pushT < 0.3 ? P.pushT : 0;
   if (I && !M2 && low && M0) P.blindT = 0.4;
   else P.blindT = Math.max(0, (P.blindT || 0) - dt);
@@ -1231,7 +1286,7 @@ function hitTarget(q, pts, e, s) {
       if (q.zone === 'parcours' && run.on) {
         run.bonus++;
         feed('Cible du parcours : −1 s', 'good');
-        if (['dive', 'land'].includes(P.st)) feed('En plongeon', 'st');
+        if (['dive', 'land', 'lroll'].includes(P.st)) feed('En plongeon', 'st');
       }
     }
   }
@@ -1632,7 +1687,7 @@ function setGal() {
   gal.on = true;
 }
 const styleNow = () =>
-  ['dive', 'land'].includes(P.st)
+  ['dive', 'land', 'lroll'].includes(P.st)
     ? 'shootdodge'
     : P.st === 'slide'
       ? 'glissade'
@@ -2062,7 +2117,7 @@ let seen = null;
 function camera(dt) {
   const F = watching() || P,
     st = F === P ? P.st : 'move',
-    lowS = ['dive', 'land', 'roll', 'slide'].includes(st),
+    lowS = ['dive', 'land', 'lroll', 'roll', 'slide'].includes(st),
     aim = M2 && P.st !== 'dead',
     pRaw = F.p.y;
   if (F !== seen) {
@@ -2070,8 +2125,26 @@ function camera(dt) {
     if (seen !== P || F !== P) camP.y = pRaw;
     seen = F;
   }
-  camSh += (P.sh - camSh) * (1 - Math.exp(-10 * dt));
   aimAmt += ((aim ? 1 : 0) - aimAmt) * (1 - Math.exp(-14 * dt));
+  const I = F === P && st === 'move' ? P.cover : null,
+    ry = rgt(yaw);
+  // Épaule. En couvert la caméra glisse vers le côté où l'on regarde et s'ouvre au bord, pour voir au-delà de l'angle ;
+  // en sortie elle passe du côté découvert, jamais derrière la paroi.
+  let sd = P.sh * mix(0.62, 0.5, aimAmt),
+    sk = 10;
+  if (I) {
+    const a = I.tx * ry.x + I.tz * ry.z;
+    if (aim && P.lean) sd = P.lean + Math.sign(P.lean) * 0.4;
+    else if (!aim && Math.abs(a) > 0.35) {
+      const open = 1 - cl(((P.cs > 0 ? I.hi : I.lo) - 0.35) / 1.5, 0, 1);
+      sd = P.cs * Math.sign(a) * (I.low ? 0.45 + 0.35 * open : 0.5 + 0.55 * open);
+      sk = 5;
+    }
+  }
+  camSh += (sd - camSh) * (1 - Math.exp(-sk * dt));
+  const dk =
+    mix(lowS ? 3.9 : I ? (I.low ? 3.2 : 3.2) : 3.1, lowS ? 2.5 : 1.45, aimAmt) + (F === P && K.ShiftLeft && hsp() > 7 ? 0.45 : 0);
+  camD += (dk - camD) * (1 - Math.exp(-(aim ? 16 : 6) * dt));
   const eye =
     st === 'dead'
       ? 0.9
@@ -2079,10 +2152,12 @@ function camera(dt) {
         ? st === 'dive'
           ? 0.95
           : 0.85
-        : P.cover?.low
+        : I?.low
           ? P.lean
-            ? 1.18
-            : 1.42
+            ? 1.2
+            : aim
+              ? 1.44
+              : 1.52
           : Math.max(1.12, F.h - 0.16);
   camH += (eye - camH) * (1 - Math.exp(-9 * dt));
   camP.x = F.p.x;
@@ -2091,8 +2166,8 @@ function camera(dt) {
   const top = playing || started ? 0 : 1;
   const d = V(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)),
     r = rgt(yaw),
-    dist = mix(lowS ? 3.9 : 3.1, lowS ? 2.5 : 1.45, aimAmt) + (K.ShiftLeft && hsp() > 7 ? 0.35 : 0),
-    side = mix(0.62, 0.5, aimAmt) * camSh,
+    dist = camD,
+    side = camSh,
     piv = V(F.p.x, camP.y + camH, F.p.z),
     off = r.clone().multiplyScalar(side);
   let t = ray(piv, off.clone().normalize(), Math.abs(side) + 0.25).t - 0.22;
@@ -2154,7 +2229,7 @@ function pose(pd) {
     if (pm.rag) poseMan(pm, lastS, pd);
     return;
   }
-  const combat = P.combat > 0 && !['roll', 'vault', 'mantle'].includes(mode);
+  const combat = P.combat > 0 && !['roll', 'lroll', 'vault', 'mantle'].includes(mode);
   const wr = mode === 'wallrun';
   lastS = {
     p: P.p,
@@ -2174,9 +2249,11 @@ function pose(pd) {
         ? P.t / P.lift.T
         : mode === 'roll'
           ? P.t / 0.55
-          : mode === 'getup'
-            ? P.t / C.getup
-            : 0,
+          : mode === 'lroll'
+            ? P.t / 0.42
+            : mode === 'getup'
+              ? P.t / C.getup
+              : 0,
     plant: P.lift?.plant,
     rel: P.lift?.rel,
     g: P.g,
@@ -2228,7 +2305,7 @@ export function tick(dt) {
       }
     }
     P.cd -= dt;
-    if ((w.auto ? M0 : M0p) && P.cd <= 0 && P.rel <= 0 && !['vault', 'mantle', 'roll'].includes(P.st)) fire();
+    if ((w.auto ? M0 : M0p) && P.cd <= 0 && P.rel <= 0 && !['vault', 'mantle', 'roll', 'lroll'].includes(P.st)) fire();
     if (NET.on) {
       if (P.p.y < -5 || Math.abs(P.p.x) > 22.3 || P.p.z < 14.7 || P.p.z > 51.3) tp(NET.spawnAt());
     } else if (P.p.y < -5) tp([0, 0, 5, 0]);
@@ -2419,7 +2496,7 @@ function hud(dt) {
       : P.bt > 0
         ? 'Ralenti ' + fr(P.bt) + ' s · F pour couper'
         : P.st === 'land'
-          ? 'Au sol · relâche Espace pour te relever'
+          ? 'Au sol · roule de côté ou relâche Espace'
           : P.blind
             ? 'Tir à l’aveugle'
             : P.cover

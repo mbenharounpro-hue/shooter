@@ -10,7 +10,7 @@ export const MODES = {
   elim: { n: 'Élimination', d: 'Une vie par manche, premier à 5', target: 5, time: 100 },
   tdm: { n: 'Mêlée par équipe', d: 'Retour en 3 s, premier à 25', target: 25, time: 420 },
 };
-const MD = ['ground', 'cover', 'dive', 'land', 'getup', 'slide', 'roll', 'vault', 'mantle', 'wallrun', 'air', 'dead'],
+const MD = ['ground', 'cover', 'dive', 'land', 'getup', 'slide', 'roll', 'vault', 'mantle', 'wallrun', 'air', 'dead', 'lroll'],
   PARTS = ['arm', 'leg', 'belly', 'body', 'head'],
   DELAY = 110,
   STALE = 6000,

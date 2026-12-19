@@ -12,6 +12,7 @@ export const DEF = {
   slideFriction: 4.5,
   getup: 0.55,
   slideSpeed: 10.5,
+  rollSpeed: 7.6,
   coverReach: 5.5,
   coverCancel: 1.5,
   wallrunTime: 1.35,
@@ -54,6 +55,7 @@ export const TUNE = [
     'Couvert et parkour',
     [
       ['slideSpeed', 'Vitesse de glissade', 6, 15, 0.1, 'm/s'],
+      ['rollSpeed', 'Vitesse de roulade', 5, 12, 0.1, 'm/s'],
       ['coverReach', 'Portée d’entrée en couvert', 2, 9, 0.1, 'm'],
       ['coverCancel', 'Distance d’annulation', 0.5, 6, 0.1, 'm'],
       ['wallrunTime', 'Durée du wallrun', 0.4, 3, 0.05, 's'],
