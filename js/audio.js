@@ -188,6 +188,9 @@ export const S = {
   fail() {
     tone(0.3, 300, 130, 0.2, 'triangle');
   },
+  tick() {
+    noise(0.018, 3400, 2.5, 0.16);
+  },
   pop() {
     tone(0.08, 500, 900, 0.1, 'triangle');
   },

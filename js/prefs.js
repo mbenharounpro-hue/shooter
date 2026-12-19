@@ -1,13 +1,18 @@
 // Préférences du joueur : touches, viseur, tenue, façon de plonger. Gardées sur cet ordinateur, jamais des avantages de jeu.
+// pat : 1 rayures, 2 écharpe, 3 pois, 4 dégradé
 export const SKINS = [
   { n: 'Aqua', shell: '#2a9df4', sub: '#ffffff' },
-  { n: 'Nuit', shell: '#2b3f9e', sub: '#9fd8ff', coat: '#1b2a6b', head: 'chapeau', hc: '#1b2a6b' },
-  { n: 'Soleil', shell: '#ffc21f', sub: '#ffffff', head: 'casquette', hc: '#ffffff' },
-  { n: 'Berry', shell: '#e0409a', sub: '#ffffff', head: 'casque', hc: '#ffffff' },
-  { n: 'Menthe', shell: '#4fe0c0', sub: '#0e5f7a', head: 'antennes', hc: '#0e5f7a' },
-  { n: 'Nuage', shell: '#ffffff', sub: '#8fd6f7', coat: '#f4fbff', head: 'halo', hc: '#bff0ff' },
-  { n: 'Lime', shell: '#a4e02a', sub: '#ffffff', head: 'aileron', hc: '#ffffff' },
-  { n: 'Chrome', shell: '#dfeaf2', sub: '#1f6fd0', metal: 0.9, head: 'aileron', hc: '#19b5e0' },
+  { n: 'Nuit', shell: '#2b3f9e', sub: '#9fd8ff', pat: 2 },
+  { n: 'Soleil', shell: '#ffc21f', sub: '#ffffff' },
+  { n: 'Berry', shell: '#e0409a', sub: '#ffffff', pat: 3 },
+  { n: 'Menthe', shell: '#4fe0c0', sub: '#0e5f7a' },
+  { n: 'Nuage', shell: '#ffffff', sub: '#8fd6f7' },
+  { n: 'Lime', shell: '#a4e02a', sub: '#ffffff', pat: 2 },
+  { n: 'Chrome', shell: '#dfeaf2', sub: '#1f6fd0', metal: 0.9 },
+  { n: 'Zèbre', shell: '#ffffff', sub: '#26303c', pat: 1 },
+  { n: 'Pastèque', shell: '#3fbf6a', sub: '#ff8fb0', pat: 1 },
+  { n: 'Cosmo', shell: '#5a35d6', sub: '#4fe3ff', pat: 4 },
+  { n: 'Vanille', shell: '#fff1cf', sub: '#b98cff', pat: 3 },
 ];
 // [code interne (clavier américain), action]
 export const ACTS = [
@@ -108,6 +113,7 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, preview }) {
     autoCover: store.get('autoCover', true) !== false,
     aimToggle: !!store.get('aimToggle', false),
     plain: !!store.get('plain', false),
+    hit: !!store.get('hit', false),
     // sensibilité en visant et à la lunette, en part de la sensibilité générale
     sAim: Math.max(0.05, Math.min(4, +store.get('sAim', 0.62) || 0.62)),
     sScope: Math.max(0.02, Math.min(3, +store.get('sScope', 0.24) || 0.24)),
@@ -212,7 +218,7 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, preview }) {
       [k('KeyW') + k('KeyA') + k('KeyS') + k('KeyD'), 'Se déplacer, ' + k('ShiftLeft') + ' pour sprinter'],
       [
         k('Space'),
-        'Shootdodge, par-dessus les couverts bas. Maintenu : glissade et tir au sol, gauche ou droite pour rouler allongé ; relâché : debout',
+        'Shootdodge, par-dessus les couverts bas ; depuis un wallrun, prend de la hauteur. Maintenu : glissade et tir au sol, gauche ou droite pour rouler allongé ; relâché : debout',
       ],
       [k('KeyV'), 'Roulade dans la direction tenue ; juste avant le sol, réception sans perdre de vitesse'],
       [k('KeyE'), 'Sauter, grimper ; en wallrun, se détacher ; en haut du mur, passer par-dessus en roue'],
@@ -256,11 +262,12 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, preview }) {
     help();
     cross();
     press('[data-tab]', (b) => b.dataset.tab === tab);
-    for (const t of ['jeu', 'touches', 'viseur', 'tenue']) $('#t-' + t).hidden = t !== tab;
+    for (const t of ['jeu', 'touches', 'viseur', 'tenue', 'armes']) $('#t-' + t).hidden = t !== tab;
     press('[data-dive]', (b) => b.dataset.dive === X.dive);
     press('[data-cov]', (b) => (b.dataset.cov === '1') === X.autoCover);
     press('[data-aim]', (b) => (b.dataset.aim === '1') === X.aimToggle);
     press('[data-plain]', (b) => (b.dataset.plain === '1') === X.plain);
+    press('[data-hit]', (b) => (b.dataset.hit === '1') === X.hit);
     press('[data-st]', (b) => b.dataset.st === X.cross.st);
     press('[data-cf]', (b) => X.cross[b.dataset.cf]);
     press('#cols button', (b) => b.dataset.c === X.cross.col);
@@ -269,7 +276,11 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, preview }) {
     $('#x-col').value = X.cross.col;
     onBind?.();
   }
-  X.show = (on) => preview(on && tab === 'tenue');
+  X.show = (on) => preview(on && (tab === 'tenue' || tab === 'armes'), tab);
+  X.tab = (t) => {
+    tab = t;
+    draw();
+  };
   X.boot = () => {
     document.querySelectorAll('[data-tab]').forEach(
       (b) =>
@@ -294,6 +305,7 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, preview }) {
     flag('cov', 'autoCover', (v) => v === '1');
     flag('aim', 'aimToggle', (v) => v === '1');
     flag('plain', 'plain', (v) => v === '1');
+    flag('hit', 'hit', (v) => v === '1');
     document.querySelectorAll('[data-st]').forEach((b) => (b.onclick = () => ((X.cross.st = b.dataset.st), saveCross())));
     document.querySelectorAll('[data-cf]').forEach((b) => (b.onclick = () => ((X.cross[b.dataset.cf] = !X.cross[b.dataset.cf]), saveCross()))); // prettier-ignore
     for (const c of COLS) {
@@ -333,7 +345,7 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, preview }) {
     SKINS.forEach((s, i) => {
       const b = el('button', {}, el('i'), el('i'), el('span', { textContent: s.n }));
       b.dataset.i = i;
-      b.children[0].style.background = s.coat || s.shell;
+      b.children[0].style.background = s.shell;
       b.children[1].style.background = s.sub;
       b.onclick = () => {
         X.skin = i;

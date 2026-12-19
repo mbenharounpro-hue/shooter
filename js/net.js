@@ -11,9 +11,17 @@ import { WEAPONS } from './config.js';
 import { MAPS, FORMATS, buildMap } from './maps.js';
 import { los } from './level.js';
 import { SKINS } from './prefs.js';
+import { readFins } from './stash.js';
 export const MODES = {
   elim: { n: 'Élimination', d: 'Une vie par manche, premier à 5', target: 5, time: 100 },
-  tdm: { n: 'Mêlée par équipe', d: 'Retour en 3 s, premier à 25', target: 25, time: 420 },
+  tdm: { n: 'Mêlée par équipe', d: 'Retour en 3 s, premier à 25', target: 25, time: 420, back: 1 },
+  style: {
+    n: 'Voltige',
+    d: 'Un point par élimination, deux en pleine figure, trois si c’est dans la tête. Premier à 40',
+    target: 40,
+    time: 420,
+    back: 1,
+  },
 };
 const MD = [
     'ground',
@@ -31,6 +39,7 @@ const MD = [
     'lroll',
     'wheel',
   ],
+  FIG = new Set(['dive', 'wallrun', 'slide', 'vault', 'wheel', 'lroll']), // figures qui comptent en Voltige
   PARTS = ['arm', 'leg', 'belly', 'body', 'head'],
   DELAY = 110,
   STALE = 6000,
@@ -220,7 +229,7 @@ export function createNet(g) {
         g.lost('La connexion à la partie a été perdue.');
       },
     );
-    send({ n: N.name, j: null, e: [], f: [], s: null, m: null, wt: null, rd: null, sk: g.skin() });
+    send({ n: N.name, j: null, e: [], f: [], s: null, m: null, wt: null, rd: null, sk: g.skin(), gs: g.fins() });
     lobby.presence({ v: 3, g: code, n: N.name, k: N.M.cfg.mode }).catch(() => {});
     g.ui();
     return '';
@@ -289,7 +298,7 @@ export function createNet(g) {
       .filter(Boolean)
       .join(' · ');
   };
-  N.setSkin = () => send({ sk: g.skin() });
+  N.setSkin = () => N.on && send({ sk: g.skin(), gs: g.fins() });
   N.create = () => {
     const a = 'abcdefghjkmnprstuvwxyz';
     return N.join(Array.from({ length: 4 }, () => a[Math.floor(Math.random() * a.length)]).join(''), true);
@@ -317,6 +326,7 @@ export function createNet(g) {
     const P = g.P,
       q = g.snap(),
       dead = P.st === 'dead',
+      _ = FIG.has(q.mode) && (N.figT = performance.now()),
       c = !dead && q.mode === 'cover' ? q.cover : null,
       n = c ? c.n : q.n || { x: 0, z: 0 },
       pl = q.plant || { x: 0, y: 0, z: 0 };
@@ -450,6 +460,8 @@ export function createNet(g) {
 
   // ---------- réception ----------
   const nameOf = (id) => (id === me ? N.name : recs.get(id)?.name || 'Un joueur');
+  // le tireur était-il en pleine figure à l'instant du tir ? (marge : le temps que la balle et le message arrivent)
+  const figure = (id) => performance.now() - ((id === me ? N.figT : recs.get(id)?.figT) || -1e9) < 650;
   const onDeath = (victim, by, part) => {
     const M = N.M,
       head = part === 'head';
@@ -461,6 +473,7 @@ export function createNet(g) {
       if (by && by !== victim && M.tm[by] !== M.tm[victim]) {
         (M.st[by] ||= [0, 0])[0]++;
         if (M.mode === 'tdm') M.sc[M.tm[by]]++;
+        if (M.mode === 'style') M.sc[M.tm[by]] += figure(by) ? (head ? 3 : 2) : 1;
       }
       lastM = 0;
     }
@@ -530,6 +543,11 @@ export function createNet(g) {
         g.ui();
       }
       r.sk = SKINS[q.sk] ? q.sk : 0;
+      const gk = JSON.stringify(q.gs ?? 0);
+      if (r.gk !== gk) {
+        r.gk = gk;
+        r.gs = readFins(q.gs);
+      }
       if (q.m) readMatch(q.m, p.peer);
       const s = dec(q.s);
       if (s && s.t !== r.buf.at(-1)?.t) {
@@ -540,6 +558,7 @@ export function createNet(g) {
         } else r.off = d < r.off ? d : r.off + (d - r.off) * 0.02;
         r.seen = t;
         r.buf.push(s);
+        if (FIG.has(s.mode)) r.figT = performance.now();
         if (r.buf.length > 24) r.buf.shift();
       }
       const list = (L) => (Array.isArray(L) ? L.filter((a) => Array.isArray(a) && Number.isFinite(a[0])) : []);
@@ -615,7 +634,7 @@ export function createNet(g) {
     b.scoped = q.scoped;
     if (q.mel && !b.mel) g.swung(b);
     b.mel = q.mel;
-    g.dress(b, r.sk || 0, !N.live ? 0 : b.team === N.team ? 1 : 2, q.w);
+    g.dress(b, r.sk || 0, !N.live ? 0 : b.team === N.team ? 1 : 2, q.w, r.gs);
     const dead = q.mode === 'dead';
     if (dead && b.alive) g.fall(b, q.out);
     else if (!dead && !b.alive && !(b.diedT > t - 400)) g.rise(b);
@@ -732,7 +751,7 @@ export function createNet(g) {
       const end = (w) => {
         M.w = w;
         if (w >= 0 && M.mode === 'elim') M.sc[w]++;
-        const over = M.mode === 'tdm' || Math.max(...M.sc) >= full.target;
+        const over = MODES[M.mode].back || Math.max(...M.sc) >= full.target;
         if (over) {
           if (M.cfg.map < 0) M.rot = (M.map + 1) % MAPS.length;
           M.cv++;
@@ -744,7 +763,7 @@ export function createNet(g) {
         else if (M.left <= 0) end(up[0] === up[1] ? -1 : up[0] > up[1] ? 0 : 1);
       } else if (Math.max(...M.sc) >= full.target || M.left <= 0) end(M.sc[0] === M.sc[1] ? -1 : M.sc[0] > M.sc[1] ? 0 : 1);
     } else if (M.left <= 0) round(3.5);
-    if (M.ph === 'play' && M.mode === 'tdm') {
+    if (M.ph === 'play' && MODES[M.mode].back) {
       const p = line().filter((id) => !M.pl.includes(id));
       if (p.length)
         M.pl = M.pl
@@ -763,7 +782,7 @@ export function createNet(g) {
       i = Math.max(0, mates.indexOf(me));
     if (!m) return [[0, -2, 2, -4, 4][i % 5], 0, 5 + N.team * 1.6, 0];
     const S = m.spawns[N.team];
-    if (M.ph !== 'play' || M.mode !== 'tdm') return S[(i * 2 + (M.n % 2)) % S.length];
+    if (M.ph !== 'play' || !MODES[M.mode].back) return S[(i * 2 + (M.n % 2)) % S.length];
     // mêlée : l'endroit le plus sûr, loin des adversaires, hors de leur vue et près des siens
     const t = performance.now(),
       foes = [],
@@ -793,7 +812,7 @@ export function createNet(g) {
   N.mayRespawn = (t) => {
     const M = N.M;
     if (M.ph === 'tour') return t > 2.4;
-    return M.ph === 'play' && M.mode === 'tdm' && M.pl.includes(me) && t > 3;
+    return M.ph === 'play' && MODES[M.mode].back && M.pl.includes(me) && t > 3;
   };
   // réactions locales aux changements de phase
   function react() {
@@ -821,7 +840,7 @@ export function createNet(g) {
       lastSend = 0;
     }
     const inn = M.pl.includes(me);
-    if (M.ph === 'play' && M.mode === 'tdm' && inn && P.out && M.n === seenRound) g.respawn();
+    if (M.ph === 'play' && MODES[M.mode].back && inn && P.out && M.n === seenRound) g.respawn();
     if (M.ph === seenPh && M.n === seenRound) return;
     const newRound = M.n !== seenRound,
       sc = M.sc[N.team] + ' à ' + M.sc[1 - N.team],

@@ -30,6 +30,9 @@ import * as A from './audio.js';
 import { createNet } from './net.js';
 import { createLobby } from './lobby.js';
 import { createPrefs, sensRow, SKINS } from './prefs.js';
+import { createStash } from './stash.js';
+import { makeGun } from './guns.js';
+import { showHit } from './body.js';
 const $ = (s) => document.querySelector(s),
   S = A.S,
   rnd = (a = 1, b = 0) => b + Math.random() * (a - b),
@@ -147,11 +150,17 @@ function wear() {
     trash(pm);
   }
   P.m = pm = makeMan(scene, { accent: '#19c3e6', ...SKINS[X.skin] });
+  pm.fins = STASH.fins();
   setGun(pm, WEAPONS[P.w]);
 }
 const trash = (m) => {
   scene.remove(m.root);
   m.root.traverse((o) => {
+    if (o.userData.keep) return; // armes : géométries et matières partagées
+    if (o.userData.skin) {
+      o.skeleton.dispose(); // la peau est commune à tous, seule la couleur est propre
+      return o.material.dispose();
+    }
     o.geometry?.dispose();
     o.material?.dispose();
   });
@@ -170,10 +179,78 @@ const X = createPrefs({
     hudS = {};
     LOB?.refresh();
   },
-  preview: (on) => (showMe = on),
+  preview: (on, tab) => {
+    showMe = on;
+    showGun = on && tab === 'armes';
+    if (tab === 'armes') STASH.draw();
+  },
+});
+/* Vignettes d'armes : rendues à la demande sur le bord de l'écran de jeu, juste avant l'image suivante, puis gardées. */
+const thumbs = { q: [], got: new Map(), sc: null };
+function snapGun(w, f, cb) {
+  const k = w + ':' + f,
+    u = thumbs.got.get(k);
+  if (u) return cb(u);
+  const o = thumbs.q.find((s) => s.k === k);
+  o ? o.cb.push(cb) : thumbs.q.push({ k, w, f, cb: [cb] });
+}
+const SHOT = [[0.5, -0.06, -0.02], [1.2, -0.185, 0.012], [1.22, -0.17, 0.018], [1.68, -0.335, 0.035]]; // prettier-ignore
+function takeShots() {
+  if (!thumbs.q.length) return;
+  if (!thumbs.sc) {
+    const s = (thumbs.sc = new THREE.Scene()),
+      l = new THREE.DirectionalLight('#ffffff', 2.6);
+    l.position.set(2, 4, -1.4);
+    s.add(l, new THREE.HemisphereLight('#ffffff', '#9fc4dd', 0.7));
+    s.environment = scene.environment;
+    s.environmentIntensity = 0.9;
+    s.background = new THREE.Color('#d9f1fd');
+    thumbs.cam = new THREE.PerspectiveCamera(26, 2, 0.01, 10);
+    thumbs.cv = document.createElement('canvas');
+    thumbs.cv.width = 264;
+    thumbs.cv.height = 132;
+  }
+  const pr = rd.getPixelRatio(),
+    w = Math.min(264, Math.floor(rd.domElement.width / pr)),
+    h = Math.floor(w / 2),
+    t0 = performance.now();
+  rd.setRenderTarget(null);
+  rd.setScissorTest(true);
+  rd.setViewport(0, 0, w, h);
+  rd.setScissor(0, 0, w, h);
+  while (thumbs.q.length && performance.now() - t0 < 14) {
+    const o = thumbs.q.shift(),
+      g = makeGun(WEAPONS[o.w].id, o.f),
+      [d, z, y] = SHOT[o.w];
+    thumbs.sc.add(g);
+    thumbs.cam.position.set(d * 0.97, y + d * 0.16, z - d * 0.2);
+    thumbs.cam.lookAt(0, y, z);
+    rd.render(thumbs.sc, thumbs.cam);
+    thumbs.cv.getContext('2d').drawImage(rd.domElement, 0, rd.domElement.height - h * pr, w * pr, h * pr, 0, 0, 264, 132);
+    const u = thumbs.cv.toDataURL('image/jpeg', 0.86);
+    thumbs.got.set(o.k, u);
+    o.cb.forEach((c) => c(u));
+    thumbs.sc.remove(g);
+  }
+  rd.setScissorTest(false);
+  rd.setViewport(0, 0, rd.domElement.width / pr, rd.domElement.height / pr);
+}
+const STASH = createStash({
+  store,
+  $,
+  S,
+  feed: (...a) => feed(...a),
+  snap: snapGun,
+  onEquip() {
+    pm.fins = STASH.fins();
+    if (showGun && !started) P.w = STASH.weapon();
+    setGun(pm, WEAPONS[P.w]);
+    NET.setSkin();
+  },
 });
 const say = (t) => t.replace(/\{(\w+)\}/g, (_, c) => X.key(c)); // consignes : touche réelle du joueur
 let showMe = false,
+  showGun = false,
   hudS = {},
   LOB = null;
 wear();
@@ -653,6 +730,7 @@ function player(dt, pd) {
   if (hit.has('KeyR')) reload();
   // appui gauche / droite gardé un court instant, pour enchaîner les roulades au sol
   P.lrQT = (P.lrQT || 0) - dt;
+  STASH.tick(dt);
   if (hit.has('KeyA') || hit.has('KeyD')) {
     P.lrQ = hit.has('KeyD') ? 1 : -1;
     P.lrQT = 0.2;
@@ -686,7 +764,8 @@ function player(dt, pd) {
   // plongeon : part toujours, le ralenti s'ajoute si l'adrénaline suffit
   if (dive && ['move', 'air', 'wallrun', 'slide', 'cover'].includes(P.st) && P.diveCd !== now) {
     if (X.dive === 'view') dir = { x: f.x, z: f.z }; // réglage : plonger là où l'on regarde
-    if (P.st === 'wallrun') {
+    const offWall = P.st === 'wallrun';
+    if (offWall) {
       // depuis un mur : on pousse dessus, le plongeon s'en écarte toujours un peu
       const n = P.wn,
         out = dir.x * n.x + dir.z * n.z,
@@ -702,7 +781,8 @@ function player(dt, pd) {
     P.dd = dir;
     P.v.x = dir.x * s;
     P.v.z = dir.z * s;
-    P.v.y = P.g ? C.diveUp : Math.max(P.v.y, C.diveUp * 0.6);
+    // depuis un mur il monte franchement : de quoi atteindre l'étage. Le regard dose, vers le haut ou vers le bas.
+    P.v.y = P.g ? C.diveUp : offWall ? Math.max(P.v.y, C.wallUp + cl(pitch, -0.6, 0.5) * 5) : Math.max(P.v.y, C.diveUp * 0.6);
     // couvert bas devant : l'arc s'élève juste assez pour passer par-dessus, même collé contre
     const o = lowAhead(P.p, dir, 3.2);
     P.over = P.skip = null;
@@ -762,7 +842,24 @@ function player(dt, pd) {
           }
         } else if (P.over.in) P.over = P.skip = null;
       }
+      const vx0 = P.v.x,
+        vz0 = P.v.z;
       move(P, pd);
+      if (!P.g && vx0 * vx0 + vz0 * vz0 > 9 && P.v.x * vx0 + P.v.z * vz0 < (vx0 * vx0 + vz0 * vz0) * 0.5) {
+        // rebord d'étage frôlé de peu : il passe au lieu de s'écraser contre la tranche
+        const qx = P.p.x + P.dd.x * (R + 0.1),
+          qz = P.p.z + P.dd.z * (R + 0.1);
+        let y = -1;
+        for (const b of B)
+          if (b.t !== 'wall' && qx > b.x1 && qx < b.x2 && qz > b.z1 && qz < b.z2 && b.y2 > P.p.y && b.y2 - P.p.y < 0.6)
+            y = Math.max(y, b.y2);
+        if (y > 0 && free(qx, y + 0.02, qz, 0.75) && free(P.p.x, y + 0.02, P.p.z, 0.75)) {
+          P.p.y = y + 0.02;
+          P.v.x = vx0;
+          P.v.z = vz0;
+          P.v.y = Math.max(0, P.v.y);
+        }
+      }
       if (P.g) {
         P.over = P.skip = null;
         S.land();
@@ -1586,6 +1683,7 @@ function hurt(d, by, dir, part) {
   }
   if (P.hp > 0) return;
   P.hp = 0;
+  STASH.drop();
   P.st = 'dead';
   P.t = 0;
   P.bt = 0;
@@ -2098,7 +2196,8 @@ const styleNow = () =>
               : !P.g
                 ? 'plein saut'
                 : null;
-function reward(name, head, st) {
+function reward(name, head, st, net) {
+  STASH.kill({ net, head, fig: !!st });
   P.hp = Math.min(100, P.hp + C.killHeal);
   const g = C.btOn ? (st ? C.adrStyle : C.adrKill) : 0;
   P.adr = Math.min(100, P.adr + g);
@@ -2945,7 +3044,7 @@ export function tick(dt) {
   M0p = false;
 }
 const pr = V(),
-  bars = { hp: $('#hp i'), ad: $('#ad i'), fl: $('#fl i') };
+  bars = { hp: $('#hp i'), ad: $('#ad i'), fl: $('#fl i'), cb: $('#combo .bar i') };
 const put = (s, t) => {
   if (hudS[s] !== t) {
     hudS[s] = t;
@@ -2973,6 +3072,12 @@ function hud(dt) {
   $('#ad').hidden = $('#adl').hidden = !C.btOn;
   $('#scope').hidden = !scoped;
   bars.fl.style.width = (P.flow || 0) * 100 + '%';
+  const cb = STASH.combo();
+  $('#combo').hidden = !(cb.n > 1 && cb.t > 0);
+  if (cb.n > 1) {
+    put('#combo b', '×' + cb.n);
+    bars.cb.style.width = cb.t * 100 + '%';
+  }
   $('#fl').hidden = $('#fll').hidden = !(P.flow > 0.02);
   bars.ad.style.width = P.adr + '%';
   $('#ad').classList.toggle('rdy', P.adr >= C.costDive);
@@ -3022,6 +3127,8 @@ function hud(dt) {
   if (resT <= 0) $('#res').classList.remove('v');
   const z = ZONES.find((q) => q.id === zone);
   if (!map) put('#zone b', z ? z.name : 'Hub');
+  const lz = map && P.st !== 'dead' && map.zones.find((a) => P.p.x > a[1] && P.p.x < a[2] && P.p.z > a[3] && P.p.z < a[4] && P.p.y >= a[5] - 0.05); // prettier-ignore
+  if (!map || P.g || !lz) put('#zone em', lz ? lz[0] : '');
   let o = '',
     s = (z && say(z.prompt)) || 'Sors du hub pour choisir un exercice';
   if (zone === 'stand') {
@@ -3102,6 +3209,8 @@ function hud(dt) {
   } else mv.classList.remove('v');
 }
 export function render(dt) {
+  takeShots();
+  for (const m of [pm, ...bots.map((b) => b.m)]) showHit(m, X.hit && !NET.on && started);
   camera(dt);
   W.live(performance.now() / 1000);
   slowAmt += ((P.bt > 0 ? 1 : 0) - slowAmt) * (1 - Math.exp(-9 * dt));
@@ -3270,6 +3379,7 @@ const NET = createNet({
   ui: () => LOB?.refresh(),
   key: (c) => X.key(c),
   skin: () => X.skin,
+  fins: () => STASH.fins(),
   scoped: () => scoped,
   swung(b) {
     b.melT = 0.001;
@@ -3347,7 +3457,7 @@ const NET = createNet({
     delBots('parti');
   },
   // side : 0 au hub, 1 allié, 2 adversaire. La tenue reste visible, la couleur d'équipe passe devant.
-  dress(b, sk, side, w) {
+  dress(b, sk, side, w, fins) {
     const look = sk + ':' + side + ':' + X.plain;
     if (b.look !== look && b.alive) {
       b.look = look;
@@ -3365,7 +3475,6 @@ const NET = createNet({
                 ...s,
                 shell: tint(s.shell, 0.85),
                 sub: tint(s.sub, 0.35),
-                coat: s.coat && tint(s.coat, 0.62),
                 accent: t,
                 metal: 0.05,
               },
@@ -3374,7 +3483,10 @@ const NET = createNet({
       trash(old);
       b.wi = -1;
     }
-    if (b.wi !== w) setGun(b.m, WEAPONS[(b.wi = w)]);
+    if (b.wi !== w || b.fk !== fins) {
+      b.m.fins = b.fk = fins;
+      setGun(b.m, WEAPONS[(b.wi = w)]);
+    }
   },
   fall(b, out) {
     b.alive = false;
@@ -3443,7 +3555,7 @@ const NET = createNet({
   killed(b, head) {
     mark('kill');
     S.kill();
-    reward(b?.name || 'Adversaire', head, b?.style);
+    reward(b?.name || 'Adversaire', head, b?.style, true);
   },
 });
 LOB = createLobby(NET, { play, $, lockOff: () => document.exitPointerLock?.() });
@@ -3530,6 +3642,7 @@ function buildPanel() {
 async function boot() {
   buildPanel();
   X.boot();
+  STASH.boot();
   const opts = (on) => {
     $('#set').hidden = !on;
     $('#mbox').classList.toggle('opts', on);
@@ -3538,6 +3651,10 @@ async function boot() {
   };
   $('#optb').onclick = () => opts(true);
   $('#setback').onclick = () => opts(false);
+  $('#caseb').onclick = () => {
+    X.tab('armes');
+    opts(true);
+  };
   const btS = () => document.querySelectorAll('[data-bt]').forEach((b) => b.setAttribute('aria-pressed', +b.dataset.bt === +$('#t-btOn').value)); // prettier-ignore
   document.querySelectorAll('[data-bt]').forEach(
     (b) =>
@@ -3659,6 +3776,9 @@ if (TEST)
       },
       set pitch(v) {
         pitch = v;
+      },
+      get lastS() {
+        return lastS;
       },
       get pitch() {
         return pitch;

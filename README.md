@@ -32,7 +32,10 @@ Dans **Settings → Pages**, choisis **Deploy from a branch**, branche `main`, d
 | `js/game.js` | joueur, tirs, bots, caméra, affichage |
 | `js/man.js` | personnages et animations |
 | `js/level.js` | map d'entraînement et collisions |
-| `js/maps.js` | les quatre cartes de match et leurs versions cloisonnées |
+| `js/maps.js` | les sept cartes de match (dont trois à étages) et leurs versions cloisonnées |
+| `js/guns.js` | modèles et finitions des armes |
+| `js/stash.js` | pièces, caisses et inventaire |
+| `js/body.js` | forme du personnage et zones touchées, dans une seule table |
 | `js/prefs.js` | options du joueur : touches, viseur, tenue |
 | `js/world.js` | décor et lumière |
 | `js/physics.js` | corps désarticulés et caisses (Jolt) |
@@ -45,3 +48,7 @@ Dans **Settings → Pages**, choisis **Deploy from a branch**, branche `main`, d
 - Les joueurs sont reliés directement : chacun peut voir l'adresse IP des autres. Certains réseaux (école, entreprise) bloquent ce type de liaison ; il faut alors ajouter un serveur TURN dans `js/p2p.js`.
 - Pas d'anti-triche : c'est l'ordinateur du tireur qui décide si la balle touche.
 - Three.js et Jolt sont chargés depuis jsDelivr.
+
+## Pièces et caisses
+
+Chaque élimination rapporte des pièces, plus en ligne, dans la tête, en pleine figure ou en série. 150 pièces ouvrent une caisse : une finition d'arme, purement visuelle. Rien ne s'achète avec de l'argent, et tout est gardé dans le navigateur.

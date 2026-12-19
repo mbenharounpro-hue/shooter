@@ -383,15 +383,24 @@ export function ledge(p, dir, maxRel, reach = 0.45, wall = false) {
     if (qx < b.x1 || qx > b.x2 || qz < b.z1 || qz > b.z2) continue;
     if (b.t === 'stair' && (onStair || Math.abs(dir.x * b.up) > 0.75)) continue;
     if (onStair && b.t !== 'stair' && dir.x * u.up > 0.2 && p.y - u.y2 < 1.6) continue; // en haut des marches, on continue à marcher
-    if (!best || b.y2 > best.y2) best = b;
+    if (!best || b.y2 > best.y2 + 0.001 || (b.y2 > best.y2 - 0.001 && b.y1 < best.y1)) best = b;
   }
   if (!best) return null;
-  let y = best.y2;
+  let y = best.y2,
+    foot = best.y1; // un mur et la dalle posée dessus ne font qu'un
+  for (let again = true; again;) {
+    again = false;
+    for (const b of B)
+      if (b.y1 < foot - 0.01 && b.y2 > foot - 0.05 && b.t !== 'wall' && qx > b.x1 && qx < b.x2 && qz > b.z1 && qz < b.z2) {
+        foot = b.y1;
+        again = true;
+      }
+  }
   if (best.t === 'stair')
     for (const b of B)
       if (b.t === 'stair' && qx - R < b.x2 && qx + R > b.x1 && qz - R < b.z2 && qz + R > b.z1) y = Math.max(y, b.y2); // à cheval sur deux marches : la plus haute
   const rel = y - p.y;
-  if (rel <= 0.47 || rel > maxRel || best.y1 > p.y + 1.7 || !free(qx, y + 0.02, qz, 1.05)) return null;
+  if (rel <= 0.47 || rel > maxRel || foot > p.y + 1.7 || !free(qx, y + 0.02, qz, 1.05)) return null;
   const n = sideNormal(p, best),
     d = !n ? 0 : n.x ? (n.x > 0 ? p.x - best.x2 : best.x1 - p.x) : n.z > 0 ? p.z - best.z2 : best.z1 - p.z;
   return { b: best, y, rel, d: Math.max(0.1, d) };
