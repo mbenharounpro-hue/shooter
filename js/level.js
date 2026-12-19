@@ -1,0 +1,450 @@
+// Map d'entraînement : tout est en boîtes alignées (mètres), plus simples à régler et à rejouer à l'identique côté serveur.
+// x = est, z = sud, y = haut. Le hub est au centre.
+export const B = [];
+const bx = (x1, x2, z1, z2, y1, y2, t, o = {}) => {
+  const b = { x1, x2, z1, z2, y1, y2, t, ...o };
+  B.push(b);
+  return b;
+};
+export const COL = {
+  floor: '#8d8a80',
+  wall: '#b9b2a3',
+  block: '#d8d0bf',
+  low: '#e8b23a',
+  high: '#cfc6b4',
+  run: '#1f9e93',
+  plat: '#c9c1b0',
+  stair: '#b3ab9b',
+  beam: '#e2502f',
+  roof: '#e3dccd',
+  counter: '#4c4a47',
+};
+
+// --- sol et enceinte
+bx(-54, 78, -52, 54, -1, 0, 'floor');
+bx(-55, 79, -53, -52, 0, 5, 'wall');
+bx(-55, 79, 54, 55, 0, 5, 'wall');
+bx(-55, -54, -52, 54, 0, 5, 'wall');
+bx(78, 79, -52, 54, 0, 5, 'wall');
+
+// --- hub
+for (const [x, z] of [
+  [-9.5, -7.5],
+  [9, -7.5],
+  [-9.5, 7],
+  [9, 7],
+])
+  bx(x, x + 0.5, z, z + 0.5, 0, 4, 'block');
+bx(-3, -1.5, 3, 3.6, 0, 1.2, 'low');
+bx(1.5, 3, 3, 3.6, 0, 1.2, 'low');
+
+// --- parcours (ouest puis nord, retour vers le hub)
+bx(-38, -12, 4, 4.6, 0, 3.4, 'wall');
+bx(-38, -12, -4.6, -4, 0, 3.4, 'wall');
+bx(-20.5, -20, -4, 4, 0, 1, 'low');
+bx(-25.5, -25, -4, 4, 0, 1.1, 'low');
+bx(-32, -31, -4, 4, 1.2, 4, 'beam');
+bx(-46, -38, -4, 4.6, 0, 2, 'plat'); // escalade
+bx(-46.6, -46, -24, 4.6, 0, 7.5, 'run'); // wallrun
+bx(-46, -38, -23, -15, 0, 2, 'plat');
+bx(-38, -32, -23, -19, 0, 2, 'plat'); // puits de walljump
+bx(-38, -32, -19.3, -18.7, 0, 8, 'run');
+bx(-38, -32, -23.3, -22.7, 0, 8, 'run');
+bx(-46.6, -38, -23.6, -23, 0, 5, 'wall');
+bx(-32, -22, -24, -18, 0, 5.5, 'plat');
+bx(-22.4, -22, -24, -18, 7.3, 8.6, 'beam'); // fenêtre à traverser en plongeon
+bx(-22.4, -22, -24.6, -24, 5.5, 8.6, 'block');
+bx(-22.4, -22, -18, -17.4, 5.5, 8.6, 'block');
+bx(-16.4, -8, -24, -18, 0, 4.5, 'plat');
+
+// --- couloir de couverts (nord-est)
+bx(4.4, 5, -48, -15, 0, 4, 'wall');
+bx(27, 27.6, -48, -15, 0, 4, 'wall');
+bx(4.4, 27.6, -48.6, -48, 0, 4, 'wall');
+bx(8, 12, -19.6, -19, 0, 1.2, 'low');
+bx(19, 23, -20.6, -20, 0, 1.2, 'low');
+bx(14.4, 15.8, -24, -22.4, 0, 2.3, 'high');
+bx(7, 10, -27, -26.4, 0, 1.2, 'low');
+bx(20, 21.4, -28, -26.4, 0, 2.3, 'high');
+bx(12.5, 17, -30.6, -30, 0, 1.2, 'low');
+bx(7, 8.4, -34, -32.4, 0, 2.3, 'high');
+bx(20, 24, -34.6, -34, 0, 1.2, 'low');
+bx(13.6, 15.2, -37, -36.4, 0, 1.2, 'low');
+bx(7, 11, -42.6, -42, 0, 1.2, 'low');
+bx(14, 18, -42.6, -42, 0, 1.2, 'low');
+bx(21, 25, -42.6, -42, 0, 1.2, 'low');
+
+// --- stand de tir (est)
+bx(13, 74, -13.6, -13, 0, 3.4, 'wall');
+bx(13, 74, 13, 13.6, 0, 3.4, 'wall');
+bx(73.4, 74, -13, 13, 0, 5, 'wall');
+for (const z of [-10, -5, 0, 5, 10]) bx(18, 18.6, z - 1.7, z + 1.7, 0, 1.2, 'counter');
+for (const z of [-7.5, -2.5, 2.5, 7.5]) bx(16, 19, z - 0.12, z + 0.12, 0, 2.4, 'block');
+for (const [x, z] of [
+  [40, -4],
+  [40, 6],
+  [55, 1],
+])
+  bx(x, x + 0.6, z - 1.5, z + 1.5, 0, 0.9, 'block');
+
+// --- arène (sud), symétrique par rotation autour de (0, 33)
+const AZ = 33,
+  sy = (x1, x2, z1, z2, y1, y2, t) => {
+    bx(x1, x2, AZ + z1, AZ + z2, y1, y2, t);
+    bx(-x2, -x1, AZ - z2, AZ - z1, y1, y2, t);
+  };
+bx(-22.6, -3, 14.4, 15, 0, 5, 'wall');
+bx(3, 22.6, 14.4, 15, 0, 5, 'wall');
+bx(-22.6, 22.6, 51, 51.6, 0, 5, 'wall');
+bx(-22.6, -22, 15, 51, 0, 5, 'wall');
+bx(22, 22.6, 15, 51, 0, 5, 'wall');
+sy(6, 15, -14, -8, 0, 3.4, 'roof');
+for (let i = 0; i < 10; i++) sy(6 - (i + 1) * 0.42, 6 - i * 0.42, -10.4, -8, 0, 3.4 - (i + 1) * 0.31, 'stair');
+sy(6.2, 9, -8.5, -8, 3.4, 4.6, 'low');
+sy(13, 15, -8.5, -8, 3.4, 4.6, 'low');
+sy(-13, -5, -5.4, -4.9, 0, 4.6, 'run');
+bx(-0.9, 0.9, AZ - 0.9, AZ + 0.9, 0, 2.3, 'high');
+sy(-5, -2, -12, -11.4, 0, 1.2, 'low');
+sy(-17, -14, -11, -10.4, 0, 1.2, 'low');
+sy(3.5, 6.5, -3, -2.4, 0, 1.2, 'low');
+sy(10, 11.4, -3.6, -2, 0, 2.3, 'high');
+sy(16.5, 17.1, -5, -2, 0, 1.2, 'low');
+sy(-19, -17.6, -4, -2.4, 0, 2.3, 'high');
+for (const b of B)
+  b.run = b.t === 'run' || ((b.t === 'block' || b.t === 'wall' || b.t === 'plat' || b.t === 'roof') && b.y2 - b.y1 >= 3);
+
+export const ZONES = [
+  { id: 'stand', name: 'Stand de tir', x1: 12, x2: 74, z1: -13.6, z2: 13.6, prompt: 'T · série de 30 s' },
+  { id: 'parcours', name: 'Parcours', x1: -54, x2: -12, z1: -26, z2: 6, prompt: 'T · reprendre au départ' },
+  { id: 'parcours', name: 'Parcours', x1: -22, x2: -1, z1: -26, z2: -14, prompt: 'T · reprendre au départ' },
+  { id: 'couvert', name: 'Couloir de couverts', x1: 4, x2: 28, z1: -49, z2: -14, prompt: 'T · relancer les sentinelles' },
+  { id: 'arene', name: 'Arène', x1: -23, x2: 23, z1: 14, z2: 52, prompt: 'T · nombre de bots' },
+];
+export const zoneAt = (p) =>
+  ZONES.find((z) => p.x > z.x1 && p.x < z.x2 && p.z > z.z1 && p.z < z.z2) || { id: 'hub', name: 'Hub', prompt: '' };
+
+// Étapes du parcours : volume à traverser, point de reprise, consigne
+export const COURSE = [
+  { n: 'Départ', box: [-15, -13.6, -4, 4, 0, 3], at: [-12.5, 0, 0, Math.PI / 2], tip: 'Sprinte : Maj' },
+  {
+    n: 'Franchissement',
+    box: [-27.5, -26, -4, 4, 0, 4],
+    at: [-27, 0, 0, Math.PI / 2],
+    tip: 'Garde le sprint, les murets se passent tout seuls',
+  },
+  {
+    n: 'Glissade',
+    box: [-34.5, -33, -4, 4, 0, 4],
+    at: [-34, 0, 0, Math.PI / 2],
+    tip: 'Sprint puis C pour glisser sous la poutre',
+  },
+  { n: 'Escalade', box: [-46, -38, -4, 4, 1.9, 5], at: [-43, 2, 1, 0], tip: 'E face au mur pour grimper' },
+  {
+    n: 'Wallrun',
+    box: [-46, -38, -23, -15, 1.9, 6],
+    at: [-42, 2, -17, 0],
+    tip: 'Saute contre le mur vert en sprintant, garde la direction, puis E pour te détacher',
+  },
+  {
+    n: 'Walljump',
+    box: [-32, -28, -24, -18, 5.4, 9],
+    at: [-30, 5.5, -21, -Math.PI / 2],
+    tip: 'E contre un mur, puis E contre l’autre',
+  },
+  {
+    n: 'Plongeon',
+    box: [-16.4, -8, -24, -18, 4.4, 8],
+    at: [-13, 4.5, -21, -Math.PI / 2],
+    tip: 'Espace : plonge à travers la vitre et tire les cibles en vol, garde-le enfoncé pour glisser',
+  },
+  {
+    n: 'Arrivée',
+    box: [-5, -2, -25, -17, 0, 4],
+    at: [-1, 0, -21, -Math.PI / 2],
+    tip: 'Plonge du toit : la chute finit en roulade',
+  },
+];
+// Zones de chute du parcours : retour au dernier point de passage
+export const PITS = [
+  [-46, -38, -15, -4],
+  [-38, -32, -18.7, -5],
+  [-22, -16.4, -24, -18],
+];
+
+// --- collisions du personnage
+export const R = 0.32;
+const hit = (p, h, b, e = 0.01) =>
+  p.x - R < b.x2 && p.x + R > b.x1 && p.y + e < b.y2 && p.y + h > b.y1 && p.z - R < b.z2 && p.z + R > b.z1;
+export function free(x, y, z, h) {
+  const p = { x, y, z };
+  for (const b of B) if (hit(p, h, b)) return false;
+  return true;
+}
+function pushOut(o, ax, wasG) {
+  const p = o.p,
+    v = o.v;
+  for (const b of B) {
+    if (b === o.skip || !hit(p, o.h, b)) continue;
+    if (wasG && b.y2 - p.y <= 0.46 && free(p.x, b.y2, p.z, o.h)) {
+      p.y = b.y2;
+      continue;
+    }
+    if (ax === 'x') {
+      p.x = v.x > 0 || (v.x === 0 && p.x < (b.x1 + b.x2) / 2) ? b.x1 - R - 1e-4 : b.x2 + R + 1e-4;
+      v.x = 0;
+    } else {
+      p.z = v.z > 0 || (v.z === 0 && p.z < (b.z1 + b.z2) / 2) ? b.z1 - R - 1e-4 : b.z2 + R + 1e-4;
+      v.z = 0;
+    }
+  }
+}
+export function move(o, dt) {
+  const p = o.p,
+    v = o.v,
+    wasG = o.g;
+  o.g = false;
+  const n = Math.max(1, Math.ceil((Math.max(Math.abs(v.x), Math.abs(v.y), Math.abs(v.z)) * dt) / 0.25)),
+    d = dt / n;
+  for (let i = 0; i < n; i++) {
+    p.x += v.x * d;
+    pushOut(o, 'x', wasG);
+    p.z += v.z * d;
+    pushOut(o, 'z', wasG);
+    p.y += v.y * d;
+    for (const b of B)
+      if (b !== o.skip && hit(p, o.h, b, 0)) {
+        if (v.y <= 0) {
+          p.y = b.y2;
+          v.y = 0;
+          o.g = true;
+        } else {
+          p.y = b.y1 - o.h;
+          v.y = 0;
+        }
+      }
+  }
+  p.x = Math.max(-53.6, Math.min(77.6, p.x));
+  p.z = Math.max(-51.6, Math.min(53.6, p.z)); // limite invisible de la map
+  if (!o.g && v.y <= 0) {
+    // colle au sol dans les escaliers
+    const down = wasG ? 0.42 : 0.05;
+    let best = -1e9;
+    for (const b of B)
+      if (
+        b !== o.skip &&
+        p.x - R < b.x2 &&
+        p.x + R > b.x1 &&
+        p.z - R < b.z2 &&
+        p.z + R > b.z1 &&
+        b.y2 <= p.y + 0.011 &&
+        b.y2 > p.y - down &&
+        b.y2 > best
+      )
+        best = b.y2;
+    if (best > -1e8) {
+      p.y = best;
+      v.y = 0;
+      o.g = true;
+    }
+  }
+}
+export function groundAt(x, z, top) {
+  let y = -1e9;
+  for (const b of B) if (x > b.x1 && x < b.x2 && z > b.z1 && z < b.z2 && b.y2 <= top && b.y2 > y) y = b.y2;
+  return y;
+}
+
+// --- rayons
+export function rayBox(o, d, b) {
+  let a = 0,
+    c = 1e9;
+  for (const [k, lo, hi] of [
+    ['x', b.x1, b.x2],
+    ['y', b.y1, b.y2],
+    ['z', b.z1, b.z2],
+  ]) {
+    const q = o[k],
+      e = d[k];
+    if (Math.abs(e) < 1e-9) {
+      if (q < lo || q > hi) return null;
+      continue;
+    }
+    let t1 = (lo - q) / e,
+      t2 = (hi - q) / e;
+    if (t1 > t2) [t1, t2] = [t2, t1];
+    if (t1 > a) a = t1;
+    if (t2 < c) c = t2;
+    if (a > c) return null;
+  }
+  return a;
+}
+export function ray(o, d, max) {
+  let t = max,
+    box = null;
+  for (const b of B) {
+    const r = rayBox(o, d, b);
+    if (r !== null && r < t) {
+      t = r;
+      box = b;
+    }
+  }
+  return { t, box };
+}
+export function los(a, b) {
+  const d = { x: b.x - a.x, y: b.y - a.y, z: b.z - a.z },
+    l = Math.hypot(d.x, d.y, d.z) || 1;
+  d.x /= l;
+  d.y /= l;
+  d.z /= l;
+  return ray(a, d, l).t >= l - 0.02;
+}
+export function boxNormal(p, b) {
+  let best = 1e9,
+    n = [0, 1, 0];
+  for (const [d, m] of [
+    [Math.abs(p.x - b.x1), [-1, 0, 0]],
+    [Math.abs(p.x - b.x2), [1, 0, 0]],
+    [Math.abs(p.y - b.y1), [0, -1, 0]],
+    [Math.abs(p.y - b.y2), [0, 1, 0]],
+    [Math.abs(p.z - b.z1), [0, 0, -1]],
+    [Math.abs(p.z - b.z2), [0, 0, 1]],
+  ])
+    if (d < best) {
+      best = d;
+      n = m;
+    }
+  return n;
+}
+// Normale horizontale du côté de la boîte le plus proche du personnage
+export function sideNormal(p, b) {
+  const cx = Math.max(b.x1, Math.min(b.x2, p.x)),
+    cz = Math.max(b.z1, Math.min(b.z2, p.z));
+  const nx = p.x - cx,
+    nz = p.z - cz;
+  if (Math.abs(nx) < 1e-4 && Math.abs(nz) < 1e-4) return null;
+  return Math.abs(nx) > Math.abs(nz) ? { x: Math.sign(nx), z: 0 } : { x: 0, z: Math.sign(nz) };
+}
+export function wallAt(p, dx, dz, dist, runOnly) {
+  const qx = p.x + dx * (R + dist),
+    qz = p.z + dz * (R + dist),
+    qy = p.y + 1;
+  for (const b of B) {
+    if (qx < b.x1 || qx > b.x2 || qz < b.z1 || qz > b.z2 || qy < b.y1 || qy > b.y2) continue;
+    if (runOnly ? !b.run : b.y2 - p.y < 1.6) continue;
+    const n = sideNormal(p, b);
+    if (n && n.x * dx + n.z * dz < -0.5) return { n, b };
+  }
+  return null;
+}
+const under = (p) => {
+  let b = null;
+  for (const q of B) if (p.x > q.x1 && p.x < q.x2 && p.z > q.z1 && p.z < q.z2 && q.y2 <= p.y + 0.4 && (!b || q.y2 > b.y2)) b = q;
+  return b;
+};
+// Sens de montée d'une marche : vers sa voisine plus haute
+for (const b of B)
+  if (b.t === 'stair') {
+    const n = B.find(
+      (q) =>
+        q.t === 'stair' &&
+        Math.abs(q.y2 - b.y2 - 0.31) < 0.01 &&
+        Math.abs(q.z1 - b.z1) < 0.01 &&
+        Math.min(Math.abs(q.x1 - b.x2), Math.abs(q.x2 - b.x1)) < 0.01,
+    );
+    const m =
+      n ||
+      B.find(
+        (q) =>
+          q.t === 'stair' &&
+          Math.abs(b.y2 - q.y2 - 0.31) < 0.01 &&
+          Math.abs(q.z1 - b.z1) < 0.01 &&
+          Math.min(Math.abs(q.x1 - b.x2), Math.abs(q.x2 - b.x1)) < 0.01,
+      );
+    b.up = m ? Math.sign((m.x1 - b.x1) * (n ? 1 : -1)) : 0;
+  }
+/* Rebord à escalader. Renvoie { b, y, d } : boîte, hauteur d'arrivée, distance à la face.
+   Les murs d'enceinte ne se grimpent pas, et un escalier ne se grimpe que par le côté. */
+export function ledge(p, dir, maxRel) {
+  const qx = p.x + dir.x * (R + 0.45),
+    qz = p.z + dir.z * (R + 0.45),
+    u = under(p),
+    onStair = u?.t === 'stair';
+  let best = null;
+  for (const b of B) {
+    if (b.t === 'wall' || b.t === 'run' || b.t === 'beam' || b.t === 'floor') continue;
+    if (qx < b.x1 || qx > b.x2 || qz < b.z1 || qz > b.z2) continue;
+    if (b.t === 'stair' && (onStair || Math.abs(dir.x * b.up) > 0.75)) continue;
+    if (onStair && b.t !== 'stair' && dir.x * u.up > 0.2 && p.y - u.y2 < 1.6) continue; // en haut des marches, on continue à marcher
+    if (!best || b.y2 > best.y2) best = b;
+  }
+  if (!best) return null;
+  let y = best.y2;
+  if (best.t === 'stair')
+    for (const b of B)
+      if (b.t === 'stair' && qx - R < b.x2 && qx + R > b.x1 && qz - R < b.z2 && qz + R > b.z1) y = Math.max(y, b.y2); // à cheval sur deux marches : la plus haute
+  const rel = y - p.y;
+  if (rel <= 0.47 || rel > maxRel || best.y1 > p.y + 1.7 || !free(qx, y + 0.02, qz, 1.05)) return null;
+  const n = sideNormal(p, best),
+    d = !n ? 0 : n.x ? (n.x > 0 ? p.x - best.x2 : best.x1 - p.x) : n.z > 0 ? p.z - best.z2 : best.z1 - p.z;
+  return { b: best, y, rel, d: Math.max(0.1, d) };
+}
+// Couvert au contact : bas (on tire par-dessus) ou haut (on sort par le côté)
+export function coverAt(p, reach = 0.32) {
+  let best = null,
+    bg = reach;
+  for (const b of B) {
+    if (b.t === 'floor' || b.t === 'stair' || b.t === 'beam') continue;
+    const rel = b.y2 - p.y;
+    if (rel < 0.85 || b.y1 > p.y + 0.3) continue;
+    const g = Math.max(b.x1 - (p.x + R), p.x - R - b.x2, b.z1 - (p.z + R), p.z - R - b.z2);
+    if (g >= bg || g < -0.1) continue;
+    const n = sideNormal(p, b);
+    if (!n) continue;
+    bg = g;
+    best = { low: rel < 1.45, n, b };
+  }
+  return best;
+}
+
+// Mesures utiles à l'animation : distance à la paroi, hauteur du couvert, distance aux deux bords
+export function coverInfo(p, c) {
+  const { b, n } = c,
+    d = n.x ? (n.x > 0 ? p.x - b.x2 : b.x1 - p.x) : n.z > 0 ? p.z - b.z2 : b.z1 - p.z,
+    tx = -n.z,
+    tz = n.x,
+    hi = tx ? (tx > 0 ? b.x2 - p.x : p.x - b.x1) : tz > 0 ? b.z2 - p.z : p.z - b.z1,
+    lo = tx ? (tx > 0 ? p.x - b.x1 : b.x2 - p.x) : tz > 0 ? p.z - b.z1 : b.z2 - p.z;
+  return { low: c.low, n, b, d, top: b.y2 - p.y, hi, lo, tx, tz };
+}
+
+// Obstacle bas sur la trajectoire d'un plongeon : distances d'entrée et de sortie, ou rien si on ne peut pas passer
+export function lowAhead(p, dir, reach) {
+  let best = null;
+  for (const b of B) {
+    const rel = b.y2 - p.y;
+    if (b.t === 'floor' || b.t === 'stair' || rel < 0.3 || rel > 1.45 || b.y1 > p.y + 0.3) continue;
+    let a = 0,
+      c = 1e9;
+    for (const [o, d, lo, hi] of [
+      [p.x, dir.x, b.x1 - R, b.x2 + R],
+      [p.z, dir.z, b.z1 - R, b.z2 + R],
+    ]) {
+      if (Math.abs(d) < 1e-6) {
+        if (o <= lo || o >= hi) c = -1;
+        continue;
+      }
+      const t1 = (lo - o) / d,
+        t2 = (hi - o) / d;
+      a = Math.max(a, Math.min(t1, t2));
+      c = Math.min(c, Math.max(t1, t2));
+    }
+    if (c <= a + 0.02 || a > reach || c - a > 2.6) continue;
+    if (!best || a < best.d1) best = { b, rel, d1: a, d2: c };
+  }
+  if (!best) return null;
+  // la place doit être libre au-dessus et juste derrière
+  const y = best.b.y2 + 0.03;
+  for (let t = best.d1; t <= best.d2 + 0.3; t += 0.2) if (!free(p.x + dir.x * t, y, p.z + dir.z * t, 0.75)) return null;
+  return best;
+}
+export const inside = (p, b) => p.x - R < b.x2 && p.x + R > b.x1 && p.z - R < b.z2 && p.z + R > b.z1;
