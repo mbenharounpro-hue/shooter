@@ -1222,7 +1222,7 @@ function player(dt, pd) {
       S.cloth();
     }
   } else if (crouch) {
-    if (P.g && sprint && hs > 5) {
+    if (P.g && K.ShiftLeft && wl && hs > 5) {
       P.dd = dir;
       const q = ray({ x: P.p.x, y: P.p.y + 0.6, z: P.p.z }, { x: dir.x, y: 0, z: dir.z }, C.coverReach + R);
       P.slideTo = X.autoCover && q.box && q.box.t !== 'beam' && q.box.y2 - P.p.y > 0.85 ? q.box : null;
@@ -1301,6 +1301,9 @@ function player(dt, pd) {
   }
   if (!P.tuck) glideH(P.crouch || (low && !over) ? LOW : over ? 1.5 : STAND, pd);
   const limp = (P.slowT > 0 ? 0.68 : 1) * (P.heavy > 0 ? 0.42 : 1);
+  // omni-mouvement : même allure dans toutes les directions, à peine moins vite de côté et en arrière
+  const ahead = w.x * f.x + w.z * f.z,
+    omni = ahead >= 0 ? mix(C.omniSide, 1, Math.min(1, ahead / 0.7)) : mix(C.omniSide, C.omniBack, -ahead);
   const top =
     limp *
     (I
@@ -1317,9 +1320,7 @@ function player(dt, pd) {
         ? C.crouch
         : M2
           ? wpn().walk
-          : sprint
-            ? C.sprint * (1 + C.flowMax * (P.flow || 0))
-            : C.run);
+          : (sprint ? C.sprint * (1 + C.flowMax * (P.flow || 0)) : C.run) * omni);
   if (P.g) {
     const a = C.accel * pd;
     let gx = w.x * top,

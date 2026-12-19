@@ -2,6 +2,8 @@
 export const DEF = {
   run: 5.8,
   sprint: 8.5,
+  omniSide: 0.97,
+  omniBack: 0.9,
   aim: 3.7,
   crouch: 3.0,
   crouchTime: 0.26,
@@ -54,6 +56,8 @@ export const TUNE = [
     [
       ['run', 'Course', 3, 9, 0.1, 'm/s'],
       ['sprint', 'Sprint', 5, 12, 0.1, 'm/s'],
+      ['omniSide', 'Course de côté', 0.6, 1, 0.01, '×'],
+      ['omniBack', 'Course en arrière', 0.6, 1, 0.01, '×'],
       ['accel', 'Réactivité', 15, 150, 5, 'm/s²'],
       ['flowMax', 'Élan : bonus de sprint', 0, 0.5, 0.01, ''],
       ['flowHold', 'Élan : durée gardée', 0.2, 4, 0.1, 's'],

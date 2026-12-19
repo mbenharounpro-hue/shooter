@@ -224,7 +224,7 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, preview }) {
       [k('KeyE'), 'Sauter, grimper ; en wallrun, se détacher ; en haut du mur, passer par-dessus en roue'],
       [
         k('KeyC'),
-        'S’accroupir ; en sprint, glisser ; en l’air, replier les jambes pour passer un obstacle, maintenu jusqu’au sol pour glisser',
+        'S’accroupir ; en sprint, glisser dans n’importe quelle direction, même en visant ; en l’air, replier les jambes pour passer un obstacle, maintenu jusqu’au sol pour glisser',
       ],
       [
         k('Mouse2') + ', ' + k('Mouse0').toLowerCase(),
