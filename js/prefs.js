@@ -38,6 +38,32 @@ export const ACTS = [
 const ALT = { ArrowUp: 'KeyW', ArrowDown: 'KeyS', ArrowLeft: 'KeyA', ArrowRight: 'KeyD', ShiftRight: 'ShiftLeft' },
   NAME = { Space: 'Espace', ShiftLeft: 'Maj', ShiftRight: 'Maj droite', ControlLeft: 'Ctrl', ControlRight: 'Ctrl droite', AltLeft: 'Alt', AltRight: 'Alt Gr', Tab: 'Tab', Enter: 'Entrée', Backspace: 'Retour', CapsLock: 'Verr. maj', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', Mouse0: 'Clic gauche', Mouse1: 'Clic molette', Mouse2: 'Clic droit', Mouse3: 'Souris 4', Mouse4: 'Souris 5' }, // prettier-ignore
   AZ = { KeyQ: 'A', KeyW: 'Z', KeyA: 'Q', KeyZ: 'W', KeyM: ',', Semicolon: 'M' };
+/* Sensibilité : un curseur progressif (fin dans les petites valeurs) et une case où taper la valeur exacte.
+   k : facteur d'affichage (100 pour un pourcentage), d : décimales. */
+export function sensRow(id, lo, hi, k, d, get, set) {
+  const R = [...document.querySelectorAll('[data-sr="' + id + '"]')],
+    N = [...document.querySelectorAll('[data-sn="' + id + '"]')],
+    show = () => {
+      const v = get();
+      for (const r of R) r.value = Math.log(v / lo) / Math.log(hi / lo);
+      for (const n of N) if (n !== document.activeElement) n.value = +(v * k).toFixed(d);
+    },
+    put = (v) => {
+      if (!(v > 0)) return;
+      set(+Math.max(lo, Math.min(hi, v)).toFixed(4));
+      show();
+    };
+  for (const r of R) {
+    Object.assign(r, { min: 0, max: 1, step: 0.001 });
+    r.oninput = () => put(lo * (hi / lo) ** +r.value);
+  }
+  for (const n of N) {
+    Object.assign(n, { min: lo * k, max: hi * k, step: 10 ** -d });
+    n.oninput = () => put(+n.value / k);
+    n.onblur = show;
+  }
+  show();
+}
 export const CROSS = { st: 'croix', col: '#ffffff', len: 9, th: 2, gap: 5, dyn: true, dot: true, out: true };
 const COLS = ['#ffffff', '#5dff8f', '#4fe3ff', '#ffe14d', '#ff5cc8', '#ff4b3a'];
 
@@ -60,8 +86,8 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, preview }) {
     aimToggle: !!store.get('aimToggle', false),
     plain: !!store.get('plain', false),
     // sensibilité en visant et à la lunette, en part de la sensibilité générale
-    sAim: Math.max(0.1, Math.min(1.5, +store.get('sAim', 0.62) || 0.62)),
-    sScope: Math.max(0.05, Math.min(1, +store.get('sScope', 0.24) || 0.24)),
+    sAim: Math.max(0.05, Math.min(4, +store.get('sAim', 0.62) || 0.62)),
+    sScope: Math.max(0.02, Math.min(3, +store.get('sScope', 0.24) || 0.24)),
     // touche physique -> action interne ; null si la touche a été réattribuée
     act: (c) => inv[c] ?? (ALT[c] && !inv[c] ? ALT[c] : bind[c] ? null : c),
     key(c) {
@@ -219,17 +245,24 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, preview }) {
     }
     $('#x-col').oninput = (e) => ((X.cross.col = e.target.value), saveCross());
     for (const k of ['len', 'th', 'gap']) $('#x-' + k).oninput = (e) => ((X.cross[k] = +e.target.value), saveCross());
-    for (const k of ['sAim', 'sScope']) {
-      const i = $('#' + k),
-        show = () => (i.nextElementSibling.textContent = Math.round(X[k] * 100) + ' %');
-      i.value = X[k];
-      i.oninput = () => {
-        X[k] = +i.value;
-        store.set(k, X[k]);
-        show();
-      };
-      show();
-    }
+    sensRow(
+      'sAim',
+      0.05,
+      4,
+      100,
+      0,
+      () => X.sAim,
+      (v) => store.set('sAim', (X.sAim = v)),
+    );
+    sensRow(
+      'sScope',
+      0.02,
+      3,
+      100,
+      0,
+      () => X.sScope,
+      (v) => store.set('sScope', (X.sScope = v)),
+    );
     $('#x-reset').onclick = () => ((X.cross = { ...CROSS }), saveCross());
     $('#k-reset').onclick = () => {
       for (const k in bind) bind[k] = k;

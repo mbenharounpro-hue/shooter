@@ -30,7 +30,7 @@ import * as Fx from './fx.js';
 import * as A from './audio.js';
 import { createNet } from './net.js';
 import { createLobby } from './lobby.js';
-import { createPrefs, SKINS } from './prefs.js';
+import { createPrefs, sensRow, SKINS } from './prefs.js';
 const $ = (s) => document.querySelector(s),
   S = A.S,
   rnd = (a = 1, b = 0) => b + Math.random() * (a - b),
@@ -262,17 +262,23 @@ addEventListener(
 );
 addEventListener('mousemove', (e) => {
   if (!playing || !(document.pointerLockElement || free_)) return;
-  if (Math.abs(e.movementX) > 350 || Math.abs(e.movementY) > 350) return; // saut parasite au verrouillage
+  // saut parasite juste après le verrouillage ; ensuite un geste ample et rapide doit passer en entier
+  const big = performance.now() - lockAt < 250 ? 200 : 2500;
+  if (Math.abs(e.movementX) > big || Math.abs(e.movementY) > big) return;
   const k = 0.0021 * sens * (scoped ? X.sScope : mix(1, X.sAim, aimAmt));
   yaw = wrap(yaw - e.movementX * k);
   pitch = cl(pitch - e.movementY * k, -1.25, 1.15);
 });
-let locked = false;
+let locked = false,
+  lockAt = 0;
 const noLock = () => {
   free_ = !locked; // déjà obtenu une fois : le refus est passager (Échap récent), un clic dans l'image réessaie
 };
 document.addEventListener('pointerlockchange', () => {
-  if (document.pointerLockElement) locked = true;
+  if (document.pointerLockElement) {
+    locked = true;
+    lockAt = performance.now();
+  }
   if (!document.pointerLockElement && playing && !free_) pause();
 });
 document.addEventListener('pointerlockerror', noLock);
@@ -3174,11 +3180,15 @@ async function boot() {
   );
   btS();
   $('#tune').addEventListener('input', btS);
-  $('#sens').value = sens;
-  $('#sens').oninput = (e) => {
-    sens = +e.target.value;
-    store.set('sens', sens);
-  };
+  sensRow(
+    'sens',
+    0.02,
+    20,
+    1,
+    2,
+    () => sens,
+    (v) => store.set('sens', (sens = v)),
+  );
   $('#vol').value = store.get('vol', 0.6);
   A.volume(store.get('vol', 0.6));
   $('#vol').oninput = (e) => {
