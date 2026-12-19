@@ -212,12 +212,18 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, preview }) {
       [k('KeyW') + k('KeyA') + k('KeyS') + k('KeyD'), 'Se déplacer, ' + k('ShiftLeft') + ' pour sprinter'],
       [k('Space'), 'Shootdodge, par-dessus les couverts bas. Maintenu : glissade et tir au sol ; relâché : debout'],
       [k('KeyV'), 'Roulade dans la direction tenue ; juste avant le sol, réception sans perdre de vitesse'],
-      [k('KeyE'), 'Sauter, grimper ; en wallrun, se détacher, ou passer en roue par-dessus le haut du mur'],
+      [
+        k('KeyE'),
+        'Sauter, grimper ; en wallrun, se détacher, ou passer en roue par-dessus le haut du mur ; pousser vers lui pour monter en salto',
+      ],
       [
         k('KeyC'),
         'S’accroupir ; en sprint, glisser ; en l’air, replier les jambes pour passer un obstacle, maintenu jusqu’au sol pour glisser',
       ],
-      [k('Mouse2') + ', ' + k('Mouse0').toLowerCase(), 'Viser, tirer ; au couvert bas sans viser, tir à l’aveugle'],
+      [
+        k('Mouse2') + ', ' + k('Mouse0').toLowerCase(),
+        'Viser, tirer ; à couvert sans viser, tir à l’aveugle par-dessus le muret ou au coin du mur',
+      ],
       [k('KeyX'), 'Coup de crosse, mortel à bout de bras'],
       X.autoCover
         ? ['Vers un mur, ' + k('KeyZ'), 'Se mettre à couvert ; s’en éloigner ou sprinter pour sortir']

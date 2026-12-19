@@ -558,15 +558,16 @@ function leap(o, dir, sp) {
 }
 /* Roue par-dessus le mur : en plein wallrun, une main sur l'arête et le corps bascule de l'autre côté sans ralentir.
    Le trajet est fixé au départ et on ne tire qu'à la sortie : rapide, mais lisible pour celui d'en face. */
-function wheel(o, n, t, w, wl) {
+function wheel(o, n, t, w, wl, salto) {
   const b = o.b,
     i = { x: -n.x, z: -n.z },
     deep = i.x ? b.x2 - b.x1 : b.z2 - b.z1,
     thin = deep < 0.95, // mur fin : on passe de l'autre côté
     need = o.d + (thin ? deep + R + 0.12 : R + 0.3),
-    sp = cl(hsp(), C.wallrunSpeed * 0.9, C.sprint * (1 + C.flowMax)),
-    T = 0.4 + 0.1 * o.rel,
+    sp = salto ? 4.6 : cl(hsp(), C.wallrunSpeed * 0.9, C.sprint * (1 + C.flowMax)),
+    T = (salto ? 0.5 : 0.4) + 0.1 * o.rel,
     y1 = o.y + 0.02;
+  if (salto && thin) return false;
   // sortie : où l'on veut aller, jamais en arrière vers le vide
   let ex = t.x * 0.8 + i.x * 0.35 + (wl ? w.x * 1.6 : 0),
     ez = t.z * 0.8 + i.z * 0.35 + (wl ? w.z * 1.6 : 0);
@@ -591,6 +592,7 @@ function wheel(o, n, t, w, wl) {
     i,
     e: { x: ex / l, z: ez / l },
     need,
+    salto,
     y0: P.p.y,
     y1,
     rel: o.rel,
@@ -598,7 +600,7 @@ function wheel(o, n, t, w, wl) {
   };
   P.dd = t;
   P.style = 1;
-  P.styleN = 'roue';
+  P.styleN = salto ? 'salto' : 'roue';
   P.side = i.x * -t.z + i.z * t.x > 0 ? 1 : -1; // côté du mur
   P.skip = b;
   P.canTop = P.crouch = P.inCov = false;
@@ -680,6 +682,18 @@ function player(dt, pd) {
   // plongeon : part toujours, le ralenti s'ajoute si l'adrénaline suffit
   if (dive && ['move', 'air', 'wallrun', 'slide', 'cover'].includes(P.st) && P.diveCd !== now) {
     if (X.dive === 'view') dir = { x: f.x, z: f.z }; // réglage : plonger là où l'on regarde
+    if (P.st === 'wallrun') {
+      // depuis un mur : on pousse dessus, le plongeon s'en écarte toujours un peu
+      const n = P.wn,
+        out = dir.x * n.x + dir.z * n.z,
+        k = Math.max(0, C.wallPush - out),
+        x = dir.x + n.x * k,
+        z = dir.z + n.z * k,
+        l = Math.hypot(x, z) || 1;
+      dir = { x: x / l, z: z / l };
+      P.wrCd = 0.6;
+      P.canTop = false;
+    }
     const s = cl(hsp() * 1.05, C.diveSpeed, C.diveSpeed * 1.25);
     P.dd = dir;
     P.v.x = dir.x * s;
@@ -866,7 +880,7 @@ function player(dt, pd) {
     case 'wheel': {
       const L = P.lift,
         k = Math.min(1, P.t / L.T),
-        y = mix(L.y0, L.y1, sm(k / 0.46)) + 0.16 * Math.sin(Math.PI * cl((k - 0.3) / 0.7, 0, 1)),
+        y = mix(L.y0, L.y1, sm(k / 0.46)) + (L.salto ? 0.34 : 0.16) * Math.sin(Math.PI * cl((k - 0.3) / 0.7, 0, 1)),
         u = sm((k - 0.4) / 0.5),
         a = k > 0.14 && k < 0.74 ? L.need / (0.6 * L.T) : 0; // passage de l'arête
       P.h = 0.95;
@@ -985,9 +999,10 @@ function player(dt, pd) {
       P.topT = top ? (P.topT || 0) + pd : 0;
       P.canTop = !!top;
       if (top && jump && into > -0.35 && top.b.t !== 'stair' && wheel(top, n, { x: tx, z: tz }, w, wl)) return;
-      // sans sauter : montée simple, plus lente mais discrète
+      // sans sauter : montée à une main en salto arrière, plus lente, mais on s'arrête sur le bord
       if (top && ((jump && into > -0.35) || (into > 0.3 && P.topT > (into > 0.75 ? 0.14 : 0.3)))) {
         P.canTop = false;
+        if (top.b.t !== 'stair' && wheel(top, n, { x: tx * 0.6, z: tz * 0.6 }, w, wl, true)) return;
         return lift(top, { x: -n.x, z: -n.z });
       }
       if (jump) {
@@ -1136,11 +1151,14 @@ function player(dt, pd) {
   const I = (P.cover = c && coverInfo(P.p, c)),
     low = !!I?.low;
   P.was = I;
-  const wantAim = !!I && (M2 || (M0 && !low) || (P.combat > 0 && !low));
   if (!I) P.pushT = P.pushT && P.pushT < 0.3 ? P.pushT : 0;
-  if (I && !M2 && low && M0) P.blindT = 0.4;
+  if (I && !M2 && M0) P.blindT = 0.4;
   else P.blindT = Math.max(0, (P.blindT || 0) - dt);
-  P.blind = low && !M2 && P.blindT > 0;
+  // tir à l'aveugle : par-dessus un muret, ou au coin d'un mur ; seuls l'arme et le bras dépassent
+  if (I && !M2 && !M0 && !(P.rq > 0)) P.combat = Math.min(P.combat, 0.06); // visée relâchée : il rentre aussitôt
+  const corner = I && !low && !M2 && P.blindT > 0 ? peekSide(I, low) : 0;
+  P.blind = !!I && !M2 && P.blindT > 0 && (low || !!corner);
+  const wantAim = !!I && !P.blind && (M2 || (M0 && !low) || (P.combat > 0 && !low));
   if (I) {
     P.crouch = false;
     const along = wl ? w.x * I.tx + w.z * I.tz : 0,
@@ -1150,7 +1168,8 @@ function player(dt, pd) {
     else if (hs < 0.5 && Math.min(I.hi, I.lo) < 0.75) P.cs = I.hi < I.lo ? 1 : -1;
     else if (hs < 0.5 && Math.abs(see) > 0.55) P.cs = see > 0 ? 1 : -1;
   }
-  P.lean = I && wantAim ? peekSide(I, low) : 0;
+  P.lean = corner || (I && wantAim ? peekSide(I, low) : 0);
+  if (corner) P.cs = corner * (r.x * I.tx + r.z * I.tz) > 0 ? 1 : -1;
   const over = low && M2 && !P.lean;
   // jambes repliées en l'air : 45 cm de passage en plus sous les pieds, une fois par saut
   if (P.g) {
@@ -1174,7 +1193,9 @@ function player(dt, pd) {
           : 1.9
         : low
           ? C.crouch
-          : 3.2
+          : corner
+            ? 1.2
+            : 3.2
       : P.crouch || P.h < 1.3
         ? C.crouch
         : M2
@@ -1421,6 +1442,7 @@ function fire() {
   const w = wpn();
   if (!armed()) {
     P.combat = Math.max(P.combat, 0.25);
+    P.rq = 0.35; // l'arme sort : le coup part dès qu'elle est en place
     return;
   }
   if (P.ammo[P.w] <= 0) {
@@ -1433,7 +1455,7 @@ function fire() {
   P.cd = (1 / w.rate) * (P.caught ? 1 / C.slow : 1);
   P.chT = w.chamber && (w.single || P.ammo[P.w] > 0) ? P.cd : 0;
   if (w.bolt) P.boltT = 0;
-  P.combat = 1.3;
+  P.combat = P.blind ? 0.15 : 1.3; // après un tir à l'aveugle on reste caché
   const { pt } = aimPoint(),
     mz = pm.muzzle[0].clone(),
     sh = P.cover ? V(P.p.x, mz.y, P.p.z).addScaledVector(rgt(yaw), P.lean) : V(P.p.x, P.p.y + P.h * 0.78, P.p.z);
@@ -2653,7 +2675,7 @@ const wsg = () => (P.wn ? Math.sign(P.wn.x * Math.cos(yaw) - P.wn.z * Math.sin(y
 let lastS = { mode: 'ground' },
   zone = null,
   lastBt = false;
-const SWIFT = new Set(['dive', 'wallrun', 'vault', 'slide', 'wheel']);
+const SWIFT = new Set(['dive', 'wallrun', 'vault', 'slide', 'wheel', 'salto']);
 let myTrail = null;
 const BOLT = 0.8; // durée du geste de verrou
 function pose(pd) {
@@ -2666,11 +2688,12 @@ function pose(pd) {
       mode = 'vault';
     } else if (mode !== 'vault') P.leapT = null;
   }
+  if (mode === 'wheel' && P.lift.salto) mode = 'salto';
   if (mode === 'dead') {
     if (pm.rag) poseMan(pm, lastS, pd);
     return;
   }
-  const combat = P.combat > 0 && !['roll', 'lroll', 'mantle', 'wheel'].includes(mode);
+  const combat = P.combat > 0 && !['roll', 'lroll', 'mantle', 'wheel', 'salto'].includes(mode);
   const wr = mode === 'wallrun';
   lastS = {
     p: P.p,
@@ -2683,14 +2706,14 @@ function pose(pd) {
     combat,
     crouch: cl((STAND - P.h) / (STAND - LOW), 0, 1) * 0.9,
     dd: P.dd,
-    n: wr || mode === 'wheel' ? P.wn : null,
+    n: wr || P.st === 'wheel' ? P.wn : null,
     side: wr ? (P.wn.x * -P.dd.z + P.wn.z * P.dd.x > 0 ? -1 : 1) : P.side,
     prog:
       P.lift && ['vault', 'mantle'].includes(mode)
         ? mode === 'vault'
           ? leapU(P.leapT ?? P.t)
           : P.t / P.lift.T
-        : mode === 'wheel'
+        : P.st === 'wheel'
           ? P.t / P.lift.T
           : mode === 'roll'
             ? P.t / ROLL
@@ -2772,6 +2795,13 @@ export function tick(dt) {
       !(P.st === 'wheel' && P.t < P.lift.T * 0.66);
     // Quick scope : un clic donné pendant que la lunette s'ouvre part dès qu'elle est ouverte, pas au jugé
     let shoot = (w.auto ? M0 : M0p) && can;
+    if (!w.scope || P.blind) {
+      // un clic donné un rien trop tôt n'est pas perdu
+      if (M0p && !w.auto && !can && P.cd < 0.12 && P.rel <= 0) P.rq = 0.13;
+      P.rq = Math.max(0, (P.rq || 0) - dt);
+      if (P.rq > 0 && can && armed()) shoot = true;
+      if (shoot && armed()) P.rq = 0;
+    } else P.rq = 0;
     if (w.scope && (shoot || P.qs > 0)) {
       if (shoot) {
         P.qp = { pt: aimPoint().pt, yaw, pitch }; // ce que le viseur montrait au moment du clic
@@ -3026,7 +3056,7 @@ function hud(dt) {
               : !P.g && P.st === 'move' && P.v.y < -8.5
                 ? X.key('KeyV') + ' juste avant le sol : roulade'
                 : P.st === 'wallrun' && P.canTop
-                  ? X.key('KeyE') + ' : roue par-dessus · vers le mur : monter'
+                  ? X.key('KeyE') + ' : roue par-dessus · vers le mur : salto'
                   : P.st === 'land'
                     ? 'Au sol · roule de côté ou relâche ' + X.key('Space')
                     : P.blind
