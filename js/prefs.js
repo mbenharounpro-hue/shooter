@@ -1,13 +1,13 @@
 // Préférences du joueur : touches, viseur, tenue, façon de plonger. Gardées sur cet ordinateur, jamais des avantages de jeu.
 export const SKINS = [
-  { n: 'Détective', shell: '#c9c1b2', coat: '#33241d' },
-  { n: 'Nuit', shell: '#4a4e59', coat: '#15171c', head: 'chapeau', hc: '#15171c' },
-  { n: 'Docker', shell: '#d8d2c4', coat: '#d39a26', head: 'bonnet', hc: '#3a4a5c' },
-  { n: 'Rubis', shell: '#e6dccf', coat: '#7a1f2b', head: 'beret', hc: '#2a1a1c' },
-  { n: 'Désert', shell: '#c7ab7c', head: 'casquette', hc: '#8d7348' },
-  { n: 'Polaire', shell: '#f1f4f6', coat: '#a9b8c4', head: 'capuche', hc: '#a9b8c4' },
-  { n: 'Jungle', shell: '#5c6b45', head: 'bandana', hc: '#2f3a24' },
-  { n: 'Chrome', shell: '#c3ccd3', metal: 0.85, head: 'crete', hc: '#e2502f' },
+  { n: 'Aqua', shell: '#2a9df4', sub: '#ffffff' },
+  { n: 'Nuit', shell: '#2b3f9e', sub: '#9fd8ff', coat: '#1b2a6b', head: 'chapeau', hc: '#1b2a6b' },
+  { n: 'Soleil', shell: '#ffc21f', sub: '#ffffff', head: 'casquette', hc: '#ffffff' },
+  { n: 'Berry', shell: '#e0409a', sub: '#ffffff', head: 'casque', hc: '#ffffff' },
+  { n: 'Menthe', shell: '#4fe0c0', sub: '#0e5f7a', head: 'antennes', hc: '#0e5f7a' },
+  { n: 'Nuage', shell: '#ffffff', sub: '#8fd6f7', coat: '#f4fbff', head: 'halo', hc: '#bff0ff' },
+  { n: 'Lime', shell: '#a4e02a', sub: '#ffffff', head: 'aileron', hc: '#ffffff' },
+  { n: 'Chrome', shell: '#dfeaf2', sub: '#1f6fd0', metal: 0.9, head: 'aileron', hc: '#19b5e0' },
 ];
 // [code interne (clavier américain), action]
 export const ACTS = [
@@ -325,7 +325,7 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, preview }) {
       const b = el('button', {}, el('i'), el('i'), el('span', { textContent: s.n }));
       b.dataset.i = i;
       b.children[0].style.background = s.coat || s.shell;
-      b.children[1].style.background = s.coat ? s.shell : s.hc || s.shell;
+      b.children[1].style.background = s.sub;
       b.onclick = () => {
         X.skin = i;
         store.set('skin', i);

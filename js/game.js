@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { C, DEF, NETDEF, TUNE, WEAPONS, PRESETS, POMPE_HEAD, ZONE, falloff } from './config.js';
 import {
   B,
@@ -61,16 +60,18 @@ const canvas = $('#c'),
 scene.add(base);
 rd.shadowMap.enabled = true;
 rd.shadowMap.type = THREE.PCFSoftShadowMap;
-rd.toneMapping = THREE.ACESFilmicToneMapping;
-rd.toneMappingExposure = 1.02;
+rd.toneMapping = THREE.NeutralToneMapping; // garde les couleurs franches
+rd.toneMappingExposure = 1.0;
 {
   const pm = new THREE.PMREMGenerator(rd);
-  scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
-  scene.environmentIntensity = 0.32;
+  const env = new THREE.Scene();
+  env.add(W.makeSky()); // les laques reflètent notre ciel
+  scene.environment = pm.fromScene(env, 0, 0.1, 1000).texture;
+  scene.environmentIntensity = 0.7;
 }
-scene.add(new THREE.HemisphereLight('#bcd3e0', '#8a6a4c', 1.0));
-const sun = new THREE.DirectionalLight('#ffd9ab', 3.1),
-  SUN = V(-0.62, 0.62, 0.5).normalize();
+scene.add(new THREE.HemisphereLight('#f4fbff', '#d6f2dc', 1.35));
+const sun = new THREE.DirectionalLight('#fff6e2', 2.6),
+  SUN = V(-0.5, 0.78, 0.46).normalize();
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
 Object.assign(sun.shadow.camera, { left: -26, right: 26, top: 26, bottom: -26, near: 1, far: 110 });
@@ -145,7 +146,7 @@ function wear() {
     Ph.unrag(pm);
     trash(pm);
   }
-  P.m = pm = makeMan(scene, { accent: '#e2502f', ...SKINS[X.skin] });
+  P.m = pm = makeMan(scene, { accent: '#19c3e6', ...SKINS[X.skin] });
   setGun(pm, WEAPONS[P.w]);
 }
 const trash = (m) => {
@@ -369,16 +370,16 @@ const mark = (k) => {
 };
 // lecteur de mouvement : découpe chaque action en phases mesurées
 const SEG = {
-  dive: ['Vol', '#e2502f'],
-  land: ['Au sol', '#e8b23a'],
-  getup: ['Relevé', '#8c8f96'],
-  slide: ['Glissade', '#1f9e93'],
-  roll: ['Roulade', '#e8b23a'],
-  lroll: ['Roulade au sol', '#e8b23a'],
-  vault: ['Franchissement', '#1f9e93'],
-  mantle: ['Escalade', '#1f9e93'],
-  wallrun: ['Wallrun', '#1f9e93'],
-  air: ['Saut', '#6c7a86'],
+  dive: ['Vol', '#ffb44a'],
+  land: ['Au sol', '#ffe066'],
+  getup: ['Relevé', '#cfe6f2'],
+  slide: ['Glissade', '#8fe04a'],
+  roll: ['Roulade', '#ffe066'],
+  lroll: ['Roulade au sol', '#ffe066'],
+  vault: ['Franchissement', '#8fe04a'],
+  mantle: ['Escalade', '#8fe04a'],
+  wallrun: ['Wallrun', '#8fe04a'],
+  air: ['Saut', '#9fdcf2'],
 };
 let seq = [],
   seqEnd = 0;
@@ -507,7 +508,7 @@ function lift(o, dir) {
     sp,
     rel: o.rel,
     plant: { x: P.p.x + dir.x * (o.d + 0.05), y: o.y, z: P.p.z + dir.z * (o.d + 0.05) },
-    go: o.d + R + 0.12,
+    go: o.d + Math.min(R + 0.12, (dir.x ? b.x2 - b.x1 : b.z2 - b.z1) / 2 + 0.05), // sur un mur fin, on s'arrête au milieu
     b,
   };
   P.style = 1;
@@ -881,6 +882,15 @@ function player(dt, pd) {
       tx /= tl;
       tz /= tl;
       if (Math.random() < 0.12) Fx.dust({ x: P.p.x - n.x * 0.3, y: P.p.y + 0.2, z: P.p.z - n.z * 0.3 }, 1);
+      // haut du mur à portée : pousser vers lui, ou sauter sans viser le vide, fait monter dessus
+      const top = ledge(P.p, { x: -n.x, z: -n.z }, 2.25, 0.2, true),
+        into = -(w.x * n.x + w.z * n.z);
+      P.topT = top ? (P.topT || 0) + pd : 0;
+      P.canTop = !!top;
+      if (top && ((jump && into > -0.2) || (into > 0.3 && (P.topT > 0.08 || into > 0.75)))) {
+        P.canTop = false;
+        return lift(top, { x: -n.x, z: -n.z });
+      }
       if (jump) {
         P.v.x = n.x * 6.5 + tx * C.wallrunSpeed * 0.8;
         P.v.z = n.z * 6.5 + tz * C.wallrunSpeed * 0.8;
@@ -962,6 +972,8 @@ function player(dt, pd) {
         P.wn = q.n;
         P.v.y = Math.max(P.v.y, 2.4);
         P.crouch = false;
+        P.topT = 0;
+        P.canTop = false;
         go('wallrun');
         S.cloth();
         return;
@@ -1650,7 +1662,7 @@ function course(dt) {
   const gh = run.on && gData;
   if (gh) {
     if (!ghost) {
-      ghost = makeMan(scene, { shell: '#58e0d0', joint: '#2aa89a', accent: '#b8fff6' });
+      ghost = makeMan(scene, { shell: '#58e0d0', sub: '#2aa89a', accent: '#b8fff6' });
       ghost.root.traverse((o) => {
         if (o.material) {
           o.material.transparent = true;
@@ -1709,7 +1721,7 @@ function breakGlass() {
 // ---------- bots ----------
 const bots = [],
   NAMES = ['Rouge', 'Violet', 'Bleu', 'Jaune', 'Vert'],
-  BCOL = ['#c23b2c', '#7d52c7', '#2f6fc2', '#d29a1e', '#3f8f4c'];
+  BCOL = ['#ff4b2b', '#9a5cf0', '#ff7a1a', '#ffb01f', '#f0308a'];
 function addBot(zone, i, at, fixed) {
   const b = {
     zone,
@@ -1736,7 +1748,7 @@ function addBot(zone, i, at, fixed) {
     cd: 0,
     see: 0,
     fixed,
-    m: makeMan(scene, { shell: zone === 'couvert' ? '#c8a24a' : BCOL[i], accent: '#fff2d8', joint: '#22242a' }),
+    m: makeMan(scene, { shell: zone === 'couvert' ? '#ff8a1f' : BCOL[i], accent: '#fff2d8', sub: '#17406e' }),
     sph: [],
     dd: { x: 1, z: 0 },
     cyc: 0,
@@ -1750,6 +1762,7 @@ function delBots(zone) {
     if (bots[i].zone === zone) {
       Ph.unrag(bots[i].m);
       if (bots[i].glint) scene.remove(bots[i].glint);
+      bots[i].tr?.drop();
       trash(bots[i].m);
       bots.splice(i, 1);
     }
@@ -2479,6 +2492,8 @@ const wsg = () => (P.wn ? Math.sign(P.wn.x * Math.cos(yaw) - P.wn.z * Math.sin(y
 let lastS = { mode: 'ground' },
   zone = null,
   lastBt = false;
+const SWIFT = new Set(['dive', 'wallrun', 'vault', 'slide']);
+let myTrail = null;
 const BOLT = 0.8; // durée du geste de verrou
 function pose(pd) {
   let mode = P.st;
@@ -2630,6 +2645,15 @@ export function tick(dt) {
       b.m.A.emissive.set(b.flash > 0 ? '#fff' : b.prot ? (Math.sin(now * 14) > 0 ? '#3fd6c8' : '#0d4a45') : b.caught ? '#8a2408' : b.bt > 0 ? '#5a2aa8' : '#000'); // prettier-ignore
       b.m.A.emissiveIntensity = b.flash > 0 ? 0.8 : 0.55;
     } else b.m.A.emissive.set('#000');
+  if (pd > 0) {
+    myTrail ||= Fx.trail(scene);
+    myTrail.update(pm.b.haL.position, pm.b.haR.position, P.st !== 'dead' && SWIFT.has(lastS.mode) && hsp() > 5 && !scoped, dt);
+    for (const b of bots)
+      if (b.net) {
+        b.tr ||= Fx.trail(scene);
+        b.tr.update(b.m.b.haL.position, b.m.b.haR.position, b.alive && SWIFT.has(b.st) && Math.hypot(b.v.x, b.v.z) > 5, dt);
+      }
+  }
   drawLasers();
   bullets(pd, P.bt > 0 && !P.caught ? dt * C.btBullet : pd); // au ralenti, mes balles gardent plus de vitesse que le reste
   if (!map) {
@@ -2821,21 +2845,23 @@ function hud(dt) {
           ? 'Pris dans le ralenti'
           : P.bt > 0
             ? 'Ralenti ' + fr(P.bt) + ' s · ' + X.key('KeyF') + ' pour couper'
-            : P.st === 'land'
-              ? 'Au sol · roule de côté ou relâche ' + X.key('Space')
-              : P.blind
-                ? 'Tir à l’aveugle'
-                : P.cover
-                  ? P.cover.low
-                    ? M2
-                      ? P.lean
-                        ? 'Sortie de côté'
-                        : 'Au-dessus du couvert'
-                      : 'À couvert'
-                    : 'Mur haut'
-                  : P.crouch
-                    ? 'Accroupi'
-                    : '';
+            : P.st === 'wallrun' && P.canTop
+              ? X.key('KeyE') + ' ou vers le mur : monter dessus'
+              : P.st === 'land'
+                ? 'Au sol · roule de côté ou relâche ' + X.key('Space')
+                : P.blind
+                  ? 'Tir à l’aveugle'
+                  : P.cover
+                    ? P.cover.low
+                      ? M2
+                        ? P.lean
+                          ? 'Sortie de côté'
+                          : 'Au-dessus du couvert'
+                        : 'À couvert'
+                      : 'Mur haut'
+                    : P.crouch
+                      ? 'Accroupi'
+                      : '';
   put('#state', st);
   $('#state').className = P.caught ? 'bad' : P.bt > 0 ? 'bt' : '';
   const L = seq,
@@ -2863,6 +2889,7 @@ function hud(dt) {
 }
 export function render(dt) {
   camera(dt);
+  W.live(performance.now() / 1000);
   slowAmt += ((P.bt > 0 ? 1 : 0) - slowAmt) * (1 - Math.exp(-9 * dt));
   caughtAmt += ((P.caught ? 1 : 0) - caughtAmt) * (1 - Math.exp(-9 * dt));
   hud(dt);
@@ -3111,16 +3138,23 @@ const NET = createNet({
     if (b.look !== look && b.alive) {
       b.look = look;
       const s = SKINS[sk],
-        t = side === 1 ? '#2bb5a8' : '#e2502f',
+        t = side === 1 ? '#3fc41a' : '#ff5a26',
         tint = (c, k) => '#' + new THREE.Color(c).lerp(new THREE.Color(t), k).getHexString(),
         old = b.m;
       b.m = makeMan(
         scene,
         !side
-          ? { ...s, accent: '#ecb63c' }
+          ? { ...s, accent: '#19c3e6' }
           : X.plain
-            ? { shell: t, accent: '#fff2d8', joint: '#22242a' }
-            : { ...s, shell: tint(s.shell, 0.8), coat: s.coat && tint(s.coat, 0.62), accent: t, metal: 0.05 },
+            ? { shell: t, sub: '#17406e', accent: '#fff2d8' }
+            : {
+                ...s,
+                shell: tint(s.shell, 0.85),
+                sub: tint(s.sub, 0.35),
+                coat: s.coat && tint(s.coat, 0.62),
+                accent: t,
+                metal: 0.05,
+              },
       );
       b.m.muzzle.forEach((m, i) => m.copy(old.muzzle[i]));
       trash(old);
@@ -3325,7 +3359,7 @@ async function boot() {
     b.setAttribute('aria-pressed', +b.dataset.q === quality);
   });
   try {
-    await Promise.race([document.fonts.load('800 100px "Saira Condensed"'), new Promise((r) => setTimeout(r, 2500))]);
+    await Promise.race([document.fonts.load('700 100px "Istok Web"'), new Promise((r) => setTimeout(r, 2500))]);
   } catch {}
   W.build(scene, base);
   Fx.init(scene);
@@ -3339,8 +3373,8 @@ async function boot() {
   $('#load').textContent = 'Chargement de la physique…';
   try {
     await Ph.init(window.JOLT_URL, B);
-    const cr = new THREE.MeshStandardMaterial({ color: '#b98a52', roughness: 0.8 }),
-      ba = new THREE.MeshStandardMaterial({ color: '#2f7f86', roughness: 0.45, metalness: 0.5 });
+    const cr = new THREE.MeshStandardMaterial({ color: '#f2fbff', roughness: 0.2 }),
+      ba = new THREE.MeshStandardMaterial({ color: '#1c9be0', roughness: 0.15, metalness: 0.2 });
     const add = (g, m, x, y, z, h, kg, rd_) => {
       const q = new THREE.Mesh(g, m);
       q.position.set(x, y, z);

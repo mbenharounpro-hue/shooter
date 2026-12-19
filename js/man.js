@@ -52,11 +52,11 @@ const SPH = new THREE.SphereGeometry(1, 20, 14),
   cap = (r, l) => new THREE.CapsuleGeometry(r, l, 6, 14);
 export function makeGun(id) {
   const g = new THREE.Group(),
-    d = new THREE.MeshStandardMaterial({ color: '#25262a', roughness: 0.38, metalness: 0.75 }),
+    d = new THREE.MeshStandardMaterial({ color: '#1b3f6b', roughness: 0.2, metalness: 0.55 }),
     w = new THREE.MeshStandardMaterial({
-      color: id === 'pompe' ? '#7a4a2a' : id === 'sniper' ? '#5b4a38' : '#4a4d55',
-      roughness: 0.6,
-      metalness: 0.2,
+      color: id === 'pompe' ? '#ffd24a' : id === 'sniper' ? '#8fe04a' : '#f4fbff',
+      roughness: 0.22,
+      metalness: 0.05,
     });
   const b = (x, y, z, sx, sy, sz, m = d) => {
     const q = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), m);
@@ -112,20 +112,44 @@ export function makeGun(id) {
   }
   return g;
 }
+/* Personnage laqué : formes pleines et galbées, casque à visière de verre, anneaux lumineux.
+   Les proportions suivent la zone touchée par les balles (hitSpheres) : changer l'allure ne change pas le jeu. */
+const lathe = (...p) =>
+    new THREE.LatheGeometry(
+      p.map(([r, y]) => new THREE.Vector2(r, y)),
+      24,
+    ),
+  SHAPE = {
+    chest: lathe([0, -0.07], [0.11, -0.055], [0.142, 0], [0.168, 0.09], [0.192, 0.18], [0.192, 0.25], [0.15, 0.315], [0.07, 0.35], [0, 0.355]),
+    belly: lathe([0, -0.07], [0.12, -0.055], [0.134, 0], [0.126, 0.07], [0.134, 0.15], [0.1, 0.19], [0, 0.2]),
+    ua: lathe([0, -0.074], [0.045, -0.06], [0.071, -0.015], [0.072, 0.04], [0.06, 0.14], [0.05, 0.24], [0.03, 0.285], [0, 0.29]),
+    fa: lathe([0, -0.052], [0.035, -0.04], [0.051, 0], [0.054, 0.07], [0.047, 0.16], [0.041, 0.21], [0, 0.235]),
+    th: lathe([0, -0.088], [0.055, -0.072], [0.084, -0.02], [0.089, 0.06], [0.082, 0.17], [0.068, 0.29], [0.06, 0.38], [0.035, 0.44], [0, 0.45]),
+    sh: lathe([0, -0.062], [0.042, -0.048], [0.06, 0], [0.067, 0.08], [0.062, 0.17], [0.049, 0.28], [0.045, 0.35], [0, 0.385]),
+  }, // prettier-ignore
+  RING = new THREE.TorusGeometry(1, 0.16, 10, 32);
+// lueur de bord, comme une matière translucide éclairée par derrière
+const rim = (m, k = 0.5) => {
+  m.onBeforeCompile = (s) => {
+    s.fragmentShader = s.fragmentShader.replace(
+      '#include <emissivemap_fragment>',
+      `#include <emissivemap_fragment>
+      {float f=1.-abs(dot(normalize(normal),normalize(vViewPosition)));totalEmissiveRadiance+=(diffuseColor.rgb*.75+.1)*pow(f,2.6)*${k.toFixed(2)};}`,
+    );
+  };
+  m.customProgramCacheKey = () => 'rim' + k;
+  return m;
+};
 export function makeMan(
   scene,
-  { shell = '#dcd7cc', joint = '#2c2e33', accent = '#e2502f', coat = null, head = null, hc = '#222', metal = 0.05 } = {},
+  { shell = '#2f9df0', sub = '#ffffff', accent = '#19c3e6', coat = null, head = null, hc = '#ffffff', metal = 0.04 } = {},
 ) {
-  const A = new THREE.MeshStandardMaterial({ color: shell, roughness: metal > 0.5 ? 0.22 : 0.45, metalness: metal }),
-    CT = coat ? new THREE.MeshStandardMaterial({ color: coat, roughness: 0.8 }) : A,
-    J = new THREE.MeshStandardMaterial({ color: joint, roughness: 0.6, metalness: 0.15 }),
-    K = new THREE.MeshStandardMaterial({
-      color: accent,
-      roughness: 0.4,
-      metalness: 0.1,
-      emissive: accent,
-      emissiveIntensity: 0.25,
-    });
+  const gloss = (color, o = {}) => rim(new THREE.MeshPhysicalMaterial({ color, roughness: 0.22, metalness: 0.04, clearcoat: 1, clearcoatRoughness: 0.04, ...o })),
+    A = gloss(shell, { metalness: metal, roughness: metal > 0.5 ? 0.12 : 0.22 }),
+    S = gloss(sub),
+    CT = coat ? gloss(coat, { roughness: 0.4 }) : A,
+    G = new THREE.MeshPhysicalMaterial({ color: '#0a2c63', roughness: 0.03, metalness: 0.35, clearcoat: 1 }),
+    K = new THREE.MeshStandardMaterial({ color: accent, roughness: 0.2, emissive: accent, emissiveIntensity: 0.55 }); // prettier-ignore
   const b = {},
     root = new THREE.Group();
   scene.add(root);
@@ -134,76 +158,92 @@ export function makeMan(
     root.add(b[n]);
   }
   const add = (n, g, m, x, y, z, sx = 1, sy = 1, sz = 1) => {
-    const q = new THREE.Mesh(g, m);
-    q.position.set(x, y, z);
-    q.scale.set(sx, sy, sz);
-    q.castShadow = true;
-    q.receiveShadow = true;
-    b[n].add(q);
-    return q;
-  };
-  add('pelvis', SPH, J, 0, 0.0, 0, 0.165, 0.12, 0.125);
-  add('pelvis', cap(0.1, 0.1), A, 0, 0.05, 0, 1.35, 0.8, 1.05).rotation.z = Math.PI / 2;
-  add('pelvis', new THREE.CylinderGeometry(0.152, 0.152, 0.035, 24), K, 0, 0.1, 0, 1, 1, 0.78);
-  add('spine', new THREE.CylinderGeometry(0.14, 0.13, 0.2, 20), J, 0, 0.06, 0, 1, 1, 0.74);
-  add('chest', new THREE.CylinderGeometry(0.185, 0.14, 0.24, 22), CT, 0, 0.1, 0, 1, 1, 0.7);
-  add('chest', SPH, CT, 0, 0.22, 0, 0.215, 0.125, 0.135);
-  add('chest', new THREE.BoxGeometry(0.11, 0.05, 0.03), K, 0, 0.2, -0.125);
-  add('chest', new THREE.CylinderGeometry(0.045, 0.055, 0.12, 14), J, 0, 0.35, 0);
-  if (coat) {
-    add('spine', new THREE.CylinderGeometry(0.155, 0.165, 0.22, 20), CT, 0, 0.05, 0.004, 1, 1, 0.82);
-    add('chest', new THREE.BoxGeometry(0.07, 0.26, 0.02), J, 0, 0.12, -0.118);
-  } else add('chest', new THREE.BoxGeometry(0.2, 0.24, 0.05), J, 0, 0.16, 0.125);
-  add('head', SPH, A, 0, 0.12, 0, 0.1, 0.135, 0.118);
-  add('head', SPH, J, 0, 0.125, -0.035, 0.083, 0.062, 0.092);
-  add('head', new THREE.BoxGeometry(0.12, 0.018, 0.02), K, 0, 0.13, -0.12);
+      const q = new THREE.Mesh(g, m);
+      q.position.set(x, y, z);
+      q.scale.set(sx, sy, sz);
+      q.castShadow = true;
+      q.receiveShadow = true;
+      b[n].add(q);
+      return q;
+    },
+    ring = (n, y, r, m = K, sz = 1, t = 1) => {
+      const q = add(n, RING, m, 0, y, 0, r, r * sz, r * t);
+      q.rotation.x = Math.PI / 2;
+      return q;
+    };
+  add('pelvis', SPH, A, 0, 0.005, 0, 0.162, 0.125, 0.128);
+  ring('pelvis', 0.095, 0.138, K, 0.78, 0.7);
+  add('spine', SHAPE.belly, S, 0, 0.03, 0, 1, 1, 0.76);
+  add('chest', SHAPE.chest, CT, 0, 0, 0, 1, 1, 0.7);
+  ring('chest', -0.028, 0.134, S, 0.72, 0.9); // couture nette entre buste et taille
+  add('chest', SPH, CT, 0, 0.215, 0, 0.212, 0.115, 0.13);
+  add('chest', new THREE.CylinderGeometry(0.044, 0.054, 0.12, 18), S, 0, 0.35, 0);
+  // pastille lumineuse sur la poitrine, cerclée de blanc
+  add('chest', SPH, K, 0, 0.165, -0.122, 0.034, 0.034, 0.016);
+  add('chest', RING, coat || sub !== '#ffffff' ? S : A, 0, 0.165, -0.12, 0.042, 0.042, 0.05);
+  if (coat) add('spine', new THREE.CylinderGeometry(0.152, 0.168, 0.22, 24), CT, 0, 0.05, 0.004, 1, 1, 0.82);
+  else
+    for (const x of [-0.06, 0.06]) {
+      add('chest', cap(0.046, 0.13), S, x, 0.16, 0.128); // deux cartouches d'air dans le dos
+      add('chest', SPH, K, x, 0.262, 0.128, 0.026, 0.02, 0.026);
+    }
+  add('head', SPH, A, 0, 0.12, 0, 0.101, 0.135, 0.118);
+  add('head', SPH, G, 0, 0.122, -0.026, 0.092, 0.08, 0.101);
+  for (const x of [-0.033, 0.033]) add('head', SPH, K, x, 0.128, -0.116, 0.011, 0.023, 0.012);
+  for (const x of [-1, 1]) {
+    add('head', new THREE.CylinderGeometry(0.036, 0.036, 0.02, 22), S, x * 0.1, 0.12, 0.012).rotation.z = Math.PI / 2;
+    add('head', new THREE.CylinderGeometry(0.02, 0.02, 0.026, 18), K, x * 0.1, 0.12, 0.012).rotation.z = Math.PI / 2;
+  }
   if (head) {
     // couvre-chef : simple décor, il ne compte pas dans la zone touchée
-    const H = new THREE.MeshStandardMaterial({ color: hc, roughness: 0.8 }),
-      cy = (a, b_, h) => new THREE.CylinderGeometry(a, b_, h, 24);
-    if (head === 'chapeau') {
-      add('head', cy(0.172, 0.178, 0.012), H, 0, 0.185, 0, 1, 1, 1.12).rotation.x = -0.06;
-      add('head', cy(0.092, 0.108, 0.1), H, 0, 0.238, 0.004, 1, 1, 1.12);
-      add('head', cy(0.111, 0.112, 0.022), K, 0, 0.2, 0.002, 1, 1, 1.12);
-    } else if (head === 'bonnet') {
-      add('head', SPH, H, 0, 0.175, 0.008, 0.108, 0.1, 0.124);
-      add('head', cy(0.111, 0.111, 0.04), H, 0, 0.178, 0.004, 1, 1, 1.16);
-    } else if (head === 'beret') {
-      add('head', SPH, H, 0.022, 0.228, 0.01, 0.138, 0.036, 0.142).rotation.z = -0.18;
-      add('head', cy(0.1, 0.104, 0.025), H, 0, 0.2, 0.004, 1, 1, 1.14);
-    } else if (head === 'casquette') {
-      add('head', SPH, H, 0, 0.17, 0.006, 0.107, 0.095, 0.124);
-      add('head', new THREE.BoxGeometry(0.15, 0.012, 0.11), H, 0, 0.183, -0.155).rotation.x = 0.12;
-    } else if (head === 'capuche') add('head', SPH, H, 0, 0.12, 0.034, 0.126, 0.155, 0.136);
-    else if (head === 'bandana') {
-      add('head', cy(0.106, 0.107, 0.04), H, 0, 0.172, 0.002, 1, 1, 1.17);
-      add('head', new THREE.BoxGeometry(0.03, 0.13, 0.008), H, -0.02, 0.11, 0.132).rotation.x = -0.25;
-      add('head', new THREE.BoxGeometry(0.026, 0.1, 0.008), H, 0.018, 0.12, 0.134).rotation.x = -0.35;
-    } else if (head === 'crete')
-      for (let i = 0; i < 5; i++)
-        add(
-          'head',
-          new THREE.BoxGeometry(0.016, 0.06, 0.04),
-          H,
-          0,
-          0.255 - Math.abs(i - 1.6) * 0.012,
-          -0.06 + i * 0.036,
-        ).rotation.x = 0.3 - i * 0.22;
+    const H = gloss(hc),
+      cy = (a, b_, h) => new THREE.CylinderGeometry(a, b_, h, 28);
+    if (head === 'casque') {
+      const q = add('head', new THREE.TorusGeometry(0.122, 0.013, 10, 30, Math.PI), H, 0, 0.14, 0.012, 1, 1.08, 1.6);
+      q.rotation.y = 0;
+      for (const x of [-1, 1]) add('head', cy(0.05, 0.05, 0.04), H, x * 0.112, 0.12, 0.012).rotation.z = Math.PI / 2;
+    } else if (head === 'halo') {
+      const q = add(
+        'head',
+        RING,
+        new THREE.MeshStandardMaterial({ color: hc, emissive: hc, emissiveIntensity: 0.7, roughness: 0.1 }),
+        0,
+        0.315,
+        0.01,
+        0.085,
+        0.085,
+        0.07,
+      );
+      q.rotation.x = Math.PI / 2 - 0.14;
+    } else if (head === 'aileron') add('head', SPH, H, 0, 0.215, 0.035, 0.016, 0.085, 0.115).rotation.x = -0.3;
+    else if (head === 'casquette') {
+      add('head', SPH, H, 0, 0.168, 0.006, 0.107, 0.095, 0.124);
+      add('head', SPH, H, 0, 0.185, -0.13, 0.078, 0.01, 0.085).rotation.x = 0.12;
+    } else if (head === 'chapeau') {
+      add('head', cy(0.172, 0.178, 0.012), H, 0, 0.19, 0, 1, 1, 1.12).rotation.x = -0.06;
+      add('head', SPH, H, 0, 0.21, 0.004, 0.104, 0.095, 0.116);
+      add('head', cy(0.109, 0.11, 0.02), K, 0, 0.205, 0.002, 1, 1, 1.12);
+    } else if (head === 'antennes')
+      for (const x of [-1, 1]) {
+        add('head', cap(0.006, 0.07), H, x * 0.055, 0.275, 0.02).rotation.z = -x * 0.35;
+        add('head', SPH, K, x * 0.07, 0.325, 0.02, 0.02, 0.02, 0.02);
+      }
   }
   for (const s of ['L', 'R']) {
-    add('ua' + s, SPH, coat ? CT : J, 0, 0, 0, 0.074, 0.074, 0.074);
-    add('ua' + s, cap(coat ? 0.059 : 0.052, 0.16), CT, 0, 0.14, 0);
-    add('fa' + s, SPH, coat ? CT : J, 0, 0, 0, 0.055, 0.055, 0.055);
-    add('fa' + s, cap(coat ? 0.05 : 0.043, 0.14), CT, 0, 0.13, 0);
-    add('fa' + s, new THREE.CylinderGeometry(0.046, 0.044, 0.03, 14), K, 0, 0.2, 0);
-    add('ha' + s, SPH, J, 0, 0.05, 0, 0.042, 0.062, 0.034);
-    add('th' + s, SPH, J, 0, 0, 0, 0.085, 0.085, 0.085);
-    add('th' + s, cap(0.076, 0.27), A, 0, 0.22, 0);
-    add('sh' + s, SPH, J, 0, 0, 0, 0.062, 0.062, 0.062);
-    add('sh' + s, cap(0.056, 0.26), A, 0, 0.2, 0);
-    add('sh' + s, new THREE.BoxGeometry(0.07, 0.12, 0.03), K, 0, 0.07, -0.055);
-    add('ft' + s, new THREE.BoxGeometry(0.095, 0.075, 0.26), J, 0, -0.035, -0.06);
-    add('ft' + s, SPH, J, 0, -0.03, -0.18, 0.05, 0.045, 0.06);
+    const x = s === 'L' ? 1 : -1;
+    add('ua' + s, SHAPE.ua, CT, 0, 0, 0);
+    add('fa' + s, SHAPE.fa, coat ? CT : S, 0, 0, 0);
+    ring('fa' + s, 0.195, 0.043, K);
+    add('ha' + s, SPH, coat ? S : A, 0, 0.05, 0, 0.042, 0.06, 0.034);
+    add('ha' + s, SPH, coat ? S : A, x * 0.032, 0.035, -0.012, 0.016, 0.032, 0.017);
+    add('th' + s, SHAPE.th, A, 0, 0, 0);
+    add('sh' + s, SHAPE.sh, S, 0, 0, 0);
+    add('sh' + s, SPH, A, 0, 0.012, -0.032, 0.046, 0.06, 0.036); // genouillère
+    ring('sh' + s, 0.3, 0.051, K);
+    // basket : semelle claire, chausson, bout arrondi
+    add('ft' + s, SPH, A, 0, -0.022, -0.01, 0.05, 0.055, 0.085);
+    add('ft' + s, SPH, A, 0, -0.036, -0.12, 0.051, 0.04, 0.095);
+    add('ft' + s, SPH, S, 0, -0.062, -0.07, 0.056, 0.02, 0.155);
   }
   const m = {
     root,
@@ -238,7 +278,7 @@ export function makeMan(
     gunDir: V(0, 0, -1),
     hip: 0,
   };
-  if (coat) m.cloth = makeCoat(root, coat);
+  if (coat) m.cloth = makeCoat(root, coat); // manteau : seules certaines tenues en ont un
   return m;
 }
 export function setGun(m, w) {
@@ -269,7 +309,7 @@ function makeCoat(root, color) {
       idx.push(a, a + CX, a + 1, a + 1, a + CX, a + CX + 1);
     }
   g.setIndex(idx);
-  const me = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color, roughness: 0.85, side: THREE.DoubleSide }));
+  const me = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color, roughness: 0.38, side: THREE.DoubleSide }));
   me.castShadow = true;
   me.frustumCulled = false;
   root.add(me);

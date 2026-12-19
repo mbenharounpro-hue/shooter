@@ -6,20 +6,22 @@ const bx = (x1, x2, z1, z2, y1, y2, t, o = {}) => {
   B.push(b);
   return b;
 };
+// Frutiger Aero : blanc laqué, bleus d'eau, vert herbe. L'orange et le rouge sont réservés aux adversaires, le vert vif aux alliés.
 export const COL = {
-  floor: '#8d8a80',
-  wall: '#b9b2a3',
-  block: '#d8d0bf',
-  low: '#e8b23a',
-  high: '#cfc6b4',
-  run: '#1f9e93',
-  plat: '#c9c1b0',
-  stair: '#b3ab9b',
-  beam: '#e2502f',
-  roof: '#e3dccd',
-  counter: '#4c4a47',
-  cloison: '#5f6f80',
-  ecran: '#8d8577',
+  floor: '#58b4ea',
+  wall: '#d6effb',
+  block: '#f7fdff',
+  low: '#27bfd9',
+  high: '#f2fbff',
+  run: '#a8e02c',
+  plat: '#e4f5fd',
+  stair: '#d3edf9',
+  beam: '#ffd943',
+  roof: '#fbfeff',
+  counter: '#1a73c4',
+  cloison: '#2c86d6',
+  ecran: '#8fdcf2',
+  herbe: '#78cc2c',
 };
 
 // --- sol et enceinte
@@ -116,6 +118,11 @@ sy(-19, -17.6, -4, -2.4, 0, 2.3, 'high');
 export function prep(L) {
   for (const b of L)
     b.run = b.t === 'run' || ((b.t === 'block' || b.t === 'wall' || b.t === 'plat' || b.t === 'roof') && b.y2 - b.y1 >= 3);
+  // deux conteneurs empilés forment un seul grand mur
+  for (const a of L)
+    if (a.t === 'plat')
+      for (const b of L)
+        if (b.t === 'plat' && a !== b && Math.abs(a.y2 - b.y1) < 0.02 && Math.abs(a.x1 - b.x1) + Math.abs(a.x2 - b.x2) + Math.abs(a.z1 - b.z1) + Math.abs(a.z2 - b.z2) < 0.1) a.run = b.run = true; // prettier-ignore
   const S = L.filter((b) => b.t === 'stair'),
     beside = (q, b) => Math.abs(q.z1 - b.z1) < 0.01 && Math.min(Math.abs(q.x1 - b.x2), Math.abs(q.x2 - b.x1)) < 0.01;
   for (const b of S) {
@@ -365,14 +372,14 @@ const under = (p) => {
 };
 /* Rebord à escalader. Renvoie { b, y, d } : boîte, hauteur d'arrivée, distance à la face.
    Les murs d'enceinte ne se grimpent pas, et un escalier ne se grimpe que par le côté. */
-export function ledge(p, dir, maxRel, reach = 0.45) {
+export function ledge(p, dir, maxRel, reach = 0.45, wall = false) {
   const qx = p.x + dir.x * (R + reach),
     qz = p.z + dir.z * (R + reach),
     u = under(p),
     onStair = u?.t === 'stair';
   let best = null;
   for (const b of B) {
-    if (b.t === 'wall' || b.t === 'run' || b.t === 'beam' || b.t === 'floor') continue;
+    if (b.t === 'wall' || (b.t === 'run' && !wall) || b.t === 'beam' || b.t === 'floor') continue;
     if (qx < b.x1 || qx > b.x2 || qz < b.z1 || qz > b.z2) continue;
     if (b.t === 'stair' && (onStair || Math.abs(dir.x * b.up) > 0.75)) continue;
     if (onStair && b.t !== 'stair' && dir.x * u.up > 0.2 && p.y - u.y2 < 1.6) continue; // en haut des marches, on continue à marcher

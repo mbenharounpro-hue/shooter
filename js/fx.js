@@ -108,7 +108,7 @@ export const dust = (p, n = 3, k = 0.6) => {
     emit(
       { x: p.x + r(0.2), y: p.y + 0.05, z: p.z + r(0.2) },
       { x: r(k), y: 0.3 + Math.random() * 0.6, z: r(k) },
-      { c: '#b7ae9c', s: 0.022 + Math.random() * 0.03, l: 0.45, g: -0.2, drag: 0.94, grow: 1.4 },
+      { c: '#eaf8ff', s: 0.022 + Math.random() * 0.03, l: 0.45, g: -0.2, drag: 0.94, grow: 1.4 },
     );
 };
 export const shell = (p, right) =>
@@ -215,13 +215,13 @@ export function update(dt, real, shots) {
 const Grade = {
   uniforms: { tDiffuse: { value: null }, bt: { value: 0 }, ca: { value: 0 }, hurt: { value: 0 } },
   vertexShader: 'varying vec2 u;void main(){u=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-  fragmentShader: `uniform sampler2D tDiffuse;uniform float bt,ca,hurt;varying vec2 u;void main(){vec2 d=u-.5;float r=dot(d,d);vec2 o=d*r*(bt*.028+hurt*.02);vec3 c=vec3(texture2D(tDiffuse,u+o).r,texture2D(tDiffuse,u).g,texture2D(tDiffuse,u-o).b);float l=dot(c,vec3(.3,.59,.11));vec3 w=mix(c,vec3(l)*vec3(1.08,.97,.86),bt*.62);w=mix(w,w*vec3(1.16,.98,.86)+w*w*.12,bt);w=mix(w,vec3(l)*vec3(.95,.8,1.2),ca*.7);w*=1.-r*(.5+bt*.75+ca*.9);w=mix(w,vec3(.62,.05,.03)*(.35+l),hurt*smoothstep(.1,.5,r));gl_FragColor=vec4(w,1.);}`,
+  fragmentShader: `uniform sampler2D tDiffuse;uniform float bt,ca,hurt;varying vec2 u;void main(){vec2 d=u-.5;float r=dot(d,d);vec2 o=d*r*(bt*.028+hurt*.02);vec3 c=vec3(texture2D(tDiffuse,u+o).r,texture2D(tDiffuse,u).g,texture2D(tDiffuse,u-o).b);float l=dot(c,vec3(.3,.59,.11));vec3 w=mix(c,vec3(l)*vec3(.8,.98,1.12),bt*.55);w=mix(w,w*vec3(.9,1.04,1.14)+w*w*.08,bt);w=mix(w,vec3(l)*vec3(.95,.8,1.2),ca*.7);w*=1.-r*(.22+bt*.7+ca*.9);w=mix(w,vec3(.62,.05,.03)*(.35+l),hurt*smoothstep(.1,.5,r));gl_FragColor=vec4(w,1.);}`,
 };
 export function makeComposer(rd, scene, cam, w, h) {
   const rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: 4 }),
     c = new EffectComposer(rd, rt);
   c.addPass(new RenderPass(scene, cam));
-  const b = new UnrealBloomPass(new THREE.Vector2(w / 2, h / 2), 0.28, 0.45, 1.35);
+  const b = new UnrealBloomPass(new THREE.Vector2(w / 2, h / 2), 0.3, 0.5, 1.5);
   c.addPass(b);
   const g = new ShaderPass(Grade);
   c.addPass(g);
@@ -229,4 +229,61 @@ export function makeComposer(rd, scene, cam, w, h) {
   c.bloom = b;
   c.grade = g.uniforms;
   return c;
+}
+
+/* Traînées de vitesse : deux rubans, cyan et magenta, qui suivent les poignets pendant les grands mouvements. */
+const TL = 16;
+export function trail(scene) {
+  const R = ['#37e4ff', '#ff4fd0'].map((c) => {
+    const g = new THREE.BufferGeometry(),
+      pos = new Float32Array(TL * 6),
+      col = new Float32Array(TL * 8),
+      ix = [],
+      k = new THREE.Color(c);
+    for (let i = 0; i < TL; i++)
+      for (let j = 0; j < 2; j++) {
+        const f = (1 - i / (TL - 1)) ** 1.6;
+        col.set([k.r, k.g, k.b, f], (i * 2 + j) * 4);
+      }
+    for (let i = 0; i < TL - 1; i++) ix.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.BufferAttribute(col, 4));
+    g.setIndex(ix);
+    const m = new THREE.Mesh(
+      g,
+      new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }), // prettier-ignore
+    );
+    m.frustumCulled = false;
+    m.visible = false;
+    scene.add(m);
+    return { m, pos, h: [] };
+  });
+  let on = 0;
+  return {
+    update(a, b, fast, dt) {
+      on += ((fast ? 1 : 0) - on) * (1 - Math.exp(-(fast ? 16 : 6) * dt));
+      [a, b].forEach((p, n) => {
+        const { m, pos, h } = R[n];
+        if (!h[0] || h[0].distanceTo(p) > 3) h.length = 0; // téléporté : on repart de zéro
+        if (dt > 0) h.unshift(p.clone());
+        if (h.length > TL) h.length = TL;
+        m.visible = on > 0.03 && h.length > 2;
+        m.material.opacity = on * 0.85;
+        if (!m.visible) return;
+        for (let i = 0; i < TL; i++) {
+          const q = h[Math.min(i, h.length - 1)],
+            w = 0.035 * (1 - i / TL);
+          pos.set([q.x, q.y - w, q.z, q.x, q.y + w, q.z], i * 6);
+        }
+        m.geometry.attributes.position.needsUpdate = true;
+      });
+    },
+    drop() {
+      for (const { m } of R) {
+        scene.remove(m);
+        m.geometry.dispose();
+        m.material.dispose();
+      }
+    },
+  };
 }
