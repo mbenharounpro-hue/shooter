@@ -1442,7 +1442,8 @@ const axis = (d, b) => {
       ? { x: Math.sign(d.x), z: 0 }
       : { x: 0, z: Math.sign(d.z) };
 };
-const ROLL = 0.46, // durée de la roulade debout
+const ROLL = 0.42, // durée de la roulade debout
+  ROLLF = 0.76, // à partir de là le corps est déjà relevé : on peut tirer
   LROLL = 0.5; // durée de la roulade allongée
 const stName = () => (P.st === 'move' && !P.g && P.coy < 0.02 ? 'air' : P.st);
 
@@ -2812,7 +2813,7 @@ function pose(pd) {
     if (pm.rag) poseMan(pm, lastS, pd);
     return;
   }
-  const combat = P.combat > 0 && !['roll', 'lroll', 'mantle', 'wheel'].includes(mode);
+  const combat = P.combat > 0 && !['lroll', 'mantle', 'wheel'].includes(mode);
   const wr = mode === 'wallrun';
   lastS = {
     p: P.p,
@@ -2910,7 +2911,8 @@ export function tick(dt) {
       P.cd <= 0 &&
       P.rel <= 0 &&
       P.melT >= 1 &&
-      !['mantle', 'roll', 'lroll'].includes(P.st) &&
+      !['mantle', 'lroll'].includes(P.st) &&
+      !(P.st === 'roll' && P.t < ROLL * ROLLF) &&
       !(P.st === 'wheel' && P.t < P.lift.T * 0.66);
     // Quick scope : un clic donné pendant que la lunette s'ouvre part dès qu'elle est ouverte, pas au jugé
     let shoot = (w.auto ? M0 : M0p) && can;

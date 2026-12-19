@@ -16,7 +16,7 @@ export const DEF = {
   slideFriction: 4.5,
   getup: 0.55,
   slideSpeed: 10.5,
-  rollSpeed: 8.8,
+  rollSpeed: 9.6,
   coverReach: 5.5,
   coverCancel: 1.5,
   wallrunTime: 1.35,
@@ -216,10 +216,10 @@ export const falloff = (w, d) => (d <= w.near ? 1 : d >= w.far ? w.min : 1 + ((w
 // Dégâts par zone. slow : ralentit la cible, shake : dérègle sa visée (durées en secondes).
 export const ZONE = {
   head: { n: 'Tête', k: 2 },
-  body: { n: 'Torse', k: 1 },
-  belly: { n: 'Ventre', k: 0.9 },
-  arm: { n: 'Bras', k: 0.65, shake: 0.45 },
-  leg: { n: 'Jambe', k: 0.7, slow: 0.7 },
+  body: { n: 'Torse', k: 0.86 },
+  belly: { n: 'Ventre', k: 0.78 },
+  arm: { n: 'Bras', k: 0.52, shake: 0.45 },
+  leg: { n: 'Jambe', k: 0.57, slow: 0.7 },
 };
 // Portée (m) où un seul plomb de pompe dans la tête suffit. Au-delà, il faut en grouper plusieurs.
 export const POMPE_HEAD = 12;
