@@ -318,6 +318,10 @@ export function poseMan(m, s, dt) {
   const omni = m.om && !s.combat;
   const face = omni || (mode === 'vault' && m.om); // franchissement de côté ou en arrière : face à la cible, même en visant
   if (face || mode === 'flip') want = s.aimYaw;
+  // suspendu : face au mur, et le bassin ne suit la visée qu'en partie
+  const hW = mode === 'hang' ? yawOf(V(-s.n.x, 0, -s.n.z)) : 0,
+    hA = mode === 'hang' && s.combat ? wrap(s.aimYaw - hW) : 0;
+  if (mode === 'hang') want = hW + hA * 0.55;
   if (['dive', 'land', 'lroll', 'roll', 'slide', 'vault', 'mantle', 'wheel', 'getup'].includes(mode) && s.dd && !face)
     want = yawOf(V(s.dd.x, 0, s.dd.z));
   // roulade : de côté et en arrière, ou dès qu'on vise, le corps reste face à l'avant, comme en course
@@ -768,6 +772,45 @@ export function poseMan(m, s, dt) {
       .addScaledVector(aF, 0.55)
       .add(V(0, low ? 0.12 : 0, 0));
     look = scan.lerp(aim, Math.max(aw, cv.bw * 0.5));
+  } else if (mode === 'hang') {
+    /* Suspendu d'une main : semelles contre la paroi, genoux fléchis. En visant derrière soi, le corps s'ouvre et les jambes pendent. */
+    const n = V(s.n.x, 0, s.n.z),
+      t = V(n.z, 0, -n.x), // vers la droite, face au mur
+      back = sm((Math.abs(hA) - 1.3) / 0.8),
+      sway = Math.sin(m.t * 1.6) * 0.015,
+      mv = cl(sp / 1.8, 0, 1);
+    if (mv > 0.1) m.ph = (m.ph + (sp * dt) / 1.1) % 1;
+    const st = Math.sin(m.ph * 2 * Math.PI) * mv,
+      foot = (x, y, lift) => [
+        V(0, y + lift, 0)
+          .addScaledVector(t, x)
+          .addScaledVector(n, -0.2)
+          .lerp(
+            V(0, 0.1 + 0.05 * Math.sign(x), 0)
+              .addScaledVector(t, x * 0.8)
+              .addScaledVector(n, 0.04),
+            back,
+          ),
+        UP.clone()
+          .addScaledVector(n, -0.15)
+          .lerp(V(0, -0.8, 0).addScaledVector(n, -0.5), back),
+        n.clone().addScaledVector(UP, 0.2).lerp(UP.clone().addScaledVector(n, -0.3), back),
+      ];
+    pel = V(0, 0.9, 0)
+      .addScaledVector(n, 0.06 - 0.03 * back + sway)
+      .addScaledVector(t, 0.03);
+    pelUp = UP.clone().addScaledVector(n, 0.12);
+    chU = UP.clone().addScaledVector(n, 0.14).addScaledVector(t, 0.14);
+    hipF = fwd(hW + hA * 0.55);
+    chF = fwd(hW + hA * 0.82 - (s.combat ? 0.14 * sh : 0));
+    ftL = foot(-0.13, 0.3, 0.06 * st);
+    ftR = foot(0.15, 0.16, -0.06 * st);
+    kL = n.clone().multiplyScalar(-0.4).addScaledVector(t, -0.5).addScaledVector(UP, 0.6);
+    kR = n.clone().multiplyScalar(-0.4).addScaledVector(t, 0.5).addScaledVector(UP, 0.6);
+    if (!s.combat) look = n.clone().negate().lerp(aim, 0.6);
+    lp = V(s.plant.x - p.x, s.plant.y - p.y + 0.03, s.plant.z - p.z);
+    lpk = 1;
+    rate = 18;
   } else if (mode === 'wallrun') {
     /* Course sur le mur : les semelles poussent vraiment sur la paroi, le corps se couche côté vide.
        Arrivée amortie sur la première jambe, puis longues foulées. */
@@ -1767,7 +1810,7 @@ export function poseMan(m, s, dt) {
     m.tucked || 0,
     lg &&
       (s.reload > 0 ||
-        ['mantle', 'wheel', 'lroll', 'roll', 'flip'].includes(mode) ||
+        ['mantle', 'wheel', 'lroll', 'roll', 'flip', 'hang'].includes(mode) ||
         s.spin ||
         (mode === 'vault' && !s.fast && !m.om))
       ? 1

@@ -39,8 +39,9 @@ const MD = [
     'lroll',
     'wheel',
     'flip',
+    'hang',
   ],
-  FIG = new Set(['dive', 'wallrun', 'slide', 'vault', 'wheel', 'lroll', 'flip']), // figures qui comptent en Voltige
+  FIG = new Set(['dive', 'wallrun', 'slide', 'vault', 'wheel', 'lroll', 'flip', 'hang']), // figures qui comptent en Voltige
   PARTS = ['arm', 'leg', 'belly', 'body', 'head'],
   DELAY = 110,
   STALE = 6000,
@@ -679,7 +680,7 @@ export function createNet(g) {
       cover: q.cov ? { low: q.low, n: { x: q.nx, z: q.nz }, d: q.d, top: q.top, hi: q.hi, lo: q.lo, tx: -q.nz, tz: q.nx } : null,
     };
     if (b.s.mode === 'cover' && (!b.s.cover || (!q.nx && !q.nz))) b.s.mode = 'ground';
-    if (['wallrun', 'wheel'].includes(b.s.mode) && !q.nx && !q.nz) b.s.mode = 'air';
+    if (['wallrun', 'wheel', 'hang'].includes(b.s.mode) && !q.nx && !q.nz) b.s.mode = 'air';
   }
 
   // ---------- hôte ----------
@@ -866,6 +867,7 @@ export function createNet(g) {
           M.mode === 'elim' && M.ph === 'play' ? 'Tu entres à la prochaine' : 'Tu regardes ce match',
         );
       };
+    if (newRound) g.mkGlass();
     if (M.ph === 'count' && newRound) {
       deadRound = 0;
       falls = [];

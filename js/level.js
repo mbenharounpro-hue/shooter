@@ -8,6 +8,7 @@ const bx = (x1, x2, z1, z2, y1, y2, t, o = {}) => {
 };
 // Frutiger Aero : blanc laqué, bleus d'eau, vert herbe. L'orange et le rouge sont réservés aux adversaires, le vert vif aux alliés.
 export const COL = {
+  passage: '#ffdf5e', // sous ce panneau, on glisse
   floor: '#58b4ea',
   wall: '#d6effb',
   block: '#f7fdff',
@@ -218,13 +219,36 @@ function pushOut(o, ax, wasG) {
       p.y = b.y2;
       continue;
     }
-    if (ax === 'x') {
-      p.x = v.x > 0 || (v.x === 0 && p.x < (b.x1 + b.x2) / 2) ? b.x1 - R - 1e-4 : b.x2 + R + 1e-4;
-      v.x = 0;
-    } else {
-      p.z = v.z > 0 || (v.z === 0 && p.z < (b.z1 + b.z2) / 2) ? b.z1 - R - 1e-4 : b.z2 + R + 1e-4;
-      v.z = 0;
-    }
+    const lo = b[ax + '1'],
+      hi = b[ax + '2'],
+      to = v[ax] > 0 || (v[ax] === 0 && p[ax] < (lo + hi) / 2) ? lo - R - 1e-4 : hi + R + 1e-4;
+    if (Math.abs(to - p[ax]) > 0.6) continue; // il n'est pas entré par ce côté : l'étape verticale s'en charge
+    p[ax] = to;
+    v[ax] = 0;
+  }
+}
+// Corps pris dans le flanc d'un bloc : il ressort par le côté le plus proche, jamais par le dessous ni d'un bond jusqu'au sommet
+function eject(o, b, y0) {
+  const p = o.p,
+    y = p.y;
+  // on cherche autour, de plus en plus loin mais jamais au-delà d'un pas ; à défaut on ne bouge pas
+  const L = [
+    ['x', b.x1 - R - 1e-4],
+    ['x', b.x2 + R + 1e-4],
+    ['z', b.z1 - R - 1e-4],
+    ['z', b.z2 + R + 1e-4],
+  ]
+    .map(([k, v]) => [k, v, Math.abs(v - p[k])])
+    .filter((a) => a[2] < 0.7)
+    .sort((a, c) => a[2] - c[2]);
+  const to = L.find(([k, v]) => free(k === 'x' ? v : p.x, y, k === 'z' ? v : p.z, Math.min(o.h, 1)));
+  if (to) {
+    p[to[0]] = to[1];
+    o.v[to[0]] = 0;
+  } else {
+    p.y = y0;
+    o.v.y = 0;
+    if (!free(p.x, y0, p.z, 0.5) && b.y2 - y0 < 1.3 && free(p.x, b.y2 + 0.01, p.z, 0.5)) p.y = b.y2 + 0.01; // enfoncé dans le bloc : il remonte dessus
   }
 }
 export function move(o, dt) {
@@ -239,10 +263,12 @@ export function move(o, dt) {
     pushOut(o, 'x', wasG);
     p.z += v.z * d;
     pushOut(o, 'z', wasG);
+    const y0 = p.y;
     p.y += v.y * d;
     for (const b of B)
       if (b !== o.skip && hit(p, o.h, b, 0)) {
-        if (v.y <= 0) {
+        if (v.y <= 0 ? b.y2 - y0 > 0.5 : y0 + o.h - b.y1 > 0.5) eject(o, b, y0);
+        else if (v.y <= 0) {
           p.y = b.y2;
           v.y = 0;
           o.g = true;
@@ -388,7 +414,7 @@ export function ledge(p, dir, maxRel, reach = 0.45, wall = false) {
   if (!best) return null;
   let y = best.y2,
     foot = best.y1; // un mur et la dalle posée dessus ne font qu'un
-  for (let again = true; again;) {
+  for (let again = true; again; ) {
     again = false;
     for (const b of B)
       if (b.y1 < foot - 0.01 && b.y2 > foot - 0.05 && b.t !== 'wall' && qx > b.x1 && qx < b.x2 && qz > b.z1 && qz < b.z2) {

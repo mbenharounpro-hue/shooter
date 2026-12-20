@@ -513,6 +513,7 @@ function visitSpot() {
   const [a, b] = map.spawns,
     L = [a[0], b[0], ...a.slice(1), ...b.slice(1)];
   tp(L[visit.k++ % L.length]);
+  mkGlass();
 }
 function leaveVisit() {
   if (!visit) return;
@@ -613,6 +614,7 @@ const SEG = {
   mantle: ['Escalade', '#8fe04a'],
   wallrun: ['Wallrun', '#8fe04a'],
   flip: ['Salto', '#ff9ed0'],
+  hang: ['Suspendu', '#c9b3ff'],
   air: ['Saut', '#9fdcf2'],
 };
 let seq = [],
@@ -724,7 +726,7 @@ const flow = (g) => {
 };
 /* Figures : varier paie, répéter ne rapporte presque rien. La mémoire couvre les six dernières secondes.
    Seul, la première réussite de chaque figure est notée dans un carnet. */
-const FIGS = ['speed vault', 'montée rapide', 'roue', 'walljump', 'roulade de réception', 'impulsion', 'vault 360', 'salto', 'salto mural', 'rebond plongé', 'coup de pied sauté']; // prettier-ignore
+const FIGS = ['speed vault', 'montée rapide', 'roue', 'walljump', 'roulade de réception', 'impulsion', 'vault 360', 'salto', 'salto mural', 'rebond plongé', 'coup de pied sauté', 'suspension']; // prettier-ignore
 const figs = [];
 function fig(n, g) {
   while (figs.length && now - figs[0].t > 6) figs.shift();
@@ -919,6 +921,50 @@ const bigWall = (dx, dz, max) => {
   }
   return null;
 };
+/* Suspendu à un rebord : une main tient l'arête, l'autre le pistolet. Le corps reste caché derrière le bord ;
+   viser le hisse juste assez pour tirer par-dessus, et découvre la tête. Une balle reçue fait lâcher. */
+const HANG = 1.95, // des pieds à l'arête, bras tendu
+  PEEK = 0.55; // ce que viser fait monter
+function grab(o) {
+  if ((P.hgCd || 0) > 0 || o.b.t === 'stair') return false;
+  const n = sideNormal(P.p, o.b);
+  if (!n) return false;
+  const b = o.b,
+    tx = -n.z,
+    tz = n.x,
+    off = R + 0.03;
+  let x = n.x ? (n.x > 0 ? b.x2 : b.x1) + n.x * off : cl(P.p.x, b.x1 + 0.2, b.x2 - 0.2),
+    z = n.z ? (n.z > 0 ? b.z2 : b.z1) + n.z * off : cl(P.p.z, b.z1 + 0.2, b.z2 - 0.2);
+  if (Math.hypot(x - P.p.x, z - P.p.z) > 1.1) return false;
+  if (o.y - groundAt(x, z, o.y - 0.5) < HANG + 0.25 || !free(x, o.y - HANG, z, 1.75)) return false;
+  if (!free(x - n.x * (off + 0.2), o.y + 0.02, z - n.z * (off + 0.2), 0.3)) return false;
+  P.hg = { y: o.y, n, tx, tz, x, z, r: 0, fx: P.p.x, fy: P.p.y, fz: P.p.z };
+  P.wn = n;
+  P.dd = { x: -n.x, z: -n.z };
+  P.v.x = P.v.y = P.v.z = 0;
+  P.g = P.belly = P.crouch = P.inCov = false;
+  P.skip = P.over = P.leapT = null;
+  P.tuck = P.lrT = 0;
+  P.wj = 0;
+  P.flU = false;
+  if (!wpn().short) {
+    const w = P.w;
+    swap(0);
+    P.hgW = w;
+  }
+  go('hang');
+  fig('suspension', 0.15);
+  S.cloth();
+  S.land();
+  return true;
+}
+function drop(cd = 0.5) {
+  P.hgCd = cd;
+  P.coy = 0;
+  P.wrCd = 0.3;
+  setH(STAND);
+  go('move');
+}
 // temps avant de toucher le sol, en gardant cette trajectoire
 const airLeft = () => {
   const h = Math.min(40, P.p.y - groundAt(P.p.x + P.v.x * 0.3, P.p.z + P.v.z * 0.3, P.p.y + 0.1));
@@ -944,7 +990,13 @@ function player(dt, pd) {
   const sprint = K.ShiftLeft && wl && !M2;
   P.t += pd;
   P.wrCd -= pd;
+  P.hgCd = (P.hgCd || 0) - pd;
   P.style -= pd;
+  // de retour au sol, l'arme longue rangée pour s'accrocher revient en main
+  if (P.hgW && P.st !== 'hang' && P.g && P.st === 'move' && P.combat <= 0 && P.rel <= 0) {
+    if (P.w === 0) swap(P.hgW);
+    P.hgW = 0;
+  }
   P.combat -= dt;
   P.inv -= dt;
   P.hurtT += dt;
@@ -1019,11 +1071,13 @@ function player(dt, pd) {
   // plongeon : part toujours, le ralenti s'ajoute si l'adrénaline suffit
   if (
     dive &&
-    (['move', 'air', 'wallrun', 'slide', 'cover'].includes(P.st) || (P.st === 'flip' && P.t > P.fl.T * 0.45)) &&
+    (['move', 'air', 'wallrun', 'slide', 'cover', 'hang'].includes(P.st) || (P.st === 'flip' && P.t > P.fl.T * 0.45)) &&
     P.diveCd !== now
   ) {
     if (X.dive === 'view') dir = { x: f.x, z: f.z }; // réglage : plonger là où l'on regarde
-    const offWall = P.st === 'wallrun';
+    const hung = P.st === 'hang',
+      offWall = P.st === 'wallrun' || hung;
+    if (hung) P.hgCd = 0.4;
     if (offWall) {
       // depuis un mur : on pousse dessus, le plongeon s'en écarte toujours un peu
       const n = P.wn,
@@ -1059,7 +1113,7 @@ function player(dt, pd) {
       : P.g
         ? C.diveUp
         : offWall
-          ? Math.max(P.v.y, C.wallUp + cl(pitch, -0.6, 0.5) * 5)
+          ? Math.max(P.v.y, (hung ? C.diveUp * 1.2 : C.wallUp) + cl(pitch, -0.6, 0.5) * (hung ? 2 : 5))
           : Math.max(P.v.y, C.diveUp * 0.6);
     // couvert bas devant : l'arc s'élève juste assez pour passer par-dessus, même collé contre
     const o = lowAhead(P.p, dir, 3.2);
@@ -1138,7 +1192,11 @@ function player(dt, pd) {
       grav();
       if (P.over) {
         if (P.over.near) setHs(P.over.s * mix(0.25, 1, cl((P.t - 0.08) / 0.18, 0, 1))); // bascule par-dessus avant de prendre sa vitesse
-        if (inside(P.p, P.skip)) {
+        if (inside(P.p, P.skip) && hsp() < 1.5 && P.t > 0.3) {
+          // bloqué au-dessus de l'obstacle : il se pose dessus au lieu de planer
+          P.p.y = Math.max(P.p.y, P.skip.y2 + 0.02);
+          P.over = P.skip = null;
+        } else if (inside(P.p, P.skip)) {
           P.over.in = 1;
           if (P.v.y < 0 && P.p.y < P.skip.y2 + 0.06) {
             P.p.y = P.skip.y2 + 0.06;
@@ -1319,6 +1377,59 @@ function player(dt, pd) {
       }
       return;
     }
+    case 'hang': {
+      const H = P.hg,
+        n = H.n,
+        k = sm(P.t / 0.16),
+        into = -(f.x * n.x + f.z * n.z), // 1 : il regarde le rebord, -1 : il lui tourne le dos
+        up = M2 && into > -0.15 && free(H.x, H.y - HANG + PEEK, H.z, 1.75) ? 1 : 0;
+      setH(1.75);
+      H.r += (up - H.r) * (1 - Math.exp(-13 * pd));
+      // de côté le long de l'arête, tant qu'elle continue
+      const al = w.x * H.tx + w.z * H.tz,
+        s = Math.abs(al) > 0.35 ? Math.sign(al) * (H.r > 0.4 ? 0.9 : 1.8) : 0;
+      let go_ = 0;
+      if (s) {
+        const x = H.x + H.tx * s * pd,
+          z = H.z + H.tz * s * pd,
+          e = Math.sign(s) * 0.22,
+          hx = x + H.tx * e - n.x * (R + 0.2),
+          hz = z + H.tz * e - n.z * (R + 0.2);
+        if (Math.abs(groundAt(hx, hz, H.y + 0.05) - H.y) < 0.04 && free(hx, H.y + 0.02, hz, 0.25) && free(x, P.p.y, z, 1.75)) {
+          H.x = x;
+          H.z = z;
+          go_ = s;
+        }
+      }
+      P.p.x = mix(H.fx, H.x, k);
+      P.p.z = mix(H.fz, H.z, k);
+      P.p.y = mix(H.fy, H.y - HANG + PEEK * H.r, k);
+      P.v.x = H.tx * go_;
+      P.v.z = H.tz * go_;
+      P.v.y = 0;
+      P.g = false;
+      P.style = 0.2;
+      P.styleN = 'suspension';
+      if (P.t < 0.14) return;
+      if (jump && iz < 0) {
+        // saut en arrière, loin du mur
+        P.v.x = n.x * 5.6;
+        P.v.z = n.z * 5.6;
+        P.v.y = C.jump * 0.85;
+        S.cloth();
+        return drop(0.35);
+      }
+      if (jump) {
+        const o = ledge(P.p, { x: -n.x, z: -n.z }, 2.4, 0.45, true);
+        if (o) {
+          P.hgCd = 0.3;
+          return lift(o, { x: -n.x, z: -n.z });
+        }
+        feed('Pas la place de monter ici');
+      }
+      if (crouch) return drop();
+      return;
+    }
     case 'flip': {
       const L = P.fl,
         k = P.t / L.T,
@@ -1385,6 +1496,9 @@ function player(dt, pd) {
     case 'mantle': {
       const L = P.lift,
         k = Math.min(1, P.t / L.T);
+      L.aim ??= M2;
+      if (!M2) L.aim = false;
+      else if (!L.aim && k < 0.4 && L.rel > 1.1 && grab({ b: L.b, y: L.y1 - 0.02 })) return; // viser en pleine montée l'arrête au bord
       const k0 = L.fast ? 0.42 : 0.6;
       setH(L.fast ? 0.55 : 1.05);
       P.p.y = Math.max(P.p.y, mix(L.y0, L.y1, sm((k - 0.04) / (L.fast ? 0.5 : 0.64))));
@@ -1498,6 +1612,7 @@ function player(dt, pd) {
         K.ShiftLeft = q;
         return;
       }
+      if (top && jump && M2 && into > -0.35 && top.rel > 1.1 && grab(top)) return;
       if (top && ((jump && into > -0.35) || (into > 0.3 && P.topT > (into > 0.75 ? 0.06 : 0.2)))) {
         if (top.b.t !== 'stair' && wheel(top, n, { x: tx, z: tz }, w, wl)) return;
         P.canTop = false;
@@ -1558,6 +1673,7 @@ function player(dt, pd) {
   if (jump) {
     // en courant vers un muret, l'appui un peu en avance franchit au lieu de sauter dessus
     const b = ledge(P.p, dir, P.g ? 1.6 : 2.15) || (P.g && hs > 3 && ledge(P.p, dir, 1.35, 0.9));
+    if (b && M2 && !P.g && b.rel > 1.1 && grab(b)) return; // en visant, on reste suspendu au lieu de monter
     if (b) return lift(b, axis(dir, b.b));
     if (P.g || P.coy > 0) {
       P.v.y = C.jump;
@@ -1595,6 +1711,7 @@ function player(dt, pd) {
     const b = ledge(P.p, dir, 2.05),
       low = b && b.rel < 1.35 && (dir.x * dir.x > dir.z * dir.z ? b.b.x2 - b.b.x1 : b.b.z2 - b.b.z1) < 1.4;
     // de côté ou en arrière : on franchit ce qui est bas, on ne grimpe pas sans regarder
+    if (b && M2 && b.rel > 1.1 && grab(b)) return;
     if (b && b.rel > 0.6 && (iz > 0 || low)) return lift(b, axis(dir, b.b));
   }
   if (!P.g && P.wrCd <= 0 && wl && hs > 4.5 && P.v.y > -7 && P.v.y < 5.5) {
@@ -1652,8 +1769,10 @@ function player(dt, pd) {
     }
   }
   if (P.g && hs < 9 && !P.noCov) {
-    const q = coverAt(P.p, P.inCov ? 0.55 : P.stick > 0 ? 0.6 : 0.42);
-    if (q) {
+    const q = coverAt(P.p, P.inCov ? 0.55 : P.stick > 0 ? 0.6 : 0.42),
+      e = q && coverInfo(P.p, q);
+    if (q && Math.min(e.hi, e.lo) > -0.08) {
+      // au-delà de l'angle, il n'y a plus de mur où s'adosser
       const wn = w.x * q.n.x + w.z * q.n.z;
       P.pushT = wl && wn < -0.6 ? (P.pushT || 0) + dt : 0;
       P.awayT = wl && wn > 0.45 ? (P.awayT || 0) + dt : 0;
@@ -1762,6 +1881,20 @@ function player(dt, pd) {
     air = !P.g;
   grav();
   move(P, pd);
+  if (!air && !P.g && P.crouch && P.hgCd <= 0) {
+    // accroupi, franchir le bord d'un toit : on se laisse pendre au lieu de tomber
+    for (const [x, z] of [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ]) {
+      if (x * P.v.x + z * P.v.z > -0.3) continue; // le bord est derrière soi
+      const q = { x: P.p.x, y: P.p.y - 1.7, z: P.p.z },
+        o = ledge(q, { x, z }, 2.3, 0.35, true);
+      if (o && Math.abs(o.y - P.p.y) < 0.3 && grab(o)) return;
+    }
+  }
   if (air && P.g) {
     const k = cl(-vy / 14, 0, 1),
       tk = P.tuck;
@@ -1856,6 +1989,8 @@ const shots = [];
 const wpn = () => WEAPONS[P.w];
 function swap(i) {
   if (i === P.w) return;
+  if (P.st === 'hang' && !WEAPONS[i].short) return feed('Suspendu : pistolet seulement');
+  P.hgW = 0;
   // changer d'arme ne fait pas sauter le temps de chambrage : il reprend au retour
   P.wait[P.w] = P.chT ? Math.max(0, P.cd) : 0;
   const T = drawTime(WEAPONS[i], wpn(), WEAPONS[P.lw]);
@@ -1871,6 +2006,7 @@ function swap(i) {
 function reload() {
   const w = wpn();
   if (w.single || P.rel > 0 || P.ammo[P.w] >= w.mag) return;
+  if (P.st === 'hang') return feed('Suspendu : impossible de recharger');
   P.rel = 1;
   S.reload();
 }
@@ -1913,13 +2049,15 @@ function trace(o, d, max, from) {
         const h = raySpheres(b.sph, o, d, t);
         if (h) res = { t: (t = h.t), who: b, part: h.part };
       }
-  if (glass && d.x) {
-    const a = (glass.x - o.x) / d.x;
-    if (a > 0 && a < t) {
-      const y = o.y + d.y * a,
-        z = o.z + d.z * a;
-      if (y > glass.y1 && y < glass.y2 && z > glass.z1 && z < glass.z2) res.glass = true;
-    }
+  for (const q of panes) {
+    if (!q.on) continue;
+    const k = q.ax,
+      a = (q.at - o[k]) / (d[k] || 1e-9);
+    if (a <= 0 || a >= t) continue;
+    const y = o.y + d.y * a,
+      c = k === 'x' ? 'z' : 'x',
+      u = o[c] + d[c] * a;
+    if (y > q.y1 && y < q.y2 && u > q[c + '1'] && u < q[c + '2']) (res.glass ||= []).push(q);
   }
   return res;
 }
@@ -1930,8 +2068,9 @@ function melee(dt) {
   P.melT += dt / MEL;
   if (P.melT < 0.26 || P.melT > 0.5) return;
   const f = fwd(yaw),
-    o = V(P.p.x, P.p.y + P.h * 0.72, P.p.z),
-    cosA = Math.cos((C.meleeAngle * Math.PI) / 180);
+    o = V(P.p.x, P.p.y + P.h * 0.72, P.p.z);
+  for (const q of trace(o, f, R + C.meleeReach, P).glass || []) breakGlass(q, f[q.ax], true);
+  const cosA = Math.cos((C.meleeAngle * Math.PI) / 180);
   for (const b of bots) {
     if (!b.alive || pal(b) || melHit.has(b)) continue;
     let best = null,
@@ -1955,8 +2094,9 @@ function melee(dt) {
     (b.net ? hitNet : hitBot)(b, s, best[2] === 'head' ? 'head' : 'body', best[0].clone());
   }
 }
-let pSph = [],
-  glass = null;
+let pSph = [];
+// vitres du terrain : elles ne gênent ni la balle ni le corps, mais cassent avec fracas
+const panes = [];
 // À couvert, la balle ne part qu'une fois l'arme réellement sortie
 const armed = () => {
   const c = pm.cv;
@@ -2011,6 +2151,7 @@ function fire() {
   if (still) sp = 0.0025;
   if (w.scope && scoped && P.scT < 0.3) sp = Math.min(sp, 0.0015); // quick scope : juste à l'ouverture, même en mouvement ou en l'air
   if (P.blind) sp = Math.max(sp, w.hip) + 0.045;
+  if (P.st === 'hang') sp += 0.008; // une seule main
   if (P.shakeT > 0) sp += 0.022;
   P.flow = 0;
   if (P.heavy > 0) sp += 0.03;
@@ -2057,7 +2198,7 @@ function bullets(dt, mine) {
       L = s.v * q;
     s.life -= q;
     const h = trace(s.p, s.d, L, s.from);
-    if (h.glass) breakGlass();
+    for (const q of h.glass || []) breakGlass(q, s.d.x * (q.ax === 'x') + s.d.z * (q.ax === 'z'), s.from === P);
     const real = h.t < L - 1e-6 || h.who || h.tgt || h.prop;
     s.p.addScaledVector(s.d, h.t);
     s.gone += h.t;
@@ -2104,7 +2245,10 @@ function hurt(d, by, dir, part) {
     hurtDir = Math.atan2(-dir.x, -dir.z) + Math.PI;
     hurtDT = 1;
   }
-  if (P.hp > 0) return;
+  if (P.hp > 0) {
+    if (P.st === 'hang' && dir) drop(0.7); // touché, il lâche prise
+    return;
+  }
   P.hp = 0;
   STASH.drop();
   P.st = 'dead';
@@ -2411,24 +2555,49 @@ function course(dt) {
   } else if (ghost) ghost.root.visible = false;
 }
 const medal = (t) => (t < 21 ? 'Or' : t < 28 ? 'Argent' : t < 38 ? 'Bronze' : 'À retenter');
-const gMesh = new THREE.Mesh(
-  new THREE.BoxGeometry(0.04, 1.8, 6),
-  new THREE.MeshStandardMaterial({ color: '#bff3ff', transparent: true, opacity: 0.28, roughness: 0.05, metalness: 0.2 }),
-);
-gMesh.position.set(-22.2, 6.4, -21);
-base.add(gMesh);
-function mkGlass() {
-  glass = { x: -22.2, y1: 5.5, y2: 7.3, z1: -24, z2: -18 };
-  gMesh.visible = true;
+const paneM = new THREE.MeshStandardMaterial({ color: '#c4f3ff', emissive: '#7fd8ff', emissiveIntensity: 0.12, transparent: true, opacity: 0.42, roughness: 0.04, metalness: 0.3, depthWrite: false }), // prettier-ignore
+  paneG = new THREE.BoxGeometry(1, 1, 1),
+  COURSE_GLASS = [{ x1: -22.22, x2: -22.18, y1: 5.5, y2: 7.3, z1: -24, z2: -18 }];
+function setPanes(L) {
+  for (const q of panes) scene.remove(q.m);
+  panes.length = 0;
+  for (const b of L) {
+    const ax = b.x2 - b.x1 < b.z2 - b.z1 ? 'x' : 'z',
+      m = new THREE.Mesh(paneG, paneM);
+    m.scale.set(b.x2 - b.x1, b.y2 - b.y1, b.z2 - b.z1);
+    m.position.set((b.x1 + b.x2) / 2, (b.y1 + b.y2) / 2, (b.z1 + b.z2) / 2);
+    scene.add(m);
+    panes.push({ ...b, ax, at: ax === 'x' ? m.position.x : m.position.z, on: true, m });
+  }
 }
-mkGlass();
-function breakGlass() {
-  if (!glass) return;
-  Fx.glass(glass);
-  S.glass();
-  glass = null;
-  gMesh.visible = false;
-  shake = Math.max(shake, 0.25);
+// nouvelle manche, nouveau départ : toutes les vitres sont remises
+function mkGlass() {
+  for (const q of panes) q.on = q.m.visible = true;
+}
+setPanes(COURSE_GLASS);
+function breakGlass(q, way = 1, mine = false) {
+  if (!q.on) return;
+  q.on = q.m.visible = false;
+  Fx.glass(q, Math.sign(way) || 1);
+  const p = q.m.position,
+    d = Math.hypot(p.x - P.p.x, p.z - P.p.z);
+  if (mine) S.glass();
+  else if (d < 45) heard(p, () => S.glass());
+  if (d < 4) shake = Math.max(shake, 0.25);
+}
+// un corps qui traverse : le mien, ou celui d'un autre joueur
+function crashGlass(o, h, mine) {
+  for (const q of panes)
+    if (
+      q.on &&
+      o.p.x + R * 0.8 > q.x1 &&
+      o.p.x - R * 0.8 < q.x2 &&
+      o.p.z + R * 0.8 > q.z1 &&
+      o.p.z - R * 0.8 < q.z2 &&
+      o.p.y + h > q.y1 &&
+      o.p.y < q.y2
+    )
+      breakGlass(q, o.v[q.ax], mine);
 }
 
 // ---------- bots ----------
@@ -3107,10 +3276,15 @@ function camera(dt) {
   const open = scoped && !was;
   if (open) camSh = sd;
   camSh += (sd - camSh) * (1 - Math.exp(-sk * dt));
-  const dk = scoped
+  let dk = scoped
     ? 0.12
     : mix(lowS ? 3.9 : I ? (I.low ? 3.2 : 3.2) : 3.1, lowS ? 2.5 : 1.45, aimAmt) +
       (F === P && K.ShiftLeft && hsp() > 7 ? 0.45 : 0);
+  if (st === 'hang') {
+    // dos au mur : la caméra se rapproche, pour ne pas voir la rue à travers le toit
+    const o = cl(-Math.sin(yaw) * P.wn.x - Math.cos(yaw) * P.wn.z, 0, 1);
+    dk = mix(dk, 0.9, o);
+  }
   if (open) camD = dk;
   camD += (dk - camD) * (1 - Math.exp(-(aim ? 16 : 6) * dt));
   const eye =
@@ -3126,7 +3300,9 @@ function camera(dt) {
             : aim
               ? 1.44
               : 1.52
-          : Math.max(1.12, F.h - 0.16);
+          : st === 'hang'
+            ? HANG + 0.4 - PEEK * P.hg.r * 0.8 // au-dessus de l'arête : on voit le toit avant de se montrer
+            : Math.max(1.12, F.h - 0.16);
   if (open) camH = eye;
   camH += (eye - camH) * (1 - Math.exp(-9 * dt));
   camP.x = F.p.x;
@@ -3224,7 +3400,10 @@ const SWIFT = new Set(['dive', 'wallrun', 'vault', 'slide', 'wheel', 'flip']);
 const spinning = () => !!P.lift?.spin && (P.st === 'vault' || P.leapT != null) && leapU(P.leapT ?? P.t) < 0.85;
 let myTrail = null;
 const BOLT = 0.8; // durée du geste de verrou
+// main qui tient l'arête : à gauche du corps, vu de dos
+const hold = (H) => ({ x: H.x - H.n.x * (R + 0.09) - H.n.z * 0.17, y: H.y, z: H.z - H.n.z * (R + 0.09) + H.n.x * 0.17 });
 function pose(pd) {
+  if (TEST && window.__NOPOSE) return; // bancs d'essai : la physique seule
   let mode = P.st;
   if (mode === 'move') mode = !P.g && P.coy < 0.02 ? 'air' : P.cover ? 'cover' : 'ground';
   // après le muret, le geste se prolonge en l'air jusqu'à la réception
@@ -3251,7 +3430,7 @@ function pose(pd) {
     combat,
     crouch: cl((STAND - P.h) / (STAND - LOW), 0, 1) * 0.9,
     dd: P.dd,
-    n: wr || P.st === 'wheel' ? P.wn : null,
+    n: wr || P.st === 'wheel' || P.st === 'hang' ? P.wn : null,
     side: wr ? (P.wn.x * -P.dd.z + P.wn.z * P.dd.x > 0 ? -1 : 1) : P.side,
     prog:
       P.lift && ['vault', 'mantle'].includes(mode)
@@ -3269,7 +3448,7 @@ function pose(pd) {
                 : mode === 'getup'
                   ? P.t / (P.upT || C.getup)
                   : 0,
-    plant: P.lift?.plant,
+    plant: P.st === 'hang' ? hold(P.hg) : P.lift?.plant,
     rel: P.lift?.rel,
     fast: !!P.lift?.fast && (mode === 'vault' || mode === 'mantle'),
     spin: mode === 'vault' && !!P.lift?.spin,
@@ -3289,6 +3468,26 @@ function pose(pd) {
     pm.foot = 0;
     if (P.g || wr) S.step(hsp() > 7 ? 0.3 : 0.14);
   }
+}
+/* Sécurité : une figure qui n'avance plus et ne finit pas rend la main. Elle ne devrait jamais servir ;
+   aucune figure normale ne reste deux secondes et demie au même endroit. */
+const guard = { x: 0, y: 0, z: 0, t: 0 };
+function unstick(dt) {
+  const free_ = ['move', 'land', 'hang', 'dead'].includes(P.st) && (P.g || P.st !== 'move');
+  if (free_ || Math.hypot(P.p.x - guard.x, P.p.y - guard.y, P.p.z - guard.z) > 0.25) {
+    Object.assign(guard, { x: P.p.x, y: P.p.y, z: P.p.z, t: 0 });
+    return;
+  }
+  if ((guard.t += dt) < 2.5) return;
+  guard.t = 0;
+  if (TEST) (window.__unstick ||= []).push([P.st, P.p.x, P.p.y, P.p.z].join(' '));
+  P.over = P.skip = P.leapT = P.lift = P.slideTo = null;
+  P.belly = false;
+  P.h = 0.55;
+  setH(1.8);
+  for (let y = 0; y < 2.4 && !free(P.p.x, P.p.y, P.p.z, 0.9); y += 0.2) P.p.y += 0.2;
+  P.v.y = 0;
+  go('move');
 }
 export function tick(dt) {
   now += dt;
@@ -3311,12 +3510,13 @@ export function tick(dt) {
   }
   if (P.st === 'dead') {
     P.t += dt;
-    if (map) {
+    if (map && !visit) {
       if (NET.mayRespawn(P.t)) netSpawn();
     } else if (P.t > 2.4) respawn();
   } else {
     player(dt, pd);
-    if (glass && P.p.x + R > -22.4 && P.p.x - R < -22 && P.p.y > 5 && P.p.z < -18 && P.p.z > -24) breakGlass();
+    unstick(dt);
+    if (panes.length) crashGlass(P, P.h, true);
     const w = wpn();
     if (P.rel > 0) {
       P.rel -= (dt / w.reload) * (P.caught ? C.slow : 1);
@@ -3344,6 +3544,7 @@ export function tick(dt) {
       !(P.st === 'roll' && P.t < ROLL * ROLLF) &&
       !(P.st === 'wheel' && P.t < P.lift.T * 0.66) &&
       !(P.st === 'flip' && P.t < P.fl.T * 0.75) &&
+      !(P.st === 'hang' && P.t < 0.2) &&
       !spinning();
     // Quick scope : un clic donné pendant que la lunette s'ouvre part dès qu'elle est ouverte, pas au jugé
     let shoot = (w.auto ? M0 : M0p) && can;
@@ -3367,7 +3568,9 @@ export function tick(dt) {
     if (!(P.qs > 0)) P.qsA = M2;
     P.scT = scoped ? (P.scT || 0) + dt : 0;
     if (shoot) fire();
-    if (map) {
+    if (visit) {
+      if (P.p.y < -5) visitSpot();
+    } else if (map) {
       if (P.p.y < -5) tp(NET.spawnAt());
     } else if (P.p.y < -5) tp([0, 0, 5, 0]);
   }
@@ -3380,6 +3583,7 @@ export function tick(dt) {
       b.boltT += b.pdt;
       if (b.s && WEAPONS[b.wi]?.bolt) b.s.bolt = b.boltT / BOLT;
       b.melT += b.pdt / MEL;
+      if (b.alive && b.s && panes.length) crashGlass(b, b.h || 1.8, false);
       if (b.s) b.s.mel = b.melT;
       glint(b);
     } else bot(b, dt);
@@ -3624,27 +3828,29 @@ function hud(dt) {
               ? 'Réception lourde'
               : !P.g && P.st === 'move' && P.v.y < -8.5
                 ? X.key('KeyV') + ' juste avant le sol : roulade'
-                : P.canFlip && P.st === 'move'
-                  ? X.key('KeyE') + ' : salto mural'
-                  : P.st === 'wallrun' && P.canTop
-                    ? X.key('KeyE') + ' : passer par-dessus · ' + X.key('KeyC') + ' : monter à plat ventre'
-                    : P.st === 'land'
-                      ? P.belly
-                        ? 'À plat ventre · ' + X.key('KeyV') + ' : roulade · avance pour te relever'
-                        : 'Au sol · roule de côté ou relâche ' + X.key('Space')
-                      : P.blind
-                        ? 'Tir à l’aveugle'
-                        : P.cover
-                          ? P.cover.low
-                            ? M2
-                              ? P.lean
-                                ? 'Sortie de côté'
-                                : 'Au-dessus du couvert'
-                              : 'À couvert'
-                            : 'Mur haut'
-                          : P.crouch
-                            ? 'Accroupi'
-                            : '';
+                : P.st === 'hang'
+                  ? X.key('KeyE') + ' : monter · ' + X.key('KeyC') + ' : lâcher'
+                  : P.canFlip && P.st === 'move'
+                    ? X.key('KeyE') + ' : salto mural'
+                    : P.st === 'wallrun' && P.canTop
+                      ? X.key('KeyE') + ' : passer par-dessus · ' + X.key('KeyC') + ' : monter à plat ventre'
+                      : P.st === 'land'
+                        ? P.belly
+                          ? 'À plat ventre · ' + X.key('KeyV') + ' : roulade · avance pour te relever'
+                          : 'Au sol · roule de côté ou relâche ' + X.key('Space')
+                        : P.blind
+                          ? 'Tir à l’aveugle'
+                          : P.cover
+                            ? P.cover.low
+                              ? M2
+                                ? P.lean
+                                  ? 'Sortie de côté'
+                                  : 'Au-dessus du couvert'
+                                : 'À couvert'
+                              : 'Mur haut'
+                            : P.crouch
+                              ? 'Accroupi'
+                              : '';
   put('#state', st);
   $('#state').className = P.caught ? 'bad' : P.bt > 0 ? 'bt' : '';
   const L = seq,
@@ -3779,8 +3985,8 @@ function world(m) {
   for (const q of targets) q.want = 1;
   zone = null;
   $('#res').classList.remove('v');
-  if (m) glass = null;
-  else resetRun();
+  setPanes(m ? m.glass : COURSE_GLASS);
+  if (!m) resetRun();
 }
 // reflet de lunette : qui te vise au fusil à verrou se trahit
 const glintM = new THREE.SpriteMaterial({ blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false, color: '#dff4ff' }); // prettier-ignore
@@ -3849,6 +4055,7 @@ const NET = createNet({
   snap: () => lastS,
   body: () => pm.yaw ?? yaw,
   respawn: netSpawn,
+  mkGlass,
   ui: () => LOB?.refresh(),
   key: (c) => X.key(c),
   skin: () => X.skin,
@@ -4272,6 +4479,10 @@ if (TEST)
       drill,
       targets,
       setArena,
+      panes,
+      trace,
+      shots,
+      swap,
       setGal,
       startDrill,
       cam,

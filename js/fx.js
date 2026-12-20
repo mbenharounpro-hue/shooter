@@ -117,11 +117,19 @@ export const shell = (p, right) =>
     { x: right.x * 1.8 + r(0.4), y: 1.9 + Math.random(), z: right.z * 1.8 + r(0.4) },
     { c: '#d9a441', s: 0.028, l: 1.6, g: 12, sy: 2.2, bounce: true },
   );
-export const glass = (b) => {
-  for (let i = 0; i < 90; i++)
+export const glass = (b, way = 1) => {
+  const thin = b.x2 - b.x1 < b.z2 - b.z1,
+    n = Math.min(90, 30 + (b.y2 - b.y1) * (thin ? b.z2 - b.z1 : b.x2 - b.x1) * 12);
+  for (let i = 0; i < n; i++) {
+    const a = (2 + Math.random() * 5) * way,
+      c = r(1.6);
     emit(
-      { x: b.x, y: b.y1 + Math.random() * (b.y2 - b.y1), z: b.z1 + Math.random() * (b.z2 - b.z1) },
-      { x: 2 + Math.random() * 5, y: r(1.5), z: r(1.6) },
+      {
+        x: b.x1 + Math.random() * (b.x2 - b.x1),
+        y: b.y1 + Math.random() * (b.y2 - b.y1),
+        z: b.z1 + Math.random() * (b.z2 - b.z1),
+      },
+      { x: thin ? a : c, y: r(1.5), z: thin ? c : a },
       {
         c: Math.random() < 0.5 ? '#d9fbff' : '#9fdbe6',
         s: 0.04 + Math.random() * 0.09,
@@ -131,6 +139,7 @@ export const glass = (b) => {
         bounce: true,
       },
     );
+  }
 };
 export function decal(p, n) {
   H.position.set(p.x + n[0] * 0.006, p.y + n[1] * 0.006, p.z + n[2] * 0.006);
