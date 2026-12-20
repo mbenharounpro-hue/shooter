@@ -311,6 +311,18 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, onOpt, onReset,
           ],
         ],
         [
+          'Figures',
+          [
+            ['+KeyS KeyE', 'Face à un mur : salto arrière en s’appuyant dessus'],
+            ['+KeyW Space', 'Droit dans un mur : rebond plongé, en arrière et en hauteur'],
+            ['KeyV', 'Haut en l’air : salto dans la direction tenue. Trop près du sol, la réception est ratée'],
+            ['KeyE', 'Pendant un franchissement : impulsion, de quoi attraper un toit'],
+            ['KeyC', 'Pendant un franchissement : vault 360'],
+            ['KeyX', 'En l’air : coup de pied sauté, aussi mortel que la crosse. Dans le vide, on retombe mal'],
+            ['Space', 'Dans la deuxième moitié d’un salto : enchaîner en shootdodge'],
+          ],
+        ],
+        [
           'À couvert',
           [
             ['KeyZ', X.autoCover ? 'Se coller au mur ; avancer contre lui suffit aussi' : 'Se coller au mur'],

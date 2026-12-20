@@ -317,7 +317,7 @@ export function poseMan(m, s, dt) {
   m.om = ['ground', 'slide', 'vault'].includes(mode) && sp > 1 && !s.cover && Math.abs(rv) > (m.om ? 0.7 : 0.95);
   const omni = m.om && !s.combat;
   const face = omni || (mode === 'vault' && m.om); // franchissement de côté ou en arrière : face à la cible, même en visant
-  if (face) want = s.aimYaw;
+  if (face || mode === 'flip') want = s.aimYaw;
   if (['dive', 'land', 'lroll', 'roll', 'slide', 'vault', 'mantle', 'wheel', 'getup'].includes(mode) && s.dd && !face)
     want = yawOf(V(s.dd.x, 0, s.dd.z));
   // roulade : de côté et en arrière, ou dès qu'on vise, le corps reste face à l'avant, comme en course
@@ -1281,6 +1281,33 @@ export function poseMan(m, s, dt) {
       lp = V(s.plant.x - p.x, s.plant.y - p.y + 0.045, s.plant.z - p.z).addScaledVector(r, -0.3);
       lpk = sm((u - 0.06) / 0.2) * (1 - sm((u - 0.56) / 0.18)); // la main arrive et repart en douceur
     }
+  } else if (mode === 'flip') {
+    /* Salto : appel corps tendu, genoux ramenés à la poitrine, puis les jambes s'ouvrent pour chercher le sol.
+       Le buste reste face à la cible : reculer donne un salto arrière, aller de côté un salto latéral. */
+    const D = fwd(m.yaw),
+      r = rgt(m.yaw),
+      to = V(s.dd.x, 0, s.dd.z).normalize(),
+      u = cl(s.prog, 0, 1),
+      q = new THREE.Quaternion().setFromAxisAngle(V(-to.z, 0, to.x), -2 * Math.PI * mix(u, sm(u), 0.4)),
+      tk = sm(u / 0.26) * (1 - sm((u - 0.66) / 0.3)),
+      c = V(0, 0.98, 0),
+      on = (x, y, z) => r.clone().multiplyScalar(x).addScaledVector(UP, y).addScaledVector(D, z).applyQuaternion(q),
+      foot = (x, z) => [
+        on(x, mix(-0.9, -0.36, tk), mix(z, 0.22 + z * 0.3, tk)).add(c),
+        on(0, mix(-0.5, -0.75, tk), 1),
+        on(0, 1, mix(0.5, 0.75, tk)),
+      ];
+    rate = 32;
+    pel = on(0, -0.06, -0.04 * tk).add(c);
+    pelUp = on(0, 1, mix(0.04, -0.12, tk));
+    chU = on(0, 1, mix(0.1, 0.72, tk));
+    hipF = on(0, 0, 1);
+    chF = hipF.clone();
+    ftL = foot(-0.11, -0.12);
+    ftR = foot(0.12, 0.1);
+    kL = on(-0.15, 0.5, 1);
+    kR = on(0.15, 0.5, 1);
+    look = on(0, -0.1, 1).lerp(aim, sm((u - 0.7) / 0.3));
   } else if (mode === 'wheel') {
     /* Roue par-dessus l'arête : la tête plonge côté mur, les jambes ouvertes passent au-dessus l'une après l'autre.
        0 à 0,2 appel · 0,2 à 0,5 appui sur la main · 0,5 à 1 les pieds redescendent, tête, buste puis regard vers la sortie. */
@@ -1496,7 +1523,7 @@ export function poseMan(m, s, dt) {
   T.v.kL = kL.clone().normalize();
   T.v.kR = kR.clone().normalize();
   T.q.hd = qUF(
-    UP.clone().lerp(chU, mode === 'land' ? 0.4 : ['dive', 'lroll', 'roll', 'wheel'].includes(mode) ? 0.8 : 0.25),
+    UP.clone().lerp(chU, mode === 'land' ? 0.4 : ['dive', 'lroll', 'roll', 'wheel', 'flip'].includes(mode) ? 0.8 : 0.25),
     look,
   );
 
@@ -1530,7 +1557,7 @@ export function poseMan(m, s, dt) {
   }
   const busy = gp !== null;
   if (!busy) {
-    if (mode === 'wheel') {
+    if (mode === 'wheel' || mode === 'flip') {
       // l'arme reste contre le buste et tourne avec lui
       gp = at(0.17, 0.1, -0.3);
       gd = V(-0.12, 0.12, -1).applyQuaternion(Q).normalize();
@@ -1687,8 +1714,30 @@ export function poseMan(m, s, dt) {
       two = u < 0.72 ? 0 : 1;
     }
   }
+  /* Coup de pied sauté : genou armé, puis la jambe part tendue vers la cible, buste en arrière. Le geste est choisi au départ. */
+  const hitting = s.mel > 0 && s.mel < 1;
+  if (!hitting) m.kick = 0;
+  else if (!m.kick) m.kick = mode === 'air' || mode === 'vault' ? 1 : -1;
+  if (hitting && m.kick > 0) {
+    const u = s.mel,
+      a = sm(u / 0.14) * (1 - sm((u - 0.62) / 0.38)),
+      b = sm((u - 0.12) / 0.14) * (1 - sm((u - 0.52) / 0.3)),
+      H = V(aim.x, 0, aim.z).normalize(),
+      R2 = V(-H.z, 0, H.x),
+      at2 = (x, y, z) => pel.clone().addScaledVector(R2, x).addScaledVector(UP, y).addScaledVector(H, z);
+    rate = 34;
+    T.v.fR = T.v.fR
+      .clone()
+      .lerp(at2(0.08, -0.14, 0.2), a)
+      .lerp(at2(0.05, 0.1, 0.84), b);
+    T.v.fL = T.v.fL.clone().lerp(at2(-0.12, -0.42, -0.06), a);
+    T.v.kR = UP.clone().addScaledVector(H, 0.7).normalize();
+    T.q.fR = T.q.fR.clone().slerp(qUF(H.clone().negate(), UP), a);
+    T.q.hip = qUF(UP.clone().addScaledVector(H, -0.45 * a), H);
+    T.q.ch = qUF(UP.clone().addScaledVector(H, -0.38 * a), H.clone().addScaledVector(R2, -0.3 * a));
+  }
   // coup de crosse : armé en arrière, l'épaule droite part, la crosse passe devant
-  if (s.mel > 0 && s.mel < 1 && !busy && gp) {
+  if (hitting && m.kick < 0 && !busy && gp) {
     const u = s.mel,
       a = sm(u / 0.2) * (1 - sm((u - 0.22) / 0.16)),
       b = sm((u - 0.22) / 0.16) * (1 - sm((u - 0.55) / 0.45));
@@ -1716,7 +1765,13 @@ export function poseMan(m, s, dt) {
     down = ['dive', 'land', 'lroll'].includes(mode);
   m.tucked = mix(
     m.tucked || 0,
-    lg && (s.reload > 0 || ['mantle', 'wheel', 'lroll', 'roll'].includes(mode) || (mode === 'vault' && !s.fast && !m.om)) ? 1 : 0,
+    lg &&
+      (s.reload > 0 ||
+        ['mantle', 'wheel', 'lroll', 'roll', 'flip'].includes(mode) ||
+        s.spin ||
+        (mode === 'vault' && !s.fast && !m.om))
+      ? 1
+      : 0,
     1 - Math.exp(-16 * dt),
   );
   if (lg && !(s.reload > 0)) {
@@ -1752,6 +1807,18 @@ export function poseMan(m, s, dt) {
   }
   settle(m, T, dt, rate);
   m.key = T.key = T.key.split('#')[0];
+
+  /* Vault 360 : tout le corps pivote sur lui-même une fois la main posée. Le tour se termine même si l'élan est coupé. */
+  if (s.spin && m.sp0 == null) m.sp0 = Math.max(0.3, Math.min(0.7, s.prog));
+  let turn = 0;
+  if (m.sp0 != null) {
+    m.spin = Math.max(m.spin || 0, s.spin ? sm((s.prog - m.sp0) / (0.94 - m.sp0)) : Math.min(1, (m.spin || 0) + dt * 5));
+    turn = m.spin * 2 * Math.PI * (s.side || 1);
+    if (m.spin >= 1) turn = 0;
+    if (!s.spin && m.spin >= 1) m.sp0 = m.spin = null;
+  }
+  m.root.quaternion.setFromAxisAngle(UP, turn);
+  m.root.position.copy(p).sub(p.clone().applyQuaternion(m.root.quaternion));
 
   // --- pose finale
   const O = m.out,
