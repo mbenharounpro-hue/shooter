@@ -217,8 +217,14 @@ const Grade = {
   vertexShader: 'varying vec2 u;void main(){u=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
   fragmentShader: `uniform sampler2D tDiffuse;uniform float bt,ca,hurt;varying vec2 u;void main(){vec2 d=u-.5;float r=dot(d,d);vec2 o=d*r*(bt*.028+hurt*.02);vec3 c=vec3(texture2D(tDiffuse,u+o).r,texture2D(tDiffuse,u).g,texture2D(tDiffuse,u-o).b);float l=dot(c,vec3(.3,.59,.11));vec3 w=mix(c,vec3(l)*vec3(.8,.98,1.12),bt*.55);w=mix(w,w*vec3(.9,1.04,1.14)+w*w*.08,bt);w=mix(w,vec3(l)*vec3(.95,.8,1.2),ca*.7);w*=1.-r*(.22+bt*.7+ca*.9);w=mix(w,vec3(.62,.05,.03)*(.35+l),hurt*smoothstep(.1,.5,r));gl_FragColor=vec4(w,1.);}`,
 };
-export function makeComposer(rd, scene, cam, w, h) {
-  const rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: 4 }),
+/* Un reflet du soleil sur une surface lisse peut sortir mille fois trop lumineux : avec le halo, un seul pixel clignote
+   sur tout l'écran. On plafonne donc la lumière de chaque matière, et on écarte les valeurs invalides. */
+THREE.ShaderChunk.opaque_fragment = THREE.ShaderChunk.opaque_fragment.replace(
+  'gl_FragColor = vec4( outgoingLight, diffuseColor.a );',
+  'gl_FragColor = vec4( min( max( outgoingLight, vec3( 0. ) ), vec3( 2.6 ) ), diffuseColor.a );',
+);
+export function makeComposer(rd, scene, cam, w, h, samples = 4) {
+  const rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples }),
     c = new EffectComposer(rd, rt);
   c.addPass(new RenderPass(scene, cam));
   const b = new UnrealBloomPass(new THREE.Vector2(w / 2, h / 2), 0.3, 0.5, 1.5);

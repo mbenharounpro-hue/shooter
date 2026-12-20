@@ -48,7 +48,7 @@ import { createLobby } from './lobby.js';
 import { createPrefs, sensRow, SKINS } from './prefs.js';
 import { createStash } from './stash.js';
 import { makeGun } from './guns.js';
-import { showHit, warm } from './body.js';
+import { showHit, warm, lod } from './body.js';
 const $ = (s) => document.querySelector(s),
   S = A.S,
   rnd = (a = 1, b = 0) => b + Math.random() * (a - b),
@@ -119,14 +119,14 @@ let comp,
 function resize() {
   const w = innerWidth,
     h = innerHeight,
-    pr = Math.min(devicePixelRatio, quality === 2 ? 1.5 : 1);
+    pr = Math.min(devicePixelRatio, quality === 2 ? 1.5 : 1) * (quality ? 1 : 0.85);
   rd.setPixelRatio(pr);
   rd.setSize(w, h, false);
   cam.aspect = w / h;
   cam.updateProjectionMatrix();
   comp?.dispose?.();
-  comp = quality > 0 ? Fx.makeComposer(rd, scene, cam, w * pr, h * pr) : null;
-  if (comp) comp.bloom.enabled = quality === 2;
+  comp = Fx.makeComposer(rd, scene, cam, w * pr, h * pr, quality ? 4 : 2); // bords lissés à toutes les qualités
+  comp.bloom.enabled = quality === 2;
 }
 const setQ = (q, auto) => {
   quality = q;
@@ -2929,9 +2929,10 @@ function camera(dt) {
   if (open) cam.fov = fov;
   cam.fov += (fov - cam.fov) * (1 - Math.exp(-(scoped ? 45 : 10) * dt));
   cam.updateProjectionMatrix();
-  pm.root.visible = !P.out && !scoped && (F !== P || cam.userData.k * dist > 0.55 || !!top);
+  pm.root.visible = !P.out && !scoped && (F !== P || cam.userData.k * dist > (pm.root.visible ? 0.5 : 0.62) || !!top);
   cam.updateMatrixWorld();
-  sun.target.position.set(Math.round(F.p.x / 2) * 2 + d.x * 8, 0, Math.round(F.p.z / 2) * 2 + d.z * 8);
+  // le cadre des ombres avance par pas fixes : leurs bords ne fourmillent pas quand la caméra tourne
+  sun.target.position.set(Math.round((F.p.x + d.x * 8) / 4) * 4, 0, Math.round((F.p.z + d.z * 8) / 4) * 4);
   sun.position.copy(sun.target.position).addScaledVector(SUN, 60);
 }
 const wsg = () => (P.wn ? Math.sign(P.wn.x * Math.cos(yaw) - P.wn.z * Math.sin(yaw)) : 0);
@@ -3100,6 +3101,7 @@ export function tick(dt) {
   for (const b of bots)
     if (b.alive && b.s) {
       poseMan(b.m, b.s, b.pdt);
+      lod(b.m, (Math.hypot(b.p.x - cam.position.x, b.p.z - cam.position.z) * cam.fov) / 70); // la lunette rapproche
       if (b.net && b.m.foot) {
         b.m.foot = 0;
         const d = Math.hypot(b.p.x - P.p.x, b.p.z - P.p.z),

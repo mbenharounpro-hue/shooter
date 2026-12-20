@@ -88,10 +88,10 @@ const ring = (n, y0, y1, rx, rz, r) =>
     };
     return [n, q(i), q(i + 1), r, r];
   });
-function parts(o, g) {
+function parts(o, g, lo = 1) {
   const P = [],
     puff = o === 1,
-    add = (id, h, k, L, f, gr, side = '') => P.push({ id, h, k, L, f, gr, side });
+    add = (id, h, k, L, f, gr, side = '') => P.push({ id, h: side === 'gear' ? h : h * lo, k, L, f, gr, side });
   // --- corps
   add(1, 0.0125, 0.03, [['head', [0, 0.121, 0.002], [0, 0.131, 0.002], 0.126, 0.126]]);
   add(3, 0.02, 0.03, [['chest', [0, 0.31, 0], [0, 0.39, 0], 0.048, 0.046]]);
@@ -382,6 +382,26 @@ function skin({ id, h, k: soft, L: src, f: shape, gr, side }) {
       sw[i * 4 + q] = k / S;
     });
   });
+  // au creux d'un pli, une normale peut pointer vers l'intérieur : elle suit alors les faces voisines, sinon le pixel étincelle
+  const fn = new Float32Array(n * 3),
+    A_ = V(),
+    B_ = V(),
+    C_ = V();
+  for (let i = 0; i < ix.length; i += 3) {
+    A_.fromArray(pos, ix[i] * 3);
+    B_.fromArray(pos, ix[i + 1] * 3).sub(A_);
+    C_.fromArray(pos, ix[i + 2] * 3).sub(A_);
+    B_.cross(C_);
+    for (let q = 0; q < 3; q++) for (let c = 0; c < 3; c++) fn[ix[i + q] * 3 + c] += B_.getComponent(c);
+  }
+  for (let i = 0; i < n; i++) {
+    A_.fromArray(fn, i * 3).normalize();
+    B_.fromArray(nor, i * 3);
+    if (A_.dot(B_) < 0.75)
+      A_.add(B_.multiplyScalar(0.35))
+        .normalize()
+        .toArray(nor, i * 3);
+  }
   const G = new THREE.BufferGeometry();
   G.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   G.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
@@ -394,16 +414,26 @@ function skin({ id, h, k: soft, L: src, f: shape, gr, side }) {
 }
 const geos = {},
   made = (k, f) => (geos[k] ||= f());
-const shared = (o, g) =>
-  made(o + ':' + g, () => {
-    const body = made('o' + o, () => mergeGeometries(parts(o, 0).map(skin)));
+const shared = (o, g, lo = 1) =>
+  made([o, g, lo].join(), () => {
+    const body = made('o' + o + ',' + lo, () => mergeGeometries(parts(o, 0, lo).map(skin)));
     if (!g) return body;
     return mergeGeometries([body, made('g' + g, () => skin(parts(o, g).at(-1)))]);
   });
+/* De loin, le corps passe sur un maillage trois fois plus léger ; l'écart entre les deux seuils évite les allers-retours. */
+const bodies = new WeakMap();
+export function lod(m, d) {
+  const b = bodies.get(m.A);
+  if (!b) return;
+  const lo = d > (b.lo ? 13 : 16);
+  if (lo === !!b.lo) return;
+  b.lo = lo;
+  b.me.geometry = shared(b.o, b.g, lo ? 1.75 : 1);
+}
 /* Fabrique toutes les tenues à temps perdu, une à la fois : aucune saccade quand un joueur arrive en pleine partie. */
 export function warm() {
   const L = [];
-  for (let o = 0; o < 4; o++) for (let g = 0; g < 6; g++) if (!geos[o + ':' + g]) L.push([o, g]);
+  for (let o = 0; o < 4; o++) for (let g = 0; g < 6; g++) L.push([o, g], [o, g, 1.75]);
   const idle = globalThis.requestIdleCallback || ((f) => setTimeout(f, 60));
   const next = () => {
     const q = L.shift();
@@ -416,7 +446,7 @@ export function warm() {
 
 /* Matière : corps en vinyle brillant, vêtements mats. Coutures, lacets, visière et yeux sont calculés au pixel, donc nets de près. */
 function paint({ shell, sub, boot = '#ffffff', accent, pat = 0, metal = 0.04, o = 0, g = 0 }) {
-  const m = new THREE.MeshPhysicalMaterial({ roughness: metal > 0.5 ? 0.12 : 0.2, metalness: metal, clearcoat: 1, clearcoatRoughness: 0.05, emissive: '#000' }), // prettier-ignore
+  const m = new THREE.MeshPhysicalMaterial({ roughness: metal > 0.5 ? 0.2 : 0.26, metalness: metal, clearcoat: 1, clearcoatRoughness: 0.17, emissive: '#000' }), // prettier-ignore
     c = (v) => ({ value: new THREE.Color(v) }),
     U = { uA: c(shell), uB: c(sub), uC: c(boot), uK: c(accent), uP: { value: pat }, uO: { value: o }, uG: { value: g } };
   m.onBeforeCompile = (s) => {
@@ -515,7 +545,7 @@ function paint({ shell, sub, boot = '#ffffff', accent, pat = 0, metal = 0.04, o 
       )
       .replace(
         '#include <roughnessmap_fragment>',
-        '#include <roughnessmap_fragment>\nroughnessFactor=mix(mix(roughnessFactor,.78,cloth),.03,glass);',
+        '#include <roughnessmap_fragment>\nroughnessFactor=mix(mix(roughnessFactor,.78,cloth),.12,glass);',
       )
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor*=1.-cloth;')
       .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.clearcoat*=1.-cloth*.94;')
@@ -523,7 +553,7 @@ function paint({ shell, sub, boot = '#ffffff', accent, pat = 0, metal = 0.04, o 
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
         {float f=1.-abs(dot(normalize(normal),normalize(vViewPosition)));
-         totalEmissiveRadiance+=(diffuseColor.rgb*.75+.1)*pow(f,2.6)*mix(.5,.22,cloth)*(1.-glass*.6)+diffuseColor.rgb*.07*(1.-cloth)+uK*glow*.75;}`,
+         totalEmissiveRadiance+=(diffuseColor.rgb*.75+.1)*pow(max(f,0.),2.6)*mix(.5,.22,cloth)*(1.-glass*.6)+diffuseColor.rgb*.07*(1.-cloth)+uK*glow*.75;}`,
       );
   };
   m.customProgramCacheKey = () => 'corps2';
@@ -536,6 +566,7 @@ export function makeBody(root, bones, look) {
     list = BONES.map((n) => bones[n]);
   me.castShadow = me.receiveShadow = true;
   me.frustumCulled = false;
+  bodies.set(A, { me, o: look.o | 0, g: look.g | 0, lo: false });
   me.userData.skin = true;
   root.add(me);
   root.updateMatrixWorld(true);
