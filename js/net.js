@@ -40,8 +40,9 @@ const MD = [
     'wheel',
     'flip',
     'hang',
+    'wallclimb',
   ],
-  FIG = new Set(['dive', 'wallrun', 'slide', 'vault', 'wheel', 'lroll', 'flip', 'hang']), // figures qui comptent en Voltige
+  FIG = new Set(['dive', 'wallrun', 'slide', 'vault', 'wheel', 'lroll', 'flip', 'hang', 'wallclimb']), // figures qui comptent en Voltige
   PARTS = ['arm', 'leg', 'belly', 'body', 'head'],
   DELAY = 110,
   STALE = 6000,
@@ -348,7 +349,8 @@ export function createNet(g) {
       (P.melT < 1 ? 4096 : 0) |
       (q.tuck ? 8192 : 0) |
       (q.fast ? 16384 : 0) |
-      (q.spin ? 32768 : 0);
+      (q.spin ? 32768 : 0) |
+      (q.wd > 0.5 ? 65536 : 0);
     return [
       Math.round(performance.now()),
       r3(P.p.x),
@@ -417,6 +419,7 @@ export function createNet(g) {
       tuck: f & 8192 ? 0.45 : 0,
       fast: !!(f & 16384),
       spin: !!(f & 32768),
+      wd: f & 65536 ? 1 : 0,
       hp: num(a[11], 0, 100),
       w: WEAPONS[a[12]] ? a[12] : 0,
       h: num(a[13], 0.4, 1.9, 1.8),
@@ -676,6 +679,7 @@ export function createNet(g) {
       tuck: q.mode === 'air' ? q.tuck : 0,
       fast: q.fast,
       spin: q.spin,
+      wd: q.wd,
       tip: q.mode === 'dive' && q.near ? 1 - num(q.st / 0.24, 0, 1) : 0,
       cover: q.cov ? { low: q.low, n: { x: q.nx, z: q.nz }, d: q.d, top: q.top, hi: q.hi, lo: q.lo, tx: -q.nz, tz: q.nx } : null,
     };

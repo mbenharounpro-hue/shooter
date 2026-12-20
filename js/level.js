@@ -404,14 +404,24 @@ export function ledge(p, dir, maxRel, reach = 0.45, wall = false) {
     u = under(p),
     onStair = u?.t === 'stair';
   let best = null;
+  const col = [];
   for (const b of B) {
     if (b.t === 'wall' || (b.t === 'run' && !wall) || b.t === 'beam' || b.t === 'floor') continue;
     if (qx < b.x1 || qx > b.x2 || qz < b.z1 || qz > b.z2) continue;
     if (b.t === 'stair' && (onStair || Math.abs(dir.x * b.up) > 0.75)) continue;
     if (onStair && b.t !== 'stair' && dir.x * u.up > 0.2 && p.y - u.y2 < 1.6) continue; // en haut des marches, on continue à marcher
+    col.push(b);
     if (!best || b.y2 > best.y2 + 0.001 || (b.y2 > best.y2 - 0.001 && b.y1 < best.y1)) best = b;
   }
   if (!best) return null;
+  /* Fenêtre : l'allège a de la place au-dessus d'elle, c'est elle le rebord, pas le linteau qui la surmonte.
+     Sur un mur plein, la pièce du bas est couverte par celle du haut et n'est jamais libre. */
+  if (best.t !== 'stair')
+    for (const b of col.sort((a, c) => a.y2 - c.y2))
+      if (b !== best && b.y2 - p.y > 0.47 && b.y2 < best.y2 - 0.5 && free(qx, b.y2 + 0.02, qz, 1.05)) {
+        best = b;
+        break;
+      }
   let y = best.y2,
     foot = best.y1; // un mur et la dalle posée dessus ne font qu'un
   for (let again = true; again; ) {

@@ -319,9 +319,9 @@ export function poseMan(m, s, dt) {
   const face = omni || (mode === 'vault' && m.om); // franchissement de côté ou en arrière : face à la cible, même en visant
   if (face || mode === 'flip') want = s.aimYaw;
   // suspendu : face au mur, et le bassin ne suit la visée qu'en partie
-  const hW = mode === 'hang' ? yawOf(V(-s.n.x, 0, -s.n.z)) : 0,
+  const hW = mode === 'hang' || mode === 'wallclimb' ? yawOf(V(-s.n.x, 0, -s.n.z)) : 0,
     hA = mode === 'hang' && s.combat ? wrap(s.aimYaw - hW) : 0;
-  if (mode === 'hang') want = hW + hA * 0.55;
+  if (mode === 'hang' || mode === 'wallclimb') want = hW + hA * 0.55;
   if (['dive', 'land', 'lroll', 'roll', 'slide', 'vault', 'mantle', 'wheel', 'getup'].includes(mode) && s.dd && !face)
     want = yawOf(V(s.dd.x, 0, s.dd.z));
   // roulade : de côté et en arrière, ou dès qu'on vise, le corps reste face à l'avant, comme en course
@@ -811,6 +811,49 @@ export function poseMan(m, s, dt) {
     lp = V(s.plant.x - p.x, s.plant.y - p.y + 0.03, s.plant.z - p.z);
     lpk = 1;
     rate = 18;
+  } else if (mode === 'wallclimb') {
+    /* Course verticale : trois foulées qui montent sur la paroi, le corps droit et un peu décollé,
+       la main libre monte chercher l'arête au-dessus de la tête. */
+    const n = V(s.n.x, 0, s.n.z),
+      t = V(n.z, 0, -n.x),
+      u = s.prog || 0,
+      p0 = m.ph;
+    m.ph = (u * 1.5) % 1;
+    if (Math.floor(p0 * 2) !== Math.floor(m.ph * 2)) m.foot = 1;
+    const leg = (i, x) => {
+      const fz = (m.ph + i * 0.5) % 1;
+      if (fz < 0.5) {
+        // posé sur la paroi : le pied descend sous le corps qui monte
+        const a = fz / 0.5;
+        return [
+          V(0, mix(0.62, 0.12, a), 0).addScaledVector(t, x).addScaledVector(n, -0.24),
+          UP.clone().addScaledVector(n, -0.35),
+          n.clone().addScaledVector(UP, 0.15),
+        ];
+      }
+      // ramené vers le haut, genou décollé du mur
+      const a = (fz - 0.5) / 0.5,
+        b = Math.sin(Math.PI * a);
+      return [
+        V(0, mix(0.12, 0.62, sm(a)), 0).addScaledVector(t, x).addScaledVector(n, -0.24 + 0.22 * b),
+        UP.clone().addScaledVector(n, -0.2 + 0.6 * b),
+        n.clone().addScaledVector(UP, 0.4 + b),
+      ];
+    };
+    ftL = leg(0, -0.13);
+    ftR = leg(1, 0.14);
+    const bob = Math.sin(m.ph * 4 * Math.PI) * 0.03;
+    pel = V(0, 0.95 + bob, 0).addScaledVector(n, 0.04);
+    pelUp = UP.clone().addScaledVector(n, 0.1);
+    chU = UP.clone().addScaledVector(n, 0.18 - 0.1 * u);
+    hipF = fwd(hW);
+    chF = fwd(hW + Math.sin(m.ph * 2 * Math.PI) * 0.12);
+    kL = n.clone().multiplyScalar(0.5).addScaledVector(t, -0.3).addScaledVector(UP, 0.7);
+    kR = n.clone().multiplyScalar(0.5).addScaledVector(t, 0.3).addScaledVector(UP, 0.7);
+    look = n.clone().negate().addScaledVector(UP, 0.9);
+    lp = V(0, mix(1.75, 2.15, sm(u * 1.4)), 0).addScaledVector(t, -0.2).addScaledVector(n, -0.26);
+    lpk = sm(u / 0.2);
+    rate = 20;
   } else if (mode === 'wallrun') {
     /* Course sur le mur : les semelles poussent vraiment sur la paroi, le corps se couche côté vide.
        Arrivée amortie sur la première jambe, puis longues foulées. */
@@ -943,6 +986,18 @@ export function poseMan(m, s, dt) {
     ftR = [foot(0.13, 0.84 - 0.2 * open, 0.04 + 0.24 * open - w), D.clone().negate().addScaledVector(f, -0.15)];
     kL = f.clone().addScaledVector(side, -0.15);
     kR = f.clone().addScaledVector(side, 0.35);
+    if (s.wd > 0) {
+      // plongeon de fenêtre : tête rentrée, avant-bras devant le visage pour casser la vitre
+      const g = sm(s.wd);
+      look = look.clone().lerp(D.clone().addScaledVector(f, 0.3), g);
+      chF = chF.clone().lerp(f, g);
+      lp = pel
+        .clone()
+        .addScaledVector(D, 0.95)
+        .addScaledVector(f, 0.16)
+        .addScaledVector(side, 0.04);
+      lpk = g;
+    }
   } else if (mode === 'land') {
     const L = lying(0),
       { A, r, sg } = L,
@@ -1810,7 +1865,8 @@ export function poseMan(m, s, dt) {
     m.tucked || 0,
     lg &&
       (s.reload > 0 ||
-        ['mantle', 'wheel', 'lroll', 'roll', 'flip', 'hang'].includes(mode) ||
+        ['mantle', 'wheel', 'lroll', 'roll', 'flip', 'hang', 'wallclimb'].includes(mode) ||
+        s.wd > 0.5 ||
         s.spin ||
         (mode === 'vault' && !s.fast && !m.om))
       ? 1
