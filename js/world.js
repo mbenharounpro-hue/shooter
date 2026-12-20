@@ -193,16 +193,21 @@ function blocks(parent, list, col = {}) {
   for (const b of list) (by[(b.c || b.t) + '|' + b.t] ||= []).push(b);
   for (const k in by) {
     const [c, t] = k.split('|');
-    const m = new THREE.Mesh(
-      merged(by[k]),
-      gel({
-        color: col[c] || COL[c] || col[t] || COL[t],
-        map: grid,
-        vertexColors: true,
-        roughness: t === 'floor' ? 0.16 : c === 'haie' || c === 'herbe' || c === 'planter' ? 0.7 : 0.24,
-        metalness: t === 'floor' ? 0.08 : 0,
-      }),
-    );
+    const hue = col[c] || COL[c] || col[t] || COL[t],
+      warm = new THREE.Color(hue),
+      m = new THREE.Mesh(
+        merged(by[k]),
+        gel({
+          color: hue,
+          // à l'ombre, la lumière bleue du ciel ternit les teintes chaudes : elles gardent un peu de leur éclat
+          emissive: hue,
+          emissiveIntensity: warm.r > warm.b * 1.15 && t !== 'floor' ? 0.2 : 0,
+          map: grid,
+          vertexColors: true,
+          roughness: t === 'floor' ? 0.16 : c === 'haie' || c === 'herbe' || c === 'planter' ? 0.7 : 0.24,
+          metalness: t === 'floor' ? 0.08 : 0,
+        }),
+      );
     m.castShadow = t !== 'floor';
     m.receiveShadow = true;
     parent.add(m);
