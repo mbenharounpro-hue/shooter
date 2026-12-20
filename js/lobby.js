@@ -17,18 +17,11 @@ const el = (t, c, x) => {
   if (x != null) e.textContent = x;
   return e;
 };
-export function createLobby(N, { play, $ }) {
-  let open = false,
-    busy = false,
+export function createLobby(N, { play, $, go }) {
+  let busy = false,
     sig = '',
     bsig = '';
   const L = {};
-  const show = (on) => {
-    open = on;
-    $('#solo').hidden = on;
-    $('#mp').hidden = !on;
-    L.refresh();
-  };
   L.say = (t, bad) => {
     $('#mpmsg').textContent = t;
     $('#mpmsg').classList.toggle('bad', !!bad);
@@ -72,7 +65,7 @@ export function createLobby(N, { play, $ }) {
     }
   };
   L.refresh = () => {
-    if (!open) return;
+    if ($('#mp').hidden) return;
     const ok = N.status === 'ok';
     $('#mpout').hidden = N.on;
     $('#mpin').hidden = !N.on;
@@ -144,8 +137,6 @@ export function createLobby(N, { play, $ }) {
     $('#pseudo').value = N.name;
     $('#pseudo').onchange = (e) => N.setName(e.target.value);
     $('#mpb').disabled = false;
-    $('#mpb').onclick = () => show(true);
-    $('#mpback').onclick = () => show(false);
     for (const box of document.querySelectorAll('[data-cfg]')) {
       const k = box.dataset.cfg;
       for (const [v, t] of CHOIX[k]) {
@@ -186,7 +177,7 @@ export function createLobby(N, { play, $ }) {
     const inv = new URLSearchParams(location.search).get('partie');
     if (inv && /^[a-z]{4}$/i.test(inv)) {
       $('#code').value = inv;
-      show(true);
+      go('multi');
       L.say('Invitation reçue : choisis ton pseudo puis clique sur Rejoindre.');
     }
     $('#mpgo').onclick = play;

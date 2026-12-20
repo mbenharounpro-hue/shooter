@@ -48,10 +48,13 @@ const plug = (a) => {
   a.connect(p);
   p.connect(lp);
 };
+// volume propre à chaque famille de sons
+export const parts = { vArm: 1, vMov: 1, vImp: 1, vUi: 1 };
+let part = 1;
 let rate = 1;
 export const setRate = (r) => (rate = r);
 function noise(t, f, q, g, type = 'bandpass', f2) {
-  if (!ac) return;
+  if (!ac || !(g *= part)) return;
   const n = ac.currentTime,
     s = ac.createBufferSource(),
     b = ac.createBiquadFilter(),
@@ -70,7 +73,7 @@ function noise(t, f, q, g, type = 'bandpass', f2) {
   s.start(n, Math.random() * 0.6, t / Math.sqrt(rate) + 0.05);
 }
 function tone(t, f, f2, g, type = 'sine') {
-  if (!ac) return;
+  if (!ac || !(g *= part)) return;
   const n = ac.currentTime,
     o = ac.createOscillator(),
     a = ac.createGain();
@@ -195,3 +198,19 @@ export const S = {
     tone(0.08, 500, 900, 0.1, 'triangle');
   },
 };
+
+const FAM = {
+  vArm: ['pistolet', 'fusil', 'pompe', 'sniper', 'bolt', 'enemy', 'reload', 'dry'],
+  vMov: ['step', 'land', 'woosh', 'slide', 'cloth', 'swing'],
+  vImp: ['butt', 'hit', 'head', 'kill', 'steel', 'wall', 'hurt', 'glass', 'pop'],
+  vUi: ['lock', 'bt', 'btOff', 'gate', 'win', 'fail', 'tick'],
+};
+for (const k in FAM)
+  for (const n of FAM[k]) {
+    const f = S[n];
+    S[n] = (...a) => {
+      part = parts[k];
+      f.apply(S, a);
+      part = 1;
+    };
+  }

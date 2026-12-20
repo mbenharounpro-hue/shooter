@@ -233,6 +233,13 @@ export function makeComposer(rd, scene, cam, w, h, samples = 4) {
   c.addPass(g);
   c.addPass(new OutputPass());
   c.bloom = b;
+  // tout rendre à la carte graphique quand la taille ou la qualité change
+  const free = c.dispose.bind(c);
+  c.dispose = () => {
+    for (const p of c.passes) p.dispose?.();
+    rt.dispose();
+    free();
+  };
   c.grade = g.uniforms;
   return c;
 }

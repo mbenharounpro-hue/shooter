@@ -414,12 +414,9 @@ function skin({ id, h, k: soft, L: src, f: shape, gr, side }) {
 }
 const geos = {},
   made = (k, f) => (geos[k] ||= f());
-const shared = (o, g, lo = 1) =>
-  made([o, g, lo].join(), () => {
-    const body = made('o' + o + ',' + lo, () => mergeGeometries(parts(o, 0, lo).map(skin)));
-    if (!g) return body;
-    return mergeGeometries([body, made('g' + g, () => skin(parts(o, g).at(-1)))]);
-  });
+const torso = (o, lo) => made('o' + o + ',' + lo, () => mergeGeometries(parts(o, 0, lo).map(skin))),
+  gear = (g) => made('g' + g, () => skin(parts(0, g).at(-1)));
+const shared = (o, g, lo = 1) => (g ? made([o, g, lo].join(), () => mergeGeometries([torso(o, lo), gear(g)])) : torso(o, lo));
 /* De loin, le corps passe sur un maillage trois fois plus léger ; l'écart entre les deux seuils évite les allers-retours. */
 const bodies = new WeakMap();
 export function lod(m, d) {
@@ -433,12 +430,13 @@ export function lod(m, d) {
 /* Fabrique toutes les tenues à temps perdu, une à la fois : aucune saccade quand un joueur arrive en pleine partie. */
 export function warm() {
   const L = [];
-  for (let o = 0; o < 4; o++) for (let g = 0; g < 6; g++) L.push([o, g], [o, g, 1.75]);
+  for (let g = 1; g < 6; g++) L.push(() => gear(g));
+  for (const lo of [1, 1.75]) for (let o = 0; o < 4; o++) L.push(() => torso(o, lo));
   const idle = globalThis.requestIdleCallback || ((f) => setTimeout(f, 60));
   const next = () => {
     const q = L.shift();
     if (!q) return;
-    shared(...q);
+    q();
     idle(next, { timeout: 400 });
   };
   idle(next, { timeout: 400 });

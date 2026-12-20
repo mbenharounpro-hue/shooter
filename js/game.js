@@ -48,6 +48,7 @@ import { createLobby } from './lobby.js';
 import { createPrefs, sensRow, SKINS } from './prefs.js';
 import { createStash } from './stash.js';
 import { makeGun } from './guns.js';
+import { createMenu } from './menu.js';
 import { showHit, warm, lod } from './body.js';
 const $ = (s) => document.querySelector(s),
   S = A.S,
@@ -119,14 +120,14 @@ let comp,
 function resize() {
   const w = innerWidth,
     h = innerHeight,
-    pr = Math.min(devicePixelRatio, quality === 2 ? 1.5 : 1) * (quality ? 1 : 0.85);
+    pr = Math.min(devicePixelRatio, quality === 2 ? 1.5 : 1) * (quality ? 1 : 0.85) * X.res;
   rd.setPixelRatio(pr);
   rd.setSize(w, h, false);
   cam.aspect = w / h;
   cam.updateProjectionMatrix();
   comp?.dispose?.();
   comp = Fx.makeComposer(rd, scene, cam, w * pr, h * pr, quality ? 4 : 2); // bords lissés à toutes les qualités
-  comp.bloom.enabled = quality === 2;
+  comp.bloom.enabled = quality === 2 && X.bloom;
 }
 const setQ = (q, auto) => {
   quality = q;
@@ -231,12 +232,32 @@ const X = createPrefs({
     hudS = {};
     LOB?.refresh();
   },
+  onOpt: (k) => applyOpt(k),
+  onReset(t) {
+    if (t === 'souris') setSens(1.2);
+    if (t === 'image') setQ(2);
+    if (t === 'son') setVol(0.6);
+    if (t === 'jeu') document.querySelector('[data-bt="1"]').click();
+  },
   preview: (on, tab) => {
     showMe = on;
-    showGun = on && tab === 'armes';
-    if (tab === 'armes') STASH.draw();
+    showGun = on && tab !== 'tenue';
+    if (on) STASH.draw();
   },
 });
+// réglages de la page Image et Son, appliqués tout de suite
+let resT_ = 0;
+function applyOpt(k) {
+  if (k === 'res') {
+    clearTimeout(resT_);
+    resT_ = setTimeout(resize, 160); // une seule fois quand le curseur s'arrête
+  }
+  if (k === 'bloom') comp.bloom.enabled = quality === 2 && X.bloom;
+  if (k === 'shadow') sun.castShadow = X.shadow;
+  if (k === 'hud') document.body.style.setProperty('--hud', X.hud);
+  if (k === 'fps') $('#fps').hidden = !X.fps;
+  if (k in A.parts) A.parts[k] = X[k];
+}
 /* Vignettes d'armes : rendues à la demande sur le bord de l'écran de jeu, juste avant l'image suivante, puis gardées. */
 const thumbs = { q: [], got: new Map(), sc: null };
 function snapGun(w, f, cb) {
@@ -408,7 +429,7 @@ addEventListener('mousemove', (e) => {
   if (Math.abs(e.movementX) > big || Math.abs(e.movementY) > big) return;
   const k = 0.0021 * sens * (scoped ? X.sScope : mix(1, X.sAim, aimAmt));
   yaw = wrap(yaw - e.movementX * k);
-  pitch = cl(pitch - e.movementY * k, -1.25, 1.15);
+  pitch = cl(pitch - e.movementY * k * (X.invY ? -1 : 1), -1.25, 1.15);
 });
 let locked = false,
   lockAt = 0;
@@ -436,9 +457,12 @@ function pause() {
   if (!$('#panel').hidden) return;
   $('#menu').hidden = false;
   $('#play').textContent = 'Reprendre';
+  $('#resume').hidden = false;
   X.help();
+  MENU.go(NET.on ? 'multi' : 'jouer');
 }
 function play() {
+  X.show(false);
   $('#menu').hidden = true;
   $('#panel').hidden = true;
   A.start();
@@ -452,7 +476,34 @@ function play() {
   }
   NET.enter();
 }
-$('#play').onclick = play;
+$('#play').onclick = $('#resume').onclick = play;
+const MENU = createMenu({
+  $,
+  onGo(s) {
+    X.show(s === 'equip');
+    $('#solobox').hidden = NET.on;
+    LOB?.refresh();
+  },
+});
+// départ direct dans une zone d'entraînement
+function startAt(z) {
+  if (NET.on || !window.ready) return;
+  if (P.st === 'dead') respawn();
+  if (z === 'parcours') {
+    resetRun();
+    tp(COURSE[0].at);
+  } else if (z === 'couvert') {
+    tp([16, 0, -14.6, 0]);
+    setGal();
+  } else if (z === 'arene') {
+    tp([0, 0, 16.2, Math.PI]);
+    if (!arena.n) setArena(3);
+  } else tp([14.2, 0, 0, -Math.PI / 2]);
+  pitch = 0;
+  play();
+  if (z === 'stand') toast('Stand de tir', say('{KeyT} lance une série de 30 s'));
+}
+for (const b of document.querySelectorAll('[data-z]')) b.onclick = () => startAt(b.dataset.z);
 function togglePanel() {
   const p = $('#panel');
   if (p.hidden) {
@@ -488,6 +539,7 @@ const nums = Array.from({ length: 14 }, () => {
 });
 let ni = 0;
 const num = (p, t, c) => {
+  if (!X.nums) return;
   const n = nums[(ni = (ni + 1) % 14)];
   n.p.set(p.x + rnd(0.15, -0.15), p.y + 0.1, p.z);
   n.t = 0.8;
@@ -2910,11 +2962,12 @@ function camera(dt) {
   }
   shake = Math.max(0, shake - dt * 1.4);
   kick *= Math.exp(-11 * dt);
-  const q = shake * shake;
+  const q = shake * shake * X.shake;
   if (top) {
     const a = showMe ? performance.now() * 0.0005 : now * 0.12 + 2.4;
     cam.position.set(F.p.x + Math.sin(a) * 3.2, F.p.y + 1.35, F.p.z + Math.cos(a) * 3.2);
-    const c = cl(innerWidth > 900 ? 0.9 : 0, 0, 1);
+    const free = (Math.min(showMe ? 684 : 584, innerWidth) + innerWidth) / 2 / innerWidth, // milieu de la place laissée par le menu
+      c = innerWidth > 820 ? (2 * free - 1) * Math.tan((cam.fov * Math.PI) / 360) * cam.aspect * 3.2 : 0;
     cam.lookAt(F.p.x + Math.cos(a) * -c, F.p.y + 1.1, F.p.z + Math.sin(a) * c);
   } else {
     cam.rotation.set(
@@ -2925,7 +2978,7 @@ function camera(dt) {
       'YXZ',
     );
   }
-  const fov = scoped ? wpn().scope : mix(70 + (hsp() > 7.5 ? 5 : 0), 48, aimAmt) - slowAmt * 4;
+  const fov = scoped ? wpn().scope : mix(X.fov + (hsp() > 7.5 ? 5 : 0), (48 * X.fov) / 70, aimAmt) - slowAmt * 4;
   if (open) cam.fov = fov;
   cam.fov += (fov - cam.fov) * (1 - Math.exp(-(scoped ? 45 : 10) * dt));
   cam.updateProjectionMatrix();
@@ -3395,18 +3448,28 @@ export function render(dt) {
     comp.render();
   } else rd.render(scene, cam);
 }
-let last = 0;
+let last = 0,
+  fpsN = 0,
+  fpsT = 0;
 function loop(t) {
   requestAnimationFrame(loop);
   const raw = Math.max(0, (t - last) / 1000),
     dt = Math.min(0.05, raw);
   last = t;
+  if (X.fps) {
+    fpsN++;
+    if (t - fpsT > 500) {
+      $('#fps').textContent = Math.round((fpsN * 1000) / (t - fpsT)) + ' images/s';
+      fpsN = 0;
+      fpsT = t;
+    }
+  }
   if (playing || (NET.on && NET.ready)) {
     let n = dt > 0.022 ? 2 : 1;
     for (let i = 0; i < n; i++) tick(dt / n);
     if (raw > 0.4)
       lowT = 0; // onglet caché ou page gelée : ça ne compte pas
-    else if (started && playing && quality > 0) {
+    else if (started && playing && quality > 0 && X.autoQ) {
       lowT = dt > 0.028 ? lowT + dt : Math.max(0, lowT - dt * 2);
       if (lowT > 4) {
         lowT = 0;
@@ -3738,7 +3801,7 @@ const NET = createNet({
     reward(b?.name || 'Adversaire', head, b?.style, true);
   },
 });
-LOB = createLobby(NET, { play, $, lockOff: () => document.exitPointerLock?.() });
+LOB = createLobby(NET, { play, $, go: (s) => MENU.go(s), lockOff: () => document.exitPointerLock?.() });
 
 // ---------- panneau de réglages ----------
 function buildPanel() {
@@ -3775,27 +3838,28 @@ function buildPanel() {
     h.append(f);
   }
   const marks = () =>
-    document.querySelectorAll('#pre button').forEach((b) => {
+    document.querySelectorAll('.pre button').forEach((b) => {
       const o = PRESETS[b.textContent];
       b.setAttribute(
         'aria-pressed',
         Object.keys(o).every((k) => Math.abs(C[k] - o[k]) < 1e-6),
       );
     });
-  for (const n in PRESETS) {
-    const b = document.createElement('button');
-    b.textContent = n;
-    b.onclick = () => {
-      Object.assign(C, PRESETS[n]);
-      for (const k in PRESETS[n]) {
-        const i = $('#t-' + k);
-        i.value = C[k];
-        i.oninput();
-      }
-      marks();
-    };
-    $('#pre').append(b);
-  }
+  for (const box of document.querySelectorAll('.pre'))
+    for (const n in PRESETS) {
+      const b = document.createElement('button');
+      b.textContent = n;
+      b.onclick = () => {
+        Object.assign(C, PRESETS[n]);
+        for (const k in PRESETS[n]) {
+          const i = $('#t-' + k);
+          i.value = C[k];
+          i.oninput();
+        }
+        marks();
+      };
+      box.append(b);
+    }
   h.addEventListener('input', marks);
   marks();
   $('#reset').onclick = () => {
@@ -3819,22 +3883,23 @@ function buildPanel() {
   };
   $('#back').onclick = play;
 }
+let setSens, setVol;
 async function boot() {
   buildPanel();
   X.boot();
   STASH.boot();
-  const opts = (on) => {
-    $('#set').hidden = !on;
-    $('#mbox').classList.toggle('opts', on);
-    $('#menu').scrollTop = 0;
-    X.show(on);
+  $('#labo').onclick = togglePanel;
+  $('#full').onclick = async () => {
+    try {
+      await (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen());
+    } catch {
+      $('#full').textContent = 'Refusé ici, essaie F11';
+    }
   };
-  $('#optb').onclick = () => opts(true);
-  $('#setback').onclick = () => opts(false);
-  $('#caseb').onclick = () => {
-    X.tab('armes');
-    opts(true);
-  };
+  document.addEventListener(
+    'fullscreenchange',
+    () => ($('#full').textContent = document.fullscreenElement ? 'Quitter' : 'Activer'),
+  );
   const btS = () => document.querySelectorAll('[data-bt]').forEach((b) => b.setAttribute('aria-pressed', +b.dataset.bt === +$('#t-btOn').value)); // prettier-ignore
   document.querySelectorAll('[data-bt]').forEach(
     (b) =>
@@ -3849,7 +3914,7 @@ async function boot() {
   );
   btS();
   $('#tune').addEventListener('input', btS);
-  sensRow(
+  const showSens = sensRow(
     'sens',
     0.02,
     20,
@@ -3858,12 +3923,20 @@ async function boot() {
     () => sens,
     (v) => store.set('sens', (sens = v)),
   );
-  $('#vol').value = store.get('vol', 0.6);
-  A.volume(store.get('vol', 0.6));
-  $('#vol').oninput = (e) => {
-    A.volume(+e.target.value);
-    store.set('vol', +e.target.value);
+  setSens = (v) => {
+    store.set('sens', (sens = v));
+    showSens();
   };
+  setVol = (v) => {
+    $('#vol').value = v;
+    $('#volo').textContent = Math.round(v * 100) + ' %';
+    A.volume(v);
+    store.set('vol', v);
+  };
+  setVol(store.get('vol', 0.6));
+  $('#vol').oninput = (e) => setVol(+e.target.value);
+  for (const k of ['shadow', 'hud', 'fps', 'vArm', 'vMov', 'vImp', 'vUi']) applyOpt(k);
+  MENU.go('jouer');
   document.querySelectorAll('[data-q]').forEach((b) => {
     b.onclick = () => setQ(+b.dataset.q);
     b.setAttribute('aria-pressed', +b.dataset.q === quality);

@@ -70,12 +70,34 @@ export function sensRow(id, lo, hi, k, d, get, set) {
     n.onblur = show;
   }
   show();
+  return show;
 }
 export const CROSS = { st: 'croix', col: '#ffffff', len: 9, th: 2, gap: 5, dyn: true, dot: true, out: true };
 const COLS = ['#ffffff', '#5dff8f', '#4fe3ff', '#ffe14d', '#ff5cc8', '#ff4b3a'];
 
 const onMouse = (c) => /^(Mouse|Wheel)/.test(c);
-export function createPrefs({ store, $, onSkin, onCross, onBind, preview }) {
+// curseurs : valeur d'origine, mini, maxi, pas, unité ; interrupteurs : valeur d'origine. Le dernier champ dit sur quelle page ils sont.
+const SLIDE = {
+    fov: [70, 55, 95, 1, '°', 'image'],
+    shake: [1, 0, 1.5, 0.05, '%', 'image'],
+    hud: [1, 0.75, 1.4, 0.05, '%', 'image'],
+    res: [1, 0.5, 1.5, 0.05, '%', 'image'],
+    vArm: [1, 0, 1.5, 0.05, '%', 'son'],
+    vMov: [1, 0, 1.5, 0.05, '%', 'son'],
+    vImp: [1, 0, 1.5, 0.05, '%', 'son'],
+    vUi: [1, 0, 1.5, 0.05, '%', 'son'],
+  },
+  SWITCH = {
+    nums: [true, 'jeu'],
+    invY: [false, 'souris'],
+    shadow: [true, 'image'],
+    bloom: [true, 'image'],
+    autoQ: [true, 'image'],
+    fps: [false, 'image'],
+  },
+  TABS = { options: ['jeu', 'souris', 'touches', 'viseur', 'image', 'son'], equip: ['tenue', 'armes', 'caisses'] },
+  groupOf = (t) => (TABS.equip.includes(t) ? 'equip' : 'options');
+export function createPrefs({ store, $, onSkin, onCross, onBind, onOpt, onReset, preview }) {
   // deux cases par action, clavier et souris : les deux marchent en même temps, null = rien
   const bind = {},
     defaults = () => {
@@ -120,6 +142,13 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, preview }) {
     // sensibilité en visant et à la lunette, en part de la sensibilité générale
     sAim: Math.max(0.05, Math.min(4, +store.get('sAim', 0.62) || 0.62)),
     sScope: Math.max(0.02, Math.min(3, +store.get('sScope', 0.24) || 0.24)),
+    ...Object.fromEntries(
+      Object.entries(SLIDE).map(([k, [d, lo, hi]]) => {
+        const v = store.get(k, d);
+        return [k, typeof v === 'number' && v >= lo && v <= hi ? v : d];
+      }),
+    ),
+    ...Object.fromEntries(Object.entries(SWITCH).map(([k, [d]]) => [k, !!store.get(k, d)])),
     // touche physique -> action interne ; null si la touche a été réattribuée
     act: (c) => {
       const a = inv[c] ?? (ALT[c] && !inv[c] ? ALT[c] : bind[c] ? null : c);
@@ -166,8 +195,8 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, preview }) {
   );
 
   // ---------- écran Options ----------
-  let wait = null,
-    tab = 'jeu';
+  let wait = null;
+  const cur = { options: 'jeu', equip: 'tenue' }; // page ouverte dans chaque rubrique
   const el = (t, o = {}, ...k) => {
     const e = Object.assign(document.createElement(t), o);
     e.append(...k);
@@ -243,47 +272,76 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, preview }) {
   // boutons latéraux : pas de retour à la page précédente pendant le réglage
   for (const t of ['mouseup', 'auxclick']) addEventListener(t, (e) => e.button && !$('#set').hidden && e.preventDefault(), true);
   addEventListener('contextmenu', (e) => !$('#set').hidden && e.preventDefault());
+  // Aide : touches du joueur, rangées par usage
   const help = () => {
-    const k = X.key,
-      K = X.keys,
-      box = $('#help');
+    const box = $('#help'),
+      G = [
+        [
+          'Se déplacer',
+          [
+            [['KeyW', 'KeyA', 'KeyS', 'KeyD'], 'Marcher'],
+            ['ShiftLeft', 'Sprinter ; maintenu, franchir les murets en speed vault dans toutes les directions'],
+            ['KeyE', 'Sauter, grimper'],
+            ['KeyC', 'S’accroupir ; en sprint, glisser'],
+            ['KeyV', 'Roulade ; juste avant le sol, réception sans perdre de vitesse'],
+            ['Space', 'Shootdodge ; maintenu, glissade et tir au sol, gauche ou droite pour rouler allongé'],
+          ],
+        ],
+        [
+          'Combattre',
+          [
+            ['Mouse2', 'Viser'],
+            ['Mouse0', 'Tirer'],
+            ['KeyX', 'Coup de crosse, mortel à bout de bras'],
+            ['KeyR', 'Recharger'],
+            [['Digit1', 'Digit2', 'Digit3'], 'Pistolet, armes longues 1 et 2'],
+            ['KeyQ', 'Changer d’épaule'],
+            ['KeyF', 'Ralenti, contre la moitié de l’adrénaline ; encore pour le couper'],
+          ],
+        ],
+        [
+          'Parkour',
+          [
+            ['+ShiftLeft KeyE', 'Montée rapide à une main, finie à plat ventre'],
+            ['KeyV', 'À plat ventre : en sortir en roulade'],
+            ['KeyE', 'En wallrun : se détacher, ou passer par-dessus en haut du mur'],
+            ['KeyC', 'En haut d’un wallrun : monter à plat ventre'],
+            ['KeyC', 'En l’air : replier les jambes pour passer un obstacle'],
+            ['Space', 'En wallrun : plonger en prenant de la hauteur'],
+          ],
+        ],
+        [
+          'À couvert',
+          [
+            ['KeyZ', X.autoCover ? 'Se coller au mur ; avancer contre lui suffit aussi' : 'Se coller au mur'],
+            ['Mouse2', 'Sortir pour viser, relâcher pour rentrer'],
+            ['Mouse0', 'Sans viser : tir à l’aveugle, par-dessus ou au coin'],
+            ['ShiftLeft', 'Quitter le couvert en sprintant'],
+          ],
+        ],
+        [
+          'Partie',
+          [
+            ['KeyT', 'Lancer l’exercice de la zone'],
+            ['KeyG', 'Se dire prêt, en ligne'],
+            ['Tab', 'Scores en ligne ; réglages avancés en solo'],
+          ],
+        ],
+      ];
+    const caps = (c) => {
+      const L = [];
+      const add = (t, sep) => (L.length && sep && L.push(sep), L.push(el('kbd', { textContent: t })));
+      if (Array.isArray(c)) for (const q of c) add(X.key(q));
+      else if (c[0] === '+') for (const q of c.slice(1).split(' ')) add(X.key(q), '+');
+      else for (const q of X.keys(c).split(' ou ')) add(q, 'ou');
+      return L;
+    };
     box.textContent = '';
-    for (const [a, t] of [
-      [
-        ['KeyW', 'KeyA', 'KeyS', 'KeyD'].map(k).join(['KeyW', 'KeyA', 'KeyS', 'KeyD'].every((c) => k(c).length < 2) ? '' : ' '),
-        'Se déplacer, ' + k('ShiftLeft') + ' pour sprinter et franchir les murets en speed vault, dans toutes les directions',
-      ],
-      [
-        K('Space'),
-        'Shootdodge, par-dessus les couverts bas ; depuis un wallrun, prend de la hauteur. Maintenu : glissade et tir au sol, gauche ou droite pour rouler allongé ; relâché : debout',
-      ],
-      [K('KeyV'), 'Roulade dans la direction tenue ; juste avant le sol, réception sans perdre de vitesse'],
-      [
-        K('KeyE'),
-        'Sauter, grimper ; avec ' +
-          k('ShiftLeft') +
-          ', montée rapide à une main qui finit à plat ventre, ' +
-          k('KeyV') +
-          ' pour en sortir en roulade ; en wallrun, se détacher, ou passer par-dessus en haut du mur',
-      ],
-      [
-        K('KeyC'),
-        'S’accroupir ; en sprint, glisser dans n’importe quelle direction, même en visant ; en haut d’un wallrun, monter à plat ventre ; en l’air, replier les jambes pour passer un obstacle, maintenu jusqu’au sol pour glisser',
-      ],
-      [
-        K('Mouse2') + ', ' + K('Mouse0').toLowerCase(),
-        'Viser, tirer ; à couvert sans viser, tir à l’aveugle par-dessus le muret ou au coin du mur',
-      ],
-      [K('KeyX'), 'Coup de crosse, mortel à bout de bras'],
-      X.autoCover
-        ? ['Vers un mur, ' + K('KeyZ'), 'Se mettre à couvert ; s’en éloigner ou sprinter pour sortir']
-        : [K('KeyZ'), 'Se mettre à couvert contre un mur ; encore, s’éloigner ou sprinter pour sortir'],
-      [K('KeyF'), 'Ralenti, la moitié de l’adrénaline. Encore ' + k('KeyF') + ' pour le couper'],
-      [K('KeyQ'), 'Changer d’épaule'],
-      [k('Digit1') + ' à ' + k('Digit3') + ', ' + k('KeyR'), 'Pistolet, armes longues 1 et 2, recharger'],
-      [K('KeyT') + ', ' + K('Tab'), 'Lancer l’exercice, ouvrir les réglages'],
-    ])
-      box.append(el('dt', { textContent: a }), el('dd', { textContent: t }));
+    for (const [t, L] of G) {
+      const dl = el('dl', { className: 'kb' });
+      for (const [c, d] of L) dl.append(el('dt', {}, ...caps(c)), el('dd', { textContent: d }));
+      box.append(el('div', { className: 'pane' }, el('h3', { textContent: t }), dl));
+    }
   };
   const cross = () => {
     const c = X.cross;
@@ -305,8 +363,15 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, preview }) {
     keysBox();
     help();
     cross();
-    press('[data-tab]', (b) => b.dataset.tab === tab);
-    for (const t of ['jeu', 'touches', 'viseur', 'tenue', 'armes']) $('#t-' + t).hidden = t !== tab;
+    press('[data-tab]', (b) => b.dataset.tab === cur[groupOf(b.dataset.tab)]);
+    for (const g in TABS) for (const t of TABS[g]) $('#t-' + t).hidden = t !== cur[g];
+    for (const k in SLIDE) {
+      const i = $('[data-o=' + k + ']'),
+        u = SLIDE[k][4];
+      i.value = X[k];
+      i.nextElementSibling.textContent = u === '%' ? Math.round(X[k] * 100) + ' %' : X[k] + u;
+    }
+    for (const k in SWITCH) $('[data-sw=' + k + ']').setAttribute('aria-checked', X[k]);
     press('[data-dive]', (b) => b.dataset.dive === X.dive);
     press('[data-cov]', (b) => (b.dataset.cov === '1') === X.autoCover);
     press('[data-aim]', (b) => (b.dataset.aim === '1') === X.aimToggle);
@@ -321,19 +386,41 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, preview }) {
     onBind?.();
   }
   X.help = help;
-  X.show = (on) => preview(on && (tab === 'tenue' || tab === 'armes'), tab);
+  X.show = (on) => preview(on, cur.equip);
   X.tab = (t) => {
-    tab = t;
+    cur[groupOf(t)] = t;
+    wait = null;
     draw();
+    $('#mbox').scrollTop = 0;
+    if (groupOf(t) === 'equip') X.show(true);
+  };
+  const put = (k, v) => {
+    X[k] = v;
+    store.set(k, v);
+    onOpt(k);
   };
   X.boot = () => {
-    document.querySelectorAll('[data-tab]').forEach(
+    document.querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => X.tab(b.dataset.tab)));
+    for (const k in SLIDE) {
+      const i = $('[data-o=' + k + ']'),
+        [, min, max, step] = SLIDE[k];
+      Object.assign(i, { min, max, step });
+      i.oninput = () => (put(k, +i.value), draw());
+    }
+    for (const k in SWITCH) $('[data-sw=' + k + ']').onclick = () => (put(k, !X[k]), draw());
+    document.querySelectorAll('[data-reset]').forEach(
       (b) =>
         (b.onclick = () => {
-          tab = b.dataset.tab;
-          wait = null;
+          const t = b.dataset.reset;
+          for (const k in SLIDE) if (SLIDE[k][5] === t) put(k, SLIDE[k][0]);
+          for (const k in SWITCH) if (SWITCH[k][1] === t) put(k, SWITCH[k][0]);
+          const D = t === 'jeu' ? { dive: 'move', autoCover: true, plain: false, hit: false } : t === 'souris' ? { aimToggle: false, sAim: 0.62, sScope: 0.24 } : {}; // prettier-ignore
+          for (const k in D) store.set(k, (X[k] = D[k]));
+          if (t === 'jeu') onSkin(false);
+          onReset(t);
+          showAim();
+          showScope();
           draw();
-          X.show(true);
         }),
     );
     const flag = (attr, key, val) =>
@@ -363,7 +450,7 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, preview }) {
     }
     $('#x-col').oninput = (e) => ((X.cross.col = e.target.value), saveCross());
     for (const k of ['len', 'th', 'gap']) $('#x-' + k).oninput = (e) => ((X.cross[k] = +e.target.value), saveCross());
-    sensRow(
+    const showAim = sensRow(
       'sAim',
       0.05,
       4,
@@ -372,7 +459,7 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, preview }) {
       () => X.sAim,
       (v) => store.set('sAim', (X.sAim = v)),
     );
-    sensRow(
+    const showScope = sensRow(
       'sScope',
       0.02,
       3,
