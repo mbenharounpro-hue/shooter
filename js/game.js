@@ -22,6 +22,7 @@ import {
   sideNormal,
   setWorld,
 } from './level.js';
+import { MAPS, FORMATS, buildMap } from './maps.js';
 import {
   makeMan,
   setGun,
@@ -488,6 +489,7 @@ const MENU = createMenu({
 // départ direct dans une zone d'entraînement
 function startAt(z) {
   if (NET.on || !window.ready) return;
+  leaveVisit();
   if (P.st === 'dead') respawn();
   if (z === 'parcours') {
     resetRun();
@@ -504,6 +506,53 @@ function startAt(z) {
   if (z === 'stand') toast('Stand de tir', say('{KeyT} lance une série de 30 s'));
 }
 for (const b of document.querySelectorAll('[data-z]')) b.onclick = () => startAt(b.dataset.z);
+// visite d'une carte de match, seul : {KeyT} fait le tour des points de départ
+let visit = null,
+  vf = FORMATS.includes(store.get('visite')) ? store.get('visite') : 5;
+function visitSpot() {
+  const [a, b] = map.spawns,
+    L = [a[0], b[0], ...a.slice(1), ...b.slice(1)];
+  tp(L[visit.k++ % L.length]);
+}
+function leaveVisit() {
+  if (!visit) return;
+  visit = null;
+  world(null);
+  tp([0, 0, 5, 0]);
+}
+function visitMap(i) {
+  if (NET.on || !window.ready) return;
+  if (P.st === 'dead') respawn();
+  visit = { i, k: 0 };
+  world(buildMap(i, vf));
+  visitSpot();
+  P.inCov = false;
+  pose(0);
+  play();
+  toast(MAPS[i].n, MAPS[i].d);
+}
+{
+  const seg = $('#vfmt');
+  const mark = () => [...seg.children].forEach((b, i) => b.setAttribute('aria-pressed', FORMATS[i] === vf));
+  for (const n of FORMATS) {
+    const b = document.createElement('button');
+    b.textContent = n + ' contre ' + n;
+    b.onclick = () => {
+      store.set('visite', (vf = n));
+      mark();
+    };
+    seg.append(b);
+  }
+  mark();
+  MAPS.forEach((m, i) => {
+    const b = document.createElement('button'),
+      t = document.createElement('small');
+    t.textContent = m.d;
+    b.append(m.n, t);
+    b.onclick = () => visitMap(i);
+    $('#maps').append(b);
+  });
+}
 function togglePanel() {
   const p = $('#panel');
   if (p.hidden) {
@@ -1912,6 +1961,11 @@ let hurtA = 0,
   hurtDir = 0,
   hurtDT = 0;
 function respawn() {
+  if (visit) {
+    visitSpot();
+    P.hp = 100;
+    return;
+  }
   const z = zoneAt(P.p).id;
   Ph.unrag(pm);
   const at = z === 'arene' ? [0, 0, 16.2, Math.PI] : z === 'couvert' ? [16, 0, -13, 0] : [0, 0, 5, 0];
@@ -3252,6 +3306,7 @@ export function tick(dt) {
   }
   if (hit.has('KeyT') && P.st !== 'dead') {
     if (zone === 'stand') startDrill();
+    else if (visit) visitSpot();
     else if (zone === 'parcours') {
       resetRun();
       tp(COURSE[0].at);
@@ -3355,11 +3410,13 @@ function hud(dt) {
   if (resT <= 0) $('#res').classList.remove('v');
   const z = ZONES.find((q) => q.id === zone);
   if (!map) put('#zone b', z ? z.name : 'Hub');
+  else if (visit) put('#zone b', map.n);
   const lz = map && P.st !== 'dead' && map.zones.find((a) => P.p.x > a[1] && P.p.x < a[2] && P.p.z > a[3] && P.p.z < a[4] && P.p.y >= a[5] - 0.05); // prettier-ignore
   if (!map || P.g || !lz) put('#zone em', lz ? lz[0] : '');
   let o = '',
     s = (z && say(z.prompt)) || 'Sors du hub pour choisir un exercice';
-  if (zone === 'stand') {
+  if (visit) s = say('{KeyT} · autre point de départ');
+  else if (zone === 'stand') {
     o = drill.on ? fr(Math.max(0, drill.t)) + ' s · ' + drill.pts + ' pts' : '';
     if (!drill.on && drill.best) s += ' · record ' + drill.best;
   } else if (zone === 'parcours') {
@@ -3644,6 +3701,7 @@ const NET = createNet({
     P.bt = 0;
   },
   enter() {
+    leaveVisit();
     // une seule règle pour tous : les réglages personnels sont mis de côté
     solo = { ...C };
     Object.assign(C, DEF);
