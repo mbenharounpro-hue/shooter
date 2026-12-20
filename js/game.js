@@ -939,7 +939,12 @@ function player(dt, pd) {
       const H = o.rel + 0.07,
         near = o.d1 < 0.5,
         tt = o.d2 / s + (near ? 0.15 : 0);
-      P.v.y = Math.min(10, Math.max(P.v.y, Math.sqrt(2 * C.gravity * (H + 0.06)), H / tt + (C.gravity * tt) / 2));
+      // sous un linteau (fenêtre) l'arc reste assez plat pour passer
+      let top = 10;
+      for (const b of B)
+        if (b.y1 > o.b.y2 + 0.8 && b.y1 < P.p.y + 3.4 && b.x1 < o.b.x2 && b.x2 > o.b.x1 && b.z1 < o.b.z2 && b.z2 > o.b.z1)
+          top = Math.min(top, Math.sqrt(2 * C.gravity * Math.max(0.3, b.y1 - P.p.y - 0.76)));
+      P.v.y = Math.min(top, Math.max(P.v.y, Math.sqrt(2 * C.gravity * (H + 0.06)), H / tt + (C.gravity * tt) / 2));
       P.over = { s, near };
       P.skip = o.b;
     }

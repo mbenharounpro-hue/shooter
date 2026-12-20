@@ -1,4 +1,4 @@
-/* Cartes de match pensées pour le 5 contre 5, centrées en (0, 0). Les trois dernières ont des étages.
+/* Cartes de match pensées pour le 5 contre 5, centrées en (0, 0). Trois voies par carte, reliées par des passages nets.
    Chaque pièce est posée deux fois, par rotation de 180° : les deux équipes ont exactement le même terrain.
    Pour les petits formats, des cloisons resserrent la carte autour de son centre. */
 import { prep } from './level.js';
@@ -66,220 +66,364 @@ export const MAPS = [
   {
     id: 'marche',
     n: 'Marché',
-    d: 'Place ouverte, étals et toits',
+    d: 'Trois rues, des toits reliés par des ponts coupés',
+    h: 9,
     col: {
       floor: '#79c8f0',
       low: '#27bfd9',
       high: '#f6fdff',
-      roof: '#ffffff',
+      roof: '#ffcfa6',
+      roof2: '#a6e6d3',
+      mur: '#ffeccb',
+      mur2: '#d3f2e8',
+      dalle: '#ffffff',
       stair: '#d3edf9',
       planter: '#7fcb35',
+      pont: '#ffb35c',
+      kiosque: '#ff9aa8',
+      beam: '#ffffff',
       wall: '#cdeaf8',
     },
-    make({ one, s, low, high, stairs, L, grp }) {
-      one(-1.8, 1.8, -1.8, 1.8, 0, 1.1, 'low', { c: 'planter' });
-      one(-0.7, 0.7, -0.7, 0.7, 1.1, 3.4, 'high');
-      low(-6.6, -3.6, -5.6, -5);
-      low(4, 7, -7.8, -7.2);
-      low(-9.1, -8.5, -8.8, -5.8);
-      low(5.6, 6.2, -3.4, -0.6);
-      high(-5.2, -4, -1.7, -0.5);
-      high(8.2, 9.4, -5, -3.8);
-      low(-1.4, 1.4, -8.9, -8.3);
-      low(11, 14, -10.2, -9.6);
-      low(-14.4, -11.4, -4.4, -3.8);
-      high(-12.4, -11.2, -12.6, -11.4);
-      low(11.8, 12.4, -5.6, -2.8);
-      low(2, 5, -12.8, -12.2);
-      low(-6, -3.4, -12.6, -12);
-      low(-16.6, -16, -10.4, -7.4);
-      high(7.4, 8.6, -16.8, -15.6);
-      low(-9.6, -6.6, -16.8, -16.2);
-      low(-1.2, 1.4, -17.2, -16.6);
-      const g = grp(),
-        o = { g };
-      s(18, 24, -16, -6, 0, 3.4, 'roof', o);
-      stairs(18, -1, -8.4, -6, 3.4, o);
-      s(18, 18.5, -15.4, -12.4, 3.4, 4.5, 'low', o);
-      s(20, 23, -6.5, -6, 3.4, 4.5, 'low', o);
-      low(-22, -18.8, -20.4, -19.8);
-      high(-21.4, -20.2, -12.4, -11.2);
-      low(-20.6, -20, -6, -3.2);
-      low(20.4, 21, -3.4, -0.6);
-      low(12.6, 15.6, -21.6, -21);
-      high(-14.2, -13, -19.6, -18.4);
-      low(-3.4, -0.4, -22, -21.4);
+    /* Centre : la place, portée moyenne. Est et ouest : une moitié « étals » (couverts), une moitié « ruelle » (murs à courir).
+       Au-dessus : les toits, avec un pont coupé de chaque côté de la place. */
+    make({ one, s, low, high, stairs, dalle, wx, wz, grp, lieu }) {
+      // --- la place et son kiosque
+      one(-1.7, 1.7, -1.7, 1.7, 0, 3.4, 'block', { c: 'kiosque' });
+      one(-0.6, 0.6, -0.6, 0.6, 3.4, 6.2, 'high', { c: 'planter' });
+      low(-5.6, -2.8, -5.2, -4.6, 1.2);
+      low(3.6, 4.2, -6.4, -3.6, 1.2);
+      s(8.3, 9.3, -4.4, 0.4, 0, 3.4, 'block', { c: 'mur' });
+      low(-6.8, -6.2, -1.6, 1, 1.2);
+      // --- fond de la place : mur de la fontaine, qui coupe la vue d'un bout à l'autre
+      s(-5.6, 2.6, -12.6, -11.6, 0, 3.4, 'block', { c: 'mur' });
+      low(-6.6, -3.8, -10.2, -9.6, 1.2);
+      low(3.4, 6.2, -14.2, -13.6, 1.2);
+      high(4.6, 5.8, -9.8, -8.6);
+      s(1.8, 4.6, -9.6, -8.8, 0, 3, 'block', { c: 'mur' });
+      s(5.8, 7.5, -11.8, -10.8, 0, 3, 'block', { c: 'mur' });
+      s(-20.4, -16.8, -2.6, -1.6, 0, 3, 'block', { c: 'mur' });
+      // --- maison à toit plat (nord-est)
+      s(7.5, 13.5, -17, -8.4, 0, 3.4, 'roof');
+      s(7.5, 8, -15.6, -12.4, 3.4, 4.5, 'low');
+      s(10, 13.5, -8.9, -8.4, 3.4, 4.5, 'low');
+      high(10.2, 11.4, -13.4, -12.2, 2.2, { y: 1 });
+      // --- halle couverte (nord-ouest) : on la traverse, son toit prolonge la route haute
+      const h = { g: grp() };
+      wx(-16.25, -13.5, -7.5, 0, [[-11.6, -9.4, 'p']], 3.1, h);
+      wx(-6.25, -13.5, -7.5, 0, [[-12.8, -10.8, 'p']], 3.1, h);
+      wz(-7.75, -16, -6.5, 0, [[-14.6, -12.8, 'f'], [-10.4, -8.2, 'p']], 3.1, h); // prettier-ignore
+      wz(-13.25, -16, -6.5, 0, [[-12.6, -10.4, 'p']], 3.1, h);
+      dalle(-13.5, -7.5, -16.5, -6, 3.4, h);
+      s(-11.2, -8.8, -12, -11.4, 0, 1.2, 'low', h);
+      s(-13.5, -10.6, -6.5, -6, 3.4, 4.5, 'low', h);
+      s(-11, -9.8, -12.2, -11, 3.4, 5.7, 'high', h);
+      // --- ponts coupés au-dessus de la rue transversale : 4,6 m à sauter, à découvert
+      s(10.2, 12.4, -8.4, -3.4, 3.1, 3.4, 'plat', { c: 'pont' });
+      s(10.2, 12.4, 1.2, 6, 3.1, 3.4, 'plat', { c: 'pont' });
+      // --- ruelle (nord-ouest, au bord) : immeuble plein, 5 m entre deux murs
+      s(-19, -13.5, -14.6, -6, 0, 3.4, 'roof');
+      s(-19, -18.5, -12.6, -9.4, 3.4, 4.5, 'low');
+      s(-24, -21, -8.6, -7.6, 0, 3, 'block', { c: 'mur' }); // chicane : deux pans à contourner, ou à courir
+      s(-21.4, -19, -14.6, -13.6, 0, 3, 'block', { c: 'mur' });
+      low(-24, -21.6, -5.4, -4.8, 1.2);
+      // --- étals (nord-est, au bord) : couverts tous les 5 à 6 m
+      low(15.2, 18.2, -15, -14.4, 1.2);
+      low(20, 23, -11.8, -11.2, 1.2);
+      high(16, 17.2, -9.8, -8.6);
+      low(18.6, 21.4, -6.2, -5.6, 1.2);
+      s(14.6, 15.6, -5, -0.6, 0, 3.4, 'block', { c: 'mur' });
+      s(11.8, 14.6, -5, -4, 0, 3, 'block', { c: 'mur' });
+      high(22, 23.2, -2.6, -1.4);
+      // --- approche : des murs qui cassent les longues lignes
+      s(-5, -4, -22.4, -18, 0, 3, 'block', { c: 'mur' });
+      s(4, 5, -20.6, -17.2, 0, 3, 'block', { c: 'mur' });
+      s(15.4, 19.6, -20, -19, 0, 3, 'block', { c: 'mur' });
+      s(-21.6, -16.6, -19.4, -18.4, 0, 3, 'block', { c: 'mur' });
+      low(-1.4, 1.4, -19, -18.4, 1.2);
+      low(9.4, 12, -21, -20.4, 1.2);
+      low(-12.6, -10, -21.4, -20.8, 1.2);
+      s(-8, -5, -19.6, -18.6, 0, 3, 'block', { c: 'mur' });
+      low(20.8, 23.4, -17, -16.4, 1.2);
+      lieu('Kiosque', null, -2.4, 2.4, -2.4, 2.4, 3);
+      lieu('Place', null, -7.6, 7.6, -8, 8);
+      lieu('Pont est', 'Pont ouest', 10, 12.6, -8.6, 6, 3);
+      lieu('Toits nord', 'Toits sud', 7.4, 13.6, -17, -8.4, 3);
+      lieu('Toit de la halle', 'Toit de la galerie', -19, -7.4, -16.6, -6, 3);
+      lieu('Halle', 'Galerie', -13.6, -7.4, -16.6, -6);
+      lieu('Ruelle', 'Passage', -24, -19, -18, -4);
+      lieu('Étals nord', 'Étals sud', 13.6, 24, -18, -4);
+      lieu('Fontaine nord', 'Fontaine sud', -7, 7, -18, -8);
     },
   },
   {
     id: 'depot',
     n: 'Dépôt',
-    d: 'Conteneurs à escalader, allées étroites',
+    d: 'Couloirs de conteneurs à remonter de mur en mur',
+    h: 10,
     col: {
       floor: '#4a9fe0',
       low: '#bfeaf8',
       high: '#f2fbff',
       plat: '#e4f5fd',
+      mur: '#ffe8c6',
+      mur2: '#cdeafa',
       cA: '#1c6fd2',
       cB: '#1fb9cf',
       cC: '#f4fcff',
+      cD: '#ffb35c',
       dock: '#d6effb',
       wall: '#c3e4f6',
     },
-    make({ one, s, low }) {
-      const ct = (x1, x2, z1, z2, c, y = 0) => s(x1, x2, z1, z2, y, y + 2.6, 'plat', { c }),
-        cr = (x, z, y = 0) => s(x - 0.6, x + 0.6, z - 0.6, z + 0.6, y, y + 1.2, 'low');
-      one(-3.1, 3.1, -1.25, 1.25, 0, 2.6, 'plat', { c: 'cA' });
-      one(-0.6, 0.6, -0.6, 0.6, 2.6, 3.7, 'low');
-      ct(-8.7, -6.2, -8.4, -2.2, 'cB');
-      cr(5, -4.4);
-      cr(-1.8, -5);
-      cr(-4, -8.4);
-      cr(8.8, -2);
-      ct(1.8, 8, -9.8, -7.3, 'cC');
-      low(-1.6, 0, -8.6, -8, 1.2);
-      ct(11, 13.5, -13.8, -7.6, 'cA');
-      ct(11, 13.5, -13.8, -7.6, 'cB', 2.6);
-      cr(-12.4, -5.4);
-      ct(-14.8, -12.3, -14.8, -8.6, 'cC');
-      cr(15.4, -3.8);
-      cr(-10, -11.6);
-      ct(-3.4, 2.8, -15.2, -12.7, 'cB');
-      cr(6.4, -13);
-      cr(-7, -16.4);
-      s(18, 24, -14, -4, 0, 1.2, 'plat', { c: 'dock' });
-      cr(19.8, -11.4, 1.2);
-      cr(21.8, -6.4, 1.2);
-      ct(-20.8, -18.3, -12.4, -6.2, 'cA');
-      cr(-22.2, -3);
-      cr(-18.8, -17);
-      ct(12.4, 18.6, -21.4, -18.9, 'cC');
-      ct(-17, -10.8, -22.4, -19.9, 'cB');
-      cr(-2, -20.4);
-      cr(4.6, -21.6);
-      cr(16.8, -16);
-      cr(21.6, -17.4);
+    /* Centre : le portique, pile de conteneurs en croix. Est et ouest : une moitié « couloir » (deux piles à 3 m l'une de l'autre,
+       on monte de mur en mur), une moitié « quai » (plateforme et caisses, portée plus longue). */
+    make({ one, s, low, high, grp, lieu }) {
+      const ct = (x1, x2, z1, z2, c, y = 0, o) => s(x1, x2, z1, z2, y, y + 2.6, 'plat', { c, ...o }),
+        pile = (x1, x2, z1, z2, c) => s(x1, x2, z1, z2, 0, 5.2, 'plat', { c }),
+        cr = (x, z, y = 0, o) => s(x - 0.6, x + 0.6, z - 0.6, z + 0.6, y, y + 1.2, 'low', o);
+      // --- le portique
+      one(-3.1, 3.1, -1.25, 1.25, 0, 2.6, 'plat', { c: 'cD' });
+      one(-1.25, 1.25, -1.25, 1.25, 2.6, 5.2, 'plat', { c: 'cA' });
+      s(-3.1, -2.6, -1.25, 0.2, 2.6, 3.7, 'low');
+      cr(-4.6, -3.6);
+      s(3.4, 4.4, -7.4, -4.2, 0, 2.6, 'plat', { c: 'cC' });
+      cr(0.6, -5.4);
+      // --- fond du centre : conteneur en travers, percé de deux passages
+      ct(-3.2, 4.9, -11.6, -9.1, 'cC');
+      cr(-5.4, -8);
+      cr(5.2, -13.2);
+      cr(-1.6, -14.4);
+      ct(-7.4, -4.9, -16.6, -13.4, 'cA');
+      // --- couloir (nord-est) : deux piles de 5,2 m, 3 m d'écart
+      pile(7, 9.5, -16.6, -10.2, 'cA');
+      pile(7, 9.5, -8.4, -2.2, 'cB');
+      pile(12.6, 15.1, -16.6, -4.2, 'cC');
+      ct(9.5, 12.6, -17.2, -14.7, 'cD', 0);
+      cr(11, -8.4);
+      s(9.5, 12.6, -6.6, -4.6, 4.9, 5.2, 'plat', { c: 'dock' });
+      // --- cour est : longue, avec ses abris
+      low(17.2, 19.8, -14.4, -13.8, 1.2);
+      ct(20.8, 23.3, -12.6, -6.4, 'cB');
+      cr(17.2, -8.8);
+      low(16.4, 19, -4.6, -4, 1.2);
+      // --- quai (nord-ouest) : plateforme à 1,2 m et toit de wagons
+      const q = { g: grp() };
+      s(-24, -16.6, -15.4, -5, 0, 1.2, 'plat', { c: 'dock', ...q });
+      cr(-18.2, -13.4, 1.2, q);
+      s(-22.6, -19.4, -11, -8.6, 1.2, 3.8, 'plat', { c: 'cB', ...q });
+      cr(-18.4, -7.2, 1.2, q);
+      pile(-12, -9.5, -15.4, -9.2, 'cB');
+      ct(-12, -9.5, -7, -0.8, 'cA');
+      ct(-16.6, -14.1, -12.4, -6.2, 'cC');
+      cr(-7.4, -5.6);
+      cr(-14.4, -3);
+      // --- approche
+      s(-13.8, -7.6, -21.4, -18.9, 0, 2.6, 'plat', { c: 'cA' });
+      s(0.4, 6.6, -20.6, -18.1, 0, 2.6, 'plat', { c: 'cB' });
+      s(14.8, 21, -20.4, -17.9, 0, 2.6, 'plat', { c: 'cC' });
+      s(-24, -21.5, -24.2, -18, 0, 2.6, 'plat', { c: 'cD' });
+      cr(-3.8, -20.4);
+      cr(10.6, -20);
+      cr(-17, -18.6);
+      s(3.6, 6.6, -18.1, -15.8, 0, 2.6, 'plat', { c: 'cD' });
+      s(-16.8, -13.8, -21.4, -20.4, 0, 3, 'block', { c: 'mur' });
+      lieu('Portique', null, -3.4, 3.4, -1.6, 1.6, 2);
+      lieu('Centre', null, -6.8, 6.8, -8, 8);
+      lieu('Couloir nord', 'Couloir sud', 9.3, 12.8, -17, -2);
+      lieu('Piles nord', 'Piles sud', 6.8, 15.3, -17, -2, 4);
+      lieu('Cour est', 'Cour ouest', 15.1, 24, -17, -3);
+      lieu('Quai nord', 'Quai sud', -24, -13.8, -16, -4, 1);
+      lieu('Wagons nord', 'Wagons sud', -12.2, -9.3, -16, -0.6, 2);
     },
   },
   {
     id: 'villa',
     n: 'Villa',
-    d: 'Pièces, portes et fenêtres à traverser',
+    d: 'Portes, fenêtres et terrasses autour d’un patio',
+    h: 9,
     col: {
       floor: '#d9f1fb',
       low: '#2fb0e8',
       high: '#a9e2f4',
-      mur: '#ffffff',
+      mur: '#ffecd2',
+      mur2: '#d5e6ff',
+      rose: '#ffb9cd',
+      rose2: '#bfeec9',
+      dalle: '#ffffff',
       haie: '#6fc02e',
+      eau: '#49d3ee',
       beam: '#ffffff',
+      stair: '#d3edf9',
+      block: '#ffffff',
       wall: '#bfe3f5',
     },
-    make({ one, s, low, high, win, mur }) {
-      const T = 0.2,
-        rx = (f, a, b, z) => f(a, b, z - T, z + T),
-        rz = (f, x, a, b) => f(x - T, x + T, a, b),
-        hedge = { c: 'haie' };
-      one(-1.1, 1.1, -1.1, 1.1, 0, 2.6, 'high');
-      low(-4.8, -2.6, -4.2, -3.6);
-      low(3.6, 4.2, -3.6, -1);
-      low(-7.6, -7, -2.6, -0.2);
-      // façade de la cour
-      rx(mur, -10.2, -6.4, -7);
-      rx(win, -3.8, -0.6, -7);
-      rx(mur, -0.6, 1.8, -7);
-      rx(mur, 4.4, 6.6, -7);
-      rx(win, 6.6, 9.2, -7);
-      rx(mur, 11.8, 15.2, -7);
-      rx(mur, -15.2, -12.6, -7);
-      rz(mur, 10, -6.8, -3.6);
-      rz(win, 10, -1.1, 1.1);
-      rz(mur, 10, 3.6, 6.8);
-      // pièces du fond
-      rx(mur, -15.2, -11.2, -13.4);
-      rx(mur, -8.6, -5.2, -13.4);
-      rx(win, -5.2, -2.4, -13.4);
-      rx(mur, -2.4, 0.4, -13.4);
-      rx(mur, 3, 6.8, -13.4);
-      rx(mur, 9.4, 15.2, -13.4);
-      rz(mur, 15, -13.2, -10.4);
-      rz(mur, 15, -7.6, -3.4);
-      rz(win, 15, -3.4, -0.8);
-      rz(mur, 15, -0.8, 2);
-      rz(mur, 15, 4.6, 8.6);
-      rz(win, 15, 8.6, 11);
-      rz(mur, 15, 11, 13.2);
-      low(-8.2, -6, -10.8, -10.2);
-      low(4.6, 6.8, -10.4, -9.8);
-      high(0.2, 1.4, -10.8, -9.6);
-      low(12.2, 12.8, -11.6, -9);
-      low(-13.4, -11.4, -10.6, -10);
-      // jardins
-      low(18, 21, -10, -9.4, 1.2, hedge);
-      low(-21, -18, -16, -15.4, 1.2, hedge);
-      high(19.4, 20.6, -3.4, -2.2);
-      high(-21.4, -20.2, -9, -7.8);
-      low(-19, -18.4, -4.4, -1.6, 1.2, hedge);
-      low(6, 9, -18.4, -17.8, 1.2, hedge);
-      low(-9.4, -6.4, -18.6, -18, 1.2, hedge);
-      high(-1.6, -0.4, -18.2, -17);
-      low(15, 18, -20.6, -20, 1.2, hedge);
-      high(-15.8, -14.6, -21.6, -20.4);
-      low(20.4, 21, -17.4, -14.6, 1.2, hedge);
-      low(1.6, 4.2, -22.4, -21.8, 1.2, hedge);
-      low(-9, -6.4, -22.6, -22, 1.2, hedge);
+    /* Centre : le patio, entouré de deux ailes qu'on traverse par les portes et les fenêtres. Est et ouest : une moitié jardin
+       (haies, portée moyenne), une moitié orangerie (pièce serrée). Les terrasses relient le tout par le haut. */
+    make({ one, s, low, high, stairs, dalle, wx, wz, grp, lieu }) {
+      const hedge = { c: 'haie' };
+      // --- patio : bassin et arbre
+      one(-2.4, 2.4, -2.4, 2.4, 0, 0.9, 'low', { c: 'eau' });
+      one(-0.8, 0.8, -0.8, 0.8, 0.9, 5, 'high', { c: 'haie' });
+      low(-6, -3.4, -5, -4.4);
+      low(4.8, 5.4, -4.6, -2);
+      // --- aile nord : trois pièces, une terrasse dessus
+      const g = {};
+      wx(-7.25, -10, 10, 0, [[-9.2, -7.4, 'p'], [-5, -2.6, 'f'], [3.2, 5.2, 'p']], 3.1, g); // prettier-ignore
+      wx(-14.75, -10, 10, 0, [[-8.6, -6.6, 'f'], [-4.4, -2.4, 'p'], [1.4, 3.6, 'f'], [6.6, 8.6, 'p']], 3.1, g); // prettier-ignore
+      wz(-9.75, -14.5, -7.5, 0, [[-12.2, -10, 'p']], 3.1, g);
+      wz(9.75, -14.5, -7.5, 0, [[-11.6, -9.4, 'p']], 3.1, g);
+      wz(-1.75, -14.5, -7.5, 0, [[-11.8, -9.6, 'p']], 3.1, g);
+      wz(5.75, -14.5, -7.5, 0, [[-13.6, -11.6, 'p']], 3.1, g);
+      dalle(-10, 10, -15, -7, 3.4, g);
+      s(-8, -5, -11.6, -10.8, 0, 3.1, 'block', { c: 'mur' });
+      low(1, 3.4, -10.2, -9.6);
+      s(-10, -6.4, -7.5, -7, 3.4, 4.5, 'low');
+      s(-2.6, 1.8, -7.5, -7, 3.4, 4.5, 'low');
+      s(6, 10, -7.5, -7, 3.4, 4.5, 'low');
+      s(3.2, 4.4, -12, -10.8, 3.4, 5.7, 'high');
+      s(-6, -3.4, -11.8, -11.2, 3.4, 4.6, 'low');
+      // --- passage latéral du patio, et pergola haute au-dessus
+      s(9.2, 10, -4.6, -0.8, 0, 3.4, 'block', { c: 'mur' });
+      s(-12, -10, -9, -7.6, 0, 3, 'block', { c: 'mur' });
+      s(11.6, 13.2, -10.4, -4, 3.1, 3.4, 'plat', { c: 'dalle' });
+      s(11.6, 13.2, 0.8, 7, 3.1, 3.4, 'plat', { c: 'dalle' });
+      s(10, 11.6, -10.4, -9, 3.1, 3.4, 'plat', { c: 'dalle' });
+      for (const z of [-10.2, -4.6]) s(12.1, 12.7, z, z + 0.6, 0, 3.1, 'high');
+      // --- jardin (nord-est)
+      low(15, 18, -13.2, -12.6, 1.2, hedge);
+      low(19.8, 22.8, -10, -9.4, 1.2, hedge);
+      s(19.6, 24, -14.2, -13.2, 0, 3, 'block', { c: 'haie' });
+      s(12.2, 15, -13.4, -12.4, 0, 3, 'block', { c: 'haie' });
+      high(16, 17.2, -8.4, -7.2, 2.6, hedge);
+      low(18.4, 21.4, -5, -4.4, 1.2, hedge);
+      s(14.6, 15.4, -5.4, -1, 0, 3, 'block', { c: 'haie' });
+      high(22.2, 23.4, -2.6, -1.4, 2.6, hedge);
+      // --- orangerie (nord-ouest)
+      const r = { g: grp(), c: 'rose' };
+      wx(-5.75, -21.5, -14.5, 0, [[-20.6, -18.6, 'f'], [-17, -15.2, 'p']], 3.1, r); // prettier-ignore
+      wx(-13.75, -21.5, -14.5, 0, [[-20.4, -18.4, 'p'], [-17, -15.2, 'f']], 3.1, r); // prettier-ignore
+      wz(-14.75, -13.5, -6, 0, [[-8.8, -7, 'p']], 3.1, r);
+      wz(-21.25, -13.5, -6, 0, [[-9, -7, 'f']], 3.1, r);
+      dalle(-21.5, -14.5, -14, -5.5, 3.4, { g: r.g });
+      s(-18.4, -15, -10.6, -9.8, 0, 3.1, 'block', { g: r.g, c: 'rose' });
+      s(-18.6, -17.4, -10.4, -9.2, 3.4, 5.7, 'high', { g: r.g });
+      s(-21.5, -18.6, -6, -5.5, 3.4, 4.5, 'low', { g: r.g });
+      s(-15, -14.5, -10, -6.6, 3.4, 4.5, 'low', { g: r.g });
+      // --- approche
+      s(-13.6, -12.6, -21.4, -17, 0, 3, 'block', { c: 'mur' });
+      s(-1, 0, -22, -17.6, 0, 3, 'block', { c: 'mur' });
+      s(11, 15.4, -18.8, -17.8, 0, 3, 'block', { c: 'mur' });
+      s(-21.6, -17, -18.4, -17.4, 0, 3, 'block', { c: 'mur' });
+      low(4, 6.8, -19.4, -18.8, 1.2, hedge);
+      low(-8.4, -5.6, -19, -18.4, 1.2, hedge);
+      low(19.6, 22.4, -16.6, -16, 1.2, hedge);
+      high(7.6, 8.8, -22, -20.8, 2.6, hedge);
+      s(-17, -13.6, -21.4, -20.4, 0, 3, 'block', { c: 'mur' });
+      s(17.4, 21.2, -20.2, -19.2, 0, 3, 'block', { c: 'mur' });
+      s(-10.6, -8.4, -19.6, -17.8, 0, 3, 'block', { c: 'mur' });
+      lieu('Patio', null, -9, 9, -7, 7);
+      lieu('Terrasse nord', 'Terrasse sud', -10.2, 10.2, -15.2, -6.8, 3);
+      lieu('Salon', 'Bibliothèque', -10, -1.6, -15, -7);
+      lieu('Cuisine', 'Atelier', -1.6, 5.8, -15, -7);
+      lieu('Bureau', 'Cellier', 5.8, 10, -15, -7);
+      lieu('Pergola est', 'Pergola ouest', 9.8, 13.4, -10.6, 7.2, 3);
+      lieu('Jardin nord', 'Jardin sud', 13.6, 24, -16, -2);
+      lieu('Toit de l’orangerie', 'Toit de la serre', -21.6, -14.4, -14.2, -5.4, 3);
+      lieu('Orangerie', 'Serre', -21.6, -14.4, -14.2, -5.4);
     },
   },
   {
     id: 'chantier',
     n: 'Chantier',
-    d: 'Dalles en hauteur, murs à courir',
+    d: 'Deux dalles séparées par un vide : panneaux à courir',
+    h: 11,
     col: {
       floor: '#64b9ea',
       low: '#22c0cf',
       high: '#eef9fe',
       plat: '#fbfeff',
+      dalle: '#fbfeff',
+      mur: '#ffe6bd',
+      mur2: '#cdeeea',
       run: '#a8e02c',
       stair: '#d3edf9',
       beam: '#ffd943',
+      grue: '#ffb35c',
+      block: '#eef9fe',
       wall: '#c7e7f7',
     },
-    make({ one, s, low, high, stairs, grp }) {
-      one(-4, 4, -3, 3, 0, 1.4, 'plat');
-      one(-0.9, 0.9, -0.9, 0.9, 1.4, 4, 'high');
-      s(-4, -1.4, -3, -2.5, 1.4, 2.5, 'low');
-      stairs(4, 1, -3, -1, 1.4);
-      low(-8.6, -6, -6.8, -6.2);
-      low(6.8, 7.4, -8.6, -5.8);
-      high(2.2, 3.4, -8.2, -7);
-      low(-3.4, -0.6, -8.8, -8.2);
-      high(-9.4, -8.2, -2.4, -1.2);
-      low(8.4, 9, -2.6, 0);
-      s(-13.2, -12.7, -12.4, -4.4, 0, 4.6, 'run');
-      const g = { g: grp() };
-      s(11.6, 17.2, -16, -10, 0, 2.8, 'plat', g);
-      stairs(11.6, -1, -12, -10, 2.8, g);
-      s(11.6, 12.1, -15.6, -12.8, 2.8, 3.9, 'low', g);
-      s(13.4, 16.4, -10.5, -10, 2.8, 3.9, 'low', g);
-      low(10.6, 13.2, -5.6, -5);
-      low(-10.4, -7.8, -12.6, -12);
-      high(-4.4, -3.2, -14.6, -13.4);
-      low(1.2, 4.2, -13, -12.4);
-      high(-16.6, -15.4, -10, -8.8);
-      low(-16, -15.4, -4.2, -1.6);
-      low(14.2, 16.8, -3.4, -2.8);
-      low(-1.4, 1.2, -17.4, -16.8);
-      s(20, 24, -13, -3, 0, 1.4, 'plat');
-      s(20, 20.5, -10, -7, 1.4, 2.5, 'low');
-      s(21.6, 24, -5.4, -4.9, 1.4, 2.5, 'low');
-      low(-21.8, -19, -7.4, -6.8);
-      high(-19.6, -18.4, -14.2, -13);
-      low(-23, -20.4, -18.8, -18.2);
-      low(7.6, 10.4, -20.4, -19.8);
-      high(-9.2, -8, -20, -18.8);
-      high(15.4, 16.6, -22, -20.8);
-      low(-15, -12.2, -21, -20.4);
-      low(-2.2, 0.8, -22.4, -21.8);
-      low(19.2, 21.8, -18.8, -18.2);
+    /* Centre : la grue, au milieu d'une fosse à découvert. Est et ouest : deux dalles à 3,4 m que l'on relie en courant sur les panneaux
+       verts, au-dessus du vide. Dessous, les parkings : couverts et piliers. */
+    make({ one, s, low, high, stairs, dalle, grp, lieu }) {
+      // --- la grue
+      one(-1.3, 1.3, -1.3, 1.3, 0, 6.8, 'block', { c: 'grue' });
+      one(-3.6, 3.6, -3.6, 3.6, 3.1, 3.4, 'plat', { c: 'dalle' });
+      s(-3.6, -1, -3.6, -3.3, 3.4, 4.5, 'low');
+      s(-3.6, -3, -3.6, -3, 0, 3.1, 'high');
+      s(3, 3.6, -3.6, -3, 0, 3.1, 'high');
+      stairs(3.6, 1, -3.4, -1.8, 3.4);
+      low(-6.6, -4, -6.6, -6);
+      low(5, 5.6, -8.6, -5.8);
+      // --- mur de coffrage : ferme le centre, deux ouvertures
+      s(-4.4, 1.4, -12, -11.2, 0, 3, 'block', { c: 'mur' });
+      s(-7.6, -4.4, -14.4, -13.4, 0, 3, 'block', { c: 'mur' });
+      low(3.2, 5.8, -13, -12.4);
+      low(-7, -6.4, -10.8, -8);
+      // --- dalle nord-est, sur piliers
+      const d = {};
+      s(8.4, 17.4, -17, -8, 3.1, 3.4, 'plat', { c: 'dalle', ...d });
+      s(8.4, 9.4, -17, -13, 0, 3.1, 'block', { c: 'mur', ...d });
+      s(8.4, 9.4, -10.4, -8, 0, 3.1, 'block', { c: 'mur', ...d });
+      s(13.6, 14.4, -13.4, -10.2, 0, 3.1, 'block', { c: 'mur', ...d });
+      s(14.4, 16.8, -12.4, -11.6, 0, 3.1, 'block', { c: 'mur', ...d });
+      s(16.6, 17.4, -17, -15, 0, 3.1, 'block', { c: 'mur', ...d });
+      s(16.6, 17.4, -9.6, -8, 0, 3.1, 'block', { c: 'mur', ...d });
+      s(8.4, 8.9, -15, -11.6, 3.4, 4.5, 'low');
+      s(11.6, 15, -8.5, -8, 3.4, 4.5, 'low');
+      s(11, 12.2, -13.4, -12.2, 3.4, 5.7, 'high');
+      low(10.6, 12.4, -11.6, -11);
+      // --- panneaux à courir au-dessus du vide, entre les deux dalles d'un même côté
+      s(9.4, 9.9, -7, 3.6, 2.4, 6.6, 'run');
+      s(13.8, 16.2, -3, -0.6, 3.1, 3.4, 'plat', { c: 'dalle' });
+      s(14.4, 15.6, -2.4, -1.2, 0, 3.1, 'high');
+      s(10.2, 13.6, -5.4, -4.4, 0, 3, 'block', { c: 'mur' });
+      // --- dalle nord-ouest, plus basse, en escalier
+      const w = { g: grp() };
+      s(-17.4, -9.4, -15, -7, 0, 1.6, 'plat', w);
+      s(-17.4, -13.4, -15, -9.8, 1.6, 3.4, 'plat', w);
+      s(-12.4, -9.8, -7.5, -7, 1.6, 2.7, 'low', w);
+      s(-9.9, -9.4, -13.4, -10.4, 1.6, 2.7, 'low', w);
+      s(-17.4, -16.9, -13.6, -10.6, 3.4, 4.5, 'low', w);
+      // --- parkings du bord
+      low(19.4, 22, -14.4, -13.8);
+      high(20.6, 21.8, -10, -8.8);
+      s(19.6, 20.6, -10.6, -7.6, 0, 3, 'block', { c: 'mur' });
+      low(18.6, 21.2, -5.6, -5);
+      s(-20.4, -19.8, -15.6, -7.4, 0, 5, 'run');
+      low(-23.4, -21.4, -10.6, -10);
+      high(-19.6, -18.4, -4.6, -3.4);
+      s(17.6, 18.4, -3.4, 0.8, 0, 3, 'block', { c: 'mur' });
+      // --- approche
+      s(-6, -5, -21.8, -17.4, 0, 3, 'block', { c: 'mur' });
+      s(4.2, 5.2, -20.8, -16.6, 0, 3, 'block', { c: 'mur' });
+      s(13, 18, -21.2, -20.2, 0, 3, 'block', { c: 'mur' });
+      s(-18.6, -13.8, -19.6, -18.6, 0, 3, 'block', { c: 'mur' });
+      low(-1.6, 1.2, -18.4, -17.8);
+      low(8.8, 11.4, -20.8, -20.2);
+      low(-11.4, -8.8, -20, -19.4);
+      low(20.6, 23.2, -18.2, -17.6);
+      low(-23.6, -21, -18.4, -17.8);
+      s(-24, -21, -21.6, -20.6, 0, 3, 'block', { c: 'mur' });
+      s(22, 24, -14.6, -12.8, 0, 3, 'block', { c: 'mur' });
+      s(4.8, 8.2, -23.6, -22.6, 0, 3, 'block', { c: 'mur' });
+      s(-8.8, -7.8, -20, -17, 0, 3, 'block', { c: 'mur' });
+      s(-24, -21.6, -6.4, -5.4, 0, 3, 'block', { c: 'mur' });
+      lieu('Grue', null, -3.8, 3.8, -3.8, 3.8, 3);
+      lieu('Fosse', null, -8, 8, -11, 11);
+      lieu('Dalle nord', 'Dalle sud', 8.2, 17.6, -17.2, -7.8, 3);
+      lieu('Parking nord', 'Parking sud', 8.2, 17.6, -17.2, -7.8);
+      lieu('Gradins nord', 'Gradins sud', -17.6, -9.2, -15.2, -6.8, 1);
+      lieu('Panneaux est', 'Panneaux ouest', 8.2, 17.6, -7.8, 7.8, 2);
+      lieu('Bord est', 'Bord ouest', 17.6, 24, -18, -2);
     },
   },
   {
@@ -293,7 +437,8 @@ export const MAPS = [
       high: '#f2fbff',
       plat: '#e9f7fd',
       dalle: '#ffffff',
-      mur: '#f7fdff',
+      mur: '#ffeed6',
+      mur2: '#d6ecff',
       tour: '#ff9aa8',
       run: '#a8e02c',
       stair: '#d3edf9',
@@ -374,6 +519,14 @@ export const MAPS = [
       high(-22.4, -21.2, -20.6, -19.4);
       low(-22.6, -22, -5.4, -2.8);
       high(-17.2, -16, -3.6, -2.4);
+      // écrans : personne ne se voit dans les deux premières secondes
+      s(-14, -9.2, -17.2, -16.2, 0, 3, 'block', { c: 'mur' });
+      s(-24, -21, -16.9, -15.9, 0, 3, 'block', { c: 'mur' });
+      s(-4.8, -1.8, -9.4, -8.4, 0, 3, 'block', { c: 'mur' });
+      s(5.6, 9.6, -19.6, -18.6, 0, 3, 'block', { c: 'mur' });
+      s(-10, -9, -14.1, -11.1, 0, 3, 'block', { c: 'mur' });
+      s(10.4, 13.4, -23.6, -22.6, 0, 3, 'block', { c: 'mur' });
+      s(-16, -14, -18.8, -17, 0, 3, 'block', { c: 'mur' });
       lieu('Terrasse', null, -3.6, 3.6, -4, 4, 6);
       lieu('Galerie', null, -5.8, 5.8, -6.2, 6.2, 3);
       lieu('Tour', null, -5.8, 5.8, -6.2, 6.2);
@@ -396,7 +549,8 @@ export const MAPS = [
       high: '#e6f7fd',
       plat: '#e9f7fd',
       dalle: '#ffffff',
-      mur: '#fbfeff',
+      mur: '#ffeed6',
+      mur2: '#d4f1ea',
       stair: '#cfeefb',
       beam: '#ffffff',
       haie: '#74c52f',
@@ -462,6 +616,11 @@ export const MAPS = [
       low(18.4, 19, 1, 3.6, 1.2, hedge);
       low(20.4, 23, 8.4, 9, 1.2, hedge);
       high(18, 19.2, 13.4, 14.6);
+      // écrans : l'allée extérieure et l'enfilade des salles ne se voient plus d'un bout à l'autre
+      s(-24, -19, -6.5, -5.5, 0, 3, 'block', { c: 'mur' });
+      s(-2.8, 2.2, -14.4, -13.4, 0, 3.1, 'block', { c: 'mur' });
+      s(8.4, 11.4, -9.3, -8.3, 0, 3.1, 'block', { c: 'mur' });
+      s(16, 18.8, -11.3, -10.3, 0, 3, 'block', { c: 'mur' });
       lieu('Pont', null, -5, 5, -1.2, 1.2, 3);
       lieu('Vide', null, -5, 5, -6, 6);
       lieu('Balcon nord', 'Balcon sud', -4, 4, -19.2, -17, 3);
@@ -486,7 +645,8 @@ export const MAPS = [
       plat: '#e4f6fd',
       quai: '#d9f0fa',
       dalle: '#ffffff',
-      mur: '#ffd6e0',
+      mur: '#ffcfdb',
+      mur2: '#cbe0ff',
       rose: '#dcc6ff',
       stair: '#c9ecfa',
       beam: '#ffffff',
@@ -602,6 +762,16 @@ export const MAPS = [
   },
 ];
 
+// Écrans de 3 m ajoutés selon le format, pour que personne ne se voie dans les premières secondes : [x1, x2, z1, z2], et leur jumeau
+const ECRANS = {
+  marche: { 1: [[-0.4, 3.6, -6.8, -5.8], [-5.6, -2.2, -7.6, -5.2]], 2: [[-10.7, -4.7, -9.6, -8.6], [-11.5, -7.5, -6, -5]] },
+  depot: { 1: [[-6.8, -1.8, -5.2, -4.2], [4, 7, -8.4, -7.4]], 2: [[-9.5, -5.5, -11.6, -10.6], [12.5, 13.5, -5.2, -2.2], [-3.5, -1.5, -13.6, -11.6]], 3: [[-17.5, -14.5, -15.3, -14.3], [-3.1, -0.1, -18.1, -17.1], [-17.5, -14.5, -18.1, -17.1]] },
+  villa: { 1: [[-8, -5, -2.4, -1.4], [-1.2, 4.8, -5.2, -4.2]], 2: [[2.5, 5.5, -11.2, -10.2], [-13.5, -9.5, -3.2, -2.2], [-7.5, -5.5, -4.4, -2.4]], 3: [[-17.5, -11.5, -4.9, -3.9]] },
+  chantier: { 1: [[-4, 2, -6.8, -5.8], [-10, -6, -2.4, -1.4]], 2: [[-11.5, -5.5, -6, -5], [-1.9, 3.1, -7.6, -6.6], [-11.5, -5.5, -3.2, -2.2]], 3: [[-9.5, -5.5, -4.1, -3.1]], 5: [[-9.6, -6.6, -4.1, -3.1]] },
+  observatoire: { 1: [[2.8, 5.8, -2.4, -1.4], [-2, -1, -6, -3]], 2: [[-13.5, -7.5, -5.6, -4.6], [-5.1, -1.1, -4.8, -3.8], [9.7, 11.7, -13.6, -11.6]], 3: [[11.7, 15.7, -3.3, -2.3], [-13.1, -9.1, -3.3, -2.3], [14.5, 17.5, -10.5, -9.5]] },
+  atrium: { 1: [[-1.6, 2.4, -8.8, -7.8], [-3.2, -1.2, -6, -4]], 2: [[-3.1, -1.1, -6, -4], [0.5, 2.5, -13.6, -11.6], [-3.1, -1.1, -8, -6]], 3: [[-3.1, -1.1, -8.1, -6.1], [-10.3, -7.3, -4.1, -3.1], [-9.5, -5.5, -14.5, -13.5]] },
+};
+
 const built = new Map();
 /* Carte prête à jouer pour un format : { boxes, lim, spawns: [équipe 0, équipe 1], extra } */
 export function buildMap(i, f) {
@@ -618,10 +788,33 @@ export function buildMap(i, f) {
     const out = (b) => b.x1 < -hx + 0.05 || b.x2 > hx - 0.05 || b.z1 < -inz - 0.05 || b.z2 > inz + 0.05,
       bad = new Set(L.filter((b) => b.g && out(b)).map((b) => b.g));
     L = L.filter((b) => !b.g || !bad.has(b.g))
-      .map((b) =>
-        b.keep ? b : { ...b, x1: Math.max(b.x1, -hx), x2: Math.min(b.x2, hx), z1: Math.max(b.z1, -inz), z2: Math.min(b.z2, inz) },
-      )
+      .map((b) => {
+        if (b.keep) return b;
+        const q = { ...b, x1: Math.max(b.x1, -hx), x2: Math.min(b.x2, hx), z1: Math.max(b.z1, -inz), z2: Math.min(b.z2, inz) },
+          w = b.x2 - b.x1,
+          d = b.z2 - b.z1,
+          u = q.x2 - q.x1,
+          v = q.z2 - q.z1;
+        // morceau trop petit laissé par la cloison : on l'enlève
+        if (u * v < w * d - 0.01 && b.c !== 'dalle' && ((Math.min(u, v) < 0.9 && Math.min(w, d) >= 0.9) || (u * v < w * d * 0.45 && w * d < 60))) q.x2 = q.x1; // prettier-ignore
+        // fente trop étroite contre la cloison : on la bouche
+        else if (!b.g && b.y1 < 0.1 && b.t !== 'stair') {
+          if (q.x2 < hx && hx - q.x2 < 0.95) q.x2 = hx;
+          if (q.x1 > -hx && q.x1 + hx < 0.95) q.x1 = -hx;
+        }
+        return q;
+      })
       .filter((b) => b.x2 - b.x1 > 0.35 && b.z2 - b.z1 > 0.35);
+  }
+  for (const [x1, x2, z1, z2] of ECRANS[M.id]?.[f] || []) {
+    L.push({ x1, x2, z1, z2, y1: 0, y2: 3, t: 'block', c: 'mur' });
+    L.push({ x1: -x2, x2: -x1, z1: -z2, z2: -z1, y1: 0, y2: 3, t: 'block', c: 'mur' });
+  }
+  // moitié nord en teintes chaudes, moitié sud en teintes froides : on sait toujours de quel côté on se trouve
+  for (const b of L) {
+    const z = b.z1 + b.z2 || b.x1 + b.x2,
+      c = (b.c || b.t) + '2';
+    if (z > 0 && M.col[c]) b.c = c;
   }
   // écrans devant l'apparition : on ne voit jamais un joueur qui revient depuis le milieu
   const sc = { 1: [[-6.6, -1.8], [3.2, 7.8]], 2: [[-9.5, -4.5], [-1.6, 3], [6, 10.6]], 3: [[-14, -9], [-5.6, -0.6], [3, 8], [11.4, 15.6]], 5: [[-21, -15.6], [-11.6, -6.4], [-2.6, 2.6], [6.4, 11.6], [15.6, 21]] }[f]; // prettier-ignore
