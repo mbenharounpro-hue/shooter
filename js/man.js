@@ -185,34 +185,93 @@ function limb(u, l, a, end, l1, l2, pole) {
   bone(u, a, d1, f);
   bone(l, _e, d2, f);
 }
-// Relâche l'écart entre l'ancienne et la nouvelle pose au lieu de figer le personnage pendant un fondu
+/* Inertialisation (Gears of War 4, D. Bollo) : au changement de geste, l'écart entre l'ancienne pose et la nouvelle
+   part avec la vitesse qu'avait le membre, puis s'éteint sur un ressort amorti critique. Pas de fondu figé,
+   pas de départ sec : le bras lancé finit son élan avant de rejoindre le nouveau geste. */
+const qLog = (q, o) => {
+  const w = cl(q.w, -1, 1),
+    s = q.w < 0 ? -1 : 1,
+    a = 2 * Math.acos(Math.abs(w)),
+    sn = Math.sqrt(Math.max(0, 1 - w * w));
+  return sn < 1e-6 ? o.set(0, 0, 0) : o.set(q.x * s, q.y * s, q.z * s).multiplyScalar(a / sn);
+};
+const qExp = (v, o) => {
+  const a = v.length();
+  if (a < 1e-8) return o.set(0, 0, 0, 1);
+  const s = Math.sin(a / 2) / a;
+  return o.set(v.x * s, v.y * s, v.z * s, Math.cos(a / 2));
+};
+const _iq = new THREE.Quaternion(),
+  _lv = V();
+function decay(x, v, y, dt) {
+  const e = Math.exp(-y * dt),
+    j = v.clone().addScaledVector(x, y);
+  x.addScaledVector(j, dt).multiplyScalar(e);
+  v.addScaledVector(j, -y * dt).multiplyScalar(e);
+}
 function settle(m, T, dt, rate) {
+  if (!(dt > 0)) dt = 0; // pose recalculée sans que le temps avance : pas de vitesse à en tirer
   const fresh = m.key !== T.key;
   m.key = T.key;
-  const k = Math.exp(-rate * dt);
+  const y = rate * 2; // même tenue qu'avant, sans la cassure du départ
+  m.ov ||= {};
+  m.oP ||= {};
+  m.qv ||= {};
+  m.qP ||= {};
   for (const n in T.v) {
     const t = T.v[n];
+    if (!Number.isFinite(t.x + t.y + t.z)) {
+      if (!m.out[n]) m.out[n] = V();
+      continue;
+    }
+    if (m.off[n] && !Number.isFinite(m.out[n].x + m.out[n].y + m.ov[n].x + m.off[n].x)) m.off[n] = null;
     if (!m.off[n]) {
       m.off[n] = V();
-      m.out[n] = t.clone();
+      m.out[n] = m.out[n] && Number.isFinite(m.out[n].x + m.out[n].y + m.out[n].z) ? m.out[n] : t.clone();
+      m.ov[n] = V();
+      m.oP[n] = t.clone();
     }
-    if (fresh) m.off[n].copy(m.out[n]).sub(t);
-    else m.off[n].multiplyScalar(k);
+    if (fresh) {
+      m.off[n].copy(m.out[n]).sub(t);
+      // vitesse du membre à l'instant du changement : elle se prolonge un peu dans le nouveau geste
+      if (dt > 0) m.ov[n].copy(m.out[n]).sub(m.oP[n]).divideScalar(dt);
+      else m.ov[n].set(0, 0, 0);
+      if (m.ov[n].length() > 6) m.ov[n].setLength(6);
+    } else if (dt > 0) decay(m.off[n], m.ov[n], y, dt);
     if (m.off[n].length() > 2) m.off[n].setLength(2);
+    m.oP[n].copy(m.out[n]);
     m.out[n].copy(t).add(m.off[n]);
   }
   for (const n in T.q) {
     const t = T.q[n];
+    if (!Number.isFinite(t.x + t.y + t.z + t.w)) {
+      // pose pas encore calculable : on garde l'ancienne
+      if (!m.qout[n]) m.qout[n] = new THREE.Quaternion();
+      continue;
+    }
+    if (m.qoff[n] && !Number.isFinite(m.qout[n].x + m.qout[n].w + m.qv[n].x.x)) m.qoff[n] = null; // on repart propre
+    if (!m.qoff[n] && m.qout[n] && !Number.isFinite(m.qout[n].x + m.qout[n].w)) m.qout[n] = null;
     if (!m.qoff[n]) {
       m.qoff[n] = new THREE.Quaternion();
-      m.qout[n] = t.clone();
+      m.qout[n] = m.qout[n] || t.clone();
+      m.qv[n] = { x: V(), v: V() };
+      m.qP[n] = t.clone();
     }
-    if (fresh) m.qoff[n].copy(m.qout[n]).multiply(t.clone().invert());
-    else m.qoff[n].slerp(ID, 1 - k);
+    const S = m.qv[n];
+    if (fresh) {
+      m.qoff[n].copy(m.qout[n]).multiply(_iq.copy(t).invert());
+      qLog(m.qoff[n], S.x);
+      if (dt > 0) qLog(_iq.copy(m.qout[n]).multiply(m.qP[n].clone().invert()), S.v).divideScalar(dt);
+      else S.v.set(0, 0, 0);
+      if (S.v.length() > 12) S.v.setLength(12); // au plus une dizaine de degrés de dépassement
+    } else if (dt > 0) {
+      decay(S.x, S.v, y, dt);
+      qExp(S.x, m.qoff[n]);
+    }
+    m.qP[n].copy(m.qout[n]);
     m.qout[n].copy(m.qoff[n]).multiply(t);
   }
 }
-const ID = new THREE.Quaternion();
 
 /* s : { p, v, mode, aimYaw, pitch, combat, crouch, dd, n, side, prog, cover, blind, reload, sh, plant, air } */
 // Ressort amorti : arrive vite, sans dépasser ni s'arrêter net
@@ -341,7 +400,8 @@ export function poseMan(m, s, dt) {
   // réception : on sait à quelle vitesse on tombait, et sur quel pied on arrive
   if (mode === 'air' || mode === 'vault') m.vyA = s.v.y;
   else {
-    if (mode === 'ground' && m.vyA < -2.5) m.land = Math.max(m.land, cl(-m.vyA / 13, 0, 1));
+    // réception : un coup de ressort, le bassin descend en 0,07 s puis remonte, au lieu de tomber d'un bloc
+    if (mode === 'ground' && m.vyA < -2.5) m.landV = (m.landV || 0) + cl(-m.vyA / 13, 0, 1) * 30;
     if (mode === 'ground' && m.lt === 0 && sp > 2 && (m.was === 'air' || m.was === 'vault' || m.was === 'wheel'))
       m.ph = (m.was === 'vault' ? -1 : m.lead) > 0 ? 0.5 : 0;
     m.vyA = 0;
@@ -356,6 +416,7 @@ export function poseMan(m, s, dt) {
     m.offWall = m.was === 'wallrun' && m.jump ? m.wn : null;
   }
   m.was = mode;
+  if (mode !== 'ground' && mode !== 'cover') m.lk = m.so = m.stp = null; // décollé : plus d'appui à tenir
   // vitesse « attendue » : l'écart avec la vraie donne l'élan du départ, le freinage et l'inclinaison en virage
   m.vl ||= v.clone();
   if (mode === 'ground') m.vl.lerp(v, 1 - Math.exp(-dt / 0.27));
@@ -370,7 +431,17 @@ export function poseMan(m, s, dt) {
     const ac = v.clone().sub(m.pv).divideScalar(dt);
     if (ac.length() > 40) ac.setLength(40);
     m.pv.copy(v);
-    m.lean.lerp(ac.multiplyScalar(0.0075), 1 - Math.exp(-9 * dt));
+    // ressort un peu souple : le buste dépasse légèrement au freinage et au départ, puis se pose (poids, inertie)
+    const goal = ac.multiplyScalar(0.0075);
+    m.leanV ||= V();
+    const n = Math.max(1, Math.ceil(dt * 240)),
+      h = dt / n;
+    for (let i = 0; i < n; i++) {
+      m.leanV.addScaledVector(goal.clone().sub(m.lean), 121 * h).addScaledVector(m.leanV, -2 * 0.55 * 11 * h);
+      m.lean.addScaledVector(m.leanV, h);
+    }
+    if (m.lean.length() > 0.5) m.lean.setLength(0.5);
+    if (!Number.isFinite(m.lean.x + m.lean.z)) m.lean.set(0, 0, 0), m.leanV.set(0, 0, 0);
   }
   // encaissement des balles : ressort amorti sur le buste
   for (const a of ['x', 'z']) {
@@ -380,7 +451,16 @@ export function poseMan(m, s, dt) {
     m[f] += m[w] * dt;
   }
   m.rec *= Math.exp(-13 * dt);
-  m.land *= Math.exp(-8 * dt);
+  {
+    const n = Math.max(1, Math.ceil(dt * 240)) || 1,
+      h = dt > 0 ? dt / n : 0;
+    if (!Number.isFinite(m.land + (m.landV || 0))) m.land = m.landV = 0;
+    m.landV ||= 0;
+    for (let i = 0; i < n; i++) {
+      m.landV = (m.landV || 0) + (-196 * m.land - 2 * 0.75 * 14 * m.landV) * h;
+      m.land = cl(m.land + m.landV * h, -0.12, 1.2);
+    }
+  }
   m.hip *= Math.exp(-10 * dt);
 
   const T = {
@@ -504,6 +584,69 @@ export function poseMan(m, s, dt) {
           if (u > 0.9) m.fg[i] = p.y + g1;
         }
       }
+      // Pied d'appui verrouillé au sol : une fois posé il ne bouge plus tant que la jambe peut suivre.
+      // À l'arrêt, les pieds restent où ils sont et se replacent par petits pas, un à la fois.
+      if (frame !== 'wall' && (mode === 'ground' || mode === 'cover')) {
+        m.lk ||= [null, null];
+        m.so ||= [null, null];
+        const wx = p.x + q.x,
+          wz = p.z + q.z,
+          L = m.lk[i];
+        if (m.amp >= 0.3 && f < duty) {
+          m.so[i] = null;
+          if (!L) m.lk[i] = { x: wx, z: wz };
+          else {
+            let ex = L.x - wx,
+              ez = L.z - wz;
+            const e = Math.hypot(ex, ez);
+            if (e > 0.25) {
+              // la jambe ne peut plus suivre (virage sec, choc) : le pied glisse juste ce qu'il faut, sans sauter
+              ex *= 0.25 / e;
+              ez *= 0.25 / e;
+              L.x = wx + ex;
+              L.z = wz + ez;
+            }
+            q.x += ex;
+            q.z += ez;
+          }
+        } else if (m.amp >= 0.3) {
+          // en l'air : il part d'où il était posé et rejoint la trajectoire prévue avant le milieu du pas
+          const u = (f - duty) / (1 - duty);
+          if (L) {
+            m.so[i] = { x: L.x - wx, z: L.z - wz };
+            m.lk[i] = null;
+          }
+          const o = m.so[i];
+          if (o && Math.hypot(o.x, o.z) < 0.6) {
+            const k = 1 - sm(u / 0.55);
+            q.x += o.x * k;
+            q.z += o.z * k;
+          }
+        } else {
+          // presque immobile
+          let A = L || (m.lk[i] = { x: wx, z: wz });
+          const S = m.stp;
+          if (S && S.i === i) {
+            S.t = Math.min(1, S.t + dt / S.T);
+            const k = sm(S.t);
+            q.x = mix(S.x, wx, k) - p.x;
+            q.z = mix(S.z, wz, k) - p.z;
+            q.y += Math.sin(Math.PI * S.t) * S.h;
+            if (S.t >= 1) {
+              m.lk[i] = { x: wx, z: wz };
+              m.stp = null;
+              m.lastStep = i;
+              m.foot = 1;
+            }
+          } else {
+            const e = Math.hypot(A.x - wx, A.z - wz);
+            if (e > 1.2) A = m.lk[i] = { x: wx, z: wz }; // téléporté
+            else if (!S && e > 0.13 && (m.lastStep !== i || e > 0.3)) m.stp = { i, t: 0, x: A.x, z: A.z, T: mix(0.17, 0.24, cl(e / 0.5, 0, 1)), h: mix(0.05, 0.1, cl(e / 0.5, 0, 1)) };
+            q.x = A.x - p.x;
+            q.z = A.z - p.z;
+          }
+        }
+      }
       out.push([q, ff.clone().applyAxisAngle(fr, -pt * m.amp)]);
     }
     // le bassin est au plus bas au milieu de l'appui, au plus haut en suspension
@@ -542,7 +685,15 @@ export function poseMan(m, s, dt) {
     chU.addScaledVector(dir, m.gr * (m.gr > 0 ? 0.3 : 0.16));
     pelUp.addScaledVector(dir, m.gr * 0.1);
     pel.y -= Math.max(0, -m.gr) * 0.05;
-    if (sp < 0.4) chU.addScaledVector(F, Math.sin(m.t * 1.9) * 0.012);
+    if (sp < 0.4) {
+      // à l'arrêt : il respire, et son poids passe lentement d'une jambe à l'autre
+      const still = 1 - m.amp,
+        shift = Math.sin(m.t * 0.55) * 0.6 + Math.sin(m.t * 0.23 + 1.3) * 0.4;
+      chU.addScaledVector(F, Math.sin(m.t * 1.9) * 0.012);
+      pel.addScaledVector(fr, shift * 0.018 * still);
+      pelUp.addScaledVector(fr, -shift * 0.03 * still);
+      chU.addScaledVector(fr, shift * 0.02 * still);
+    }
     return dir;
   };
   /* Corps allongé. Il pivote autour de son axe selon l'endroit visé :
@@ -1899,7 +2050,11 @@ export function poseMan(m, s, dt) {
   // jambes repliées : le point bas du personnage remonte d'un coup, le corps lui ne doit pas sauter à l'écran
   const tk = s.tuck || 0;
   if (tk !== (m.tk || 0)) {
-    for (const n in m.out) if (!['dR', 'uR', 'dL', 'kL', 'kR'].includes(n)) m.out[n].y -= tk - (m.tk || 0);
+    for (const n in m.out)
+      if (!['dR', 'uR', 'dL', 'kL', 'kR'].includes(n)) {
+        m.out[n].y -= tk - (m.tk || 0);
+        if (m.oP?.[n]) m.oP[n].y -= tk - (m.tk || 0); // décalage d'affichage, pas un mouvement
+      }
     T.key += '#' + tk;
     m.key = '';
     m.tk = tk;
