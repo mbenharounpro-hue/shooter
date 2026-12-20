@@ -911,6 +911,14 @@ function flip(d, T, n, g) {
   S.cloth();
   S.woosh();
 }
+// grand mur devant soi, même fin et même collé contre : on sonde de tout près jusqu'à `max`
+const bigWall = (dx, dz, max) => {
+  for (let d = 0.1; d < max + 0.1; d += 0.15) {
+    const q = wallAt(P.p, dx, dz, Math.min(d, max));
+    if (q) return q.b.y2 - P.p.y > 1.9 ? q : null;
+  }
+  return null;
+};
 // temps avant de toucher le sol, en gardant cette trajectoire
 const airLeft = () => {
   const h = Math.min(40, P.p.y - groundAt(P.p.x + P.v.x * 0.3, P.p.z + P.v.z * 0.3, P.p.y + 0.1));
@@ -1030,8 +1038,8 @@ function player(dt, pd) {
     }
     /* Rebond plongé : foncer droit dans un mur et plonger repousse le corps en arrière, en hauteur,
        sans quitter la cible des yeux. Avant, ce plongeon s'écrasait contre la paroi. */
-    const bw = wl && !offWall && P.st !== 'flip' && P.wj < 2 ? wallAt(P.p, dir.x, dir.z, 0.6) : null,
-      bounce = !!bw && bw.b.y2 - P.p.y > 1.9 && dir.x * bw.n.x + dir.z * bw.n.z < -0.75;
+    const bw = wl && !offWall && P.st !== 'flip' && P.wj < 2 ? bigWall(dir.x, dir.z, 0.6) : null,
+      bounce = !!bw && dir.x * bw.n.x + dir.z * bw.n.z < -0.75;
     if (bounce) {
       const n = bw.n,
         k = 2 * (dir.x * n.x + dir.z * n.z);
@@ -1531,8 +1539,8 @@ function player(dt, pd) {
   } else P.coy -= pd;
   P.stick = Math.max(0, (P.stick || 0) - dt);
   // salto mural : reculer + sauter face à un mur. La face n'a pas besoin d'être bien droite devant soi.
-  const fw = iz < 0 && P.wj < 2 && !P.heavy ? wallAt(P.p, f.x, f.z, P.g ? 0.8 : 0.55) : null;
-  P.canFlip = !!fw && fw.b.y2 - P.p.y > 1.9;
+  const fw = iz < 0 && P.wj < 2 && !P.heavy ? bigWall(f.x, f.z, P.g ? 0.8 : 0.55) : null;
+  P.canFlip = !!fw;
   if (jump && P.canFlip) {
     const n = fw.n,
       a = P.v.x * n.x + P.v.z * n.z;
