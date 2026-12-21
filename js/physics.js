@@ -258,6 +258,12 @@ export function ragdoll(m, vel, dir, part, k = 1) {
     rel('haR', 'faR'),
     rel('ftL', 'shL'),
     rel('ftR', 'shR'),
+    // os de détail : ils suivent leur voisin
+    rel('neck', 'chest'),
+    rel('clL', 'chest'),
+    rel('clR', 'chest'),
+    rel('toL', 'ftL'),
+    rel('toR', 'ftR'),
     ...(m.kit
       ? m.kit.map((id) => rel(m.guns[id][0], { R: 'faR', L: 'faL', hip: 'thR' }[m.at?.[id]] || 'chest'))
       : m.gun.map((g, i) => rel(g, i ? 'faL' : 'faR'))),

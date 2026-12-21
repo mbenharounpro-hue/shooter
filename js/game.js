@@ -2328,7 +2328,7 @@ function hurt(d, by, dir, part) {
   S.hurt();
   shake = Math.max(shake, 0.22);
   if (dir) {
-    flinch(pm, dir, 0.6);
+    flinch(pm, dir, 0.6, part);
     hurtDir = Math.atan2(-dir.x, -dir.z) + Math.PI;
     hurtDT = 1;
   }
@@ -2907,7 +2907,7 @@ function hitNet(b, s, part, e) {
   const z = ZONE[part],
     oneTap = s.melee || s.wp.one || (part === 'head' && (s.wid !== 'pompe' || s.gone < POMPE_HEAD)),
     d = oneTap ? 200 : s.dmg * falloff(s.wp, s.gone) * z.k;
-  flinch(b.m, s.d, part === 'head' ? 1.3 : 0.8);
+  flinch(b.m, s.d, part === 'head' ? 1.3 : 0.8, part);
   b.flash = 0.07;
   b.hitD = s.d.clone();
   b.hitP = part;
@@ -2951,7 +2951,7 @@ function hitBot(b, s, part, e) {
     b.expo = 0;
   }
   b.hp -= d;
-  flinch(b.m, s.d, part === 'head' ? 1.3 : 0.8);
+  flinch(b.m, s.d, part === 'head' ? 1.3 : 0.8, part);
   b.flash = 0.07;
   stats.hit++;
   P.adr = Math.min(100, P.adr + C.adrHit);
@@ -3500,6 +3500,31 @@ let myTrail = null;
 const BOLT = 0.8; // durée du geste de verrou
 // main qui tient l'arête : à gauche du corps, vu de dos
 const hold = (H) => ({ x: H.x - H.n.x * (R + 0.09) - H.n.z * 0.17, y: H.y, z: H.z - H.n.z * (R + 0.09) + H.n.x * 0.17 });
+// Regard vivant : hors visée, la tête va chercher l'adversaire le plus proche qu'il voit devant lui
+let gazeT = 0,
+  gazeP = null;
+function gazeAt(dt) {
+  if ((gazeT -= dt) > 0) return gazeP;
+  gazeT = 0.25;
+  gazeP = null;
+  let best = 28;
+  const fx = -Math.sin(yaw),
+    fz = -Math.cos(yaw),
+    e = { x: P.p.x, y: P.p.y + 1.6, z: P.p.z };
+  for (const b of bots) {
+    if (!b.alive || pal(b)) continue;
+    const dx = b.p.x - e.x,
+      dz = b.p.z - e.z,
+      d = Math.hypot(dx, dz);
+    if (d > best || d < 1.2 || (dx * fx + dz * fz) / d < -0.25) continue;
+    const dy = b.p.y + 1.5 - e.y,
+      L = Math.hypot(dx, dy, dz);
+    if (ray(e, { x: dx / L, y: dy / L, z: dz / L }, L).t < L - 0.6) continue;
+    best = d;
+    gazeP = { x: b.p.x, y: b.p.y + 1.5, z: b.p.z };
+  }
+  return gazeP;
+}
 function pose(pd) {
   if (TEST && window.__NOPOSE) return; // bancs d'essai : la physique seule
   let mode = P.st;
@@ -3531,6 +3556,7 @@ function pose(pd) {
     dd: P.dd,
     n: wr || P.st === 'wheel' || P.st === 'hang' || P.st === 'wallclimb' ? P.wn : null,
     wd: guard,
+    gaze: gazeAt(pd),
     side: wr ? (P.wn.x * -P.dd.z + P.wn.z * P.dd.x > 0 ? -1 : 1) : P.side,
     prog:
       P.lift && ['vault', 'mantle'].includes(mode)

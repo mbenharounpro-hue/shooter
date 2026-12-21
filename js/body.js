@@ -3,7 +3,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 export const LEN = { pelvis: 0.15, spine: 0.14, chest: 0.34, head: 0.24, ua: 0.28, fa: 0.25, th: 0.44, sh: 0.43 };
-export const BONES = ['pelvis', 'spine', 'chest', 'head', 'uaL', 'uaR', 'faL', 'faR', 'haL', 'haR', 'thL', 'thR', 'shL', 'shR', 'ftL', 'ftR']; // prettier-ignore
+export const BONES = ['pelvis', 'spine', 'chest', 'head', 'uaL', 'uaR', 'faL', 'faR', 'haL', 'haR', 'thL', 'thR', 'shL', 'shR', 'ftL', 'ftR', 'neck', 'clL', 'clR', 'toL', 'toR']; // prettier-ignore
+/* Os de détail (cou, clavicules, orteils) : ils ne portent que la peau et les vêtements, jamais les zones touchées. */
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 /* os, bout A, bout B, rayon en A, rayon en B, zone touchée.
    Ce sont les volumes que les balles touchent, les mêmes pour toutes les tenues ; la peau et les vêtements les épousent. */
@@ -44,6 +45,7 @@ const REST = (() => {
   o.spine = frame(V(0, 1.05, 0), up, F);
   o.chest = frame(V(0, 1.19, 0), up, F);
   o.head = frame(V(0, 1.56, 0), up, F);
+  o.neck = frame(V(0, 1.49, 0), up, F);
   for (const [s, k] of [
     ['L', -1],
     ['R', 1],
@@ -57,6 +59,8 @@ const REST = (() => {
     o['th' + s] = frame(V(h, 0.93, 0), dn, F);
     o['sh' + s] = frame(V(h, 0.93 - LEN.th, 0), dn, F);
     o['ft' + s] = frame(V(h, 0.93 - LEN.th - LEN.sh, 0), up, F);
+    o['to' + s] = frame(V(h, 0.93 - LEN.th - LEN.sh - 0.025, -0.07), up, F); // à l'articulation des orteils
+    o['cl' + s] = frame(V(0.03 * k, 1.43, 0), V(k, 0, 0), F); // du sternum vers l'épaule
   }
   return o;
 })();
@@ -94,7 +98,7 @@ function parts(o, g, lo = 1) {
     add = (id, h, k, L, f, gr, side = '') => P.push({ id, h: side === 'gear' ? h : h * lo, k, L, f, gr, side });
   // --- corps
   add(1, 0.0125, 0.03, [['head', [0, 0.121, 0.002], [0, 0.131, 0.002], 0.126, 0.126]]);
-  add(3, 0.02, 0.03, [['chest', [0, 0.31, 0], [0, 0.39, 0], 0.048, 0.046]]);
+  add(3, 0.02, 0.03, [['neck', [0, 0.01, 0], [0, 0.09, 0], 0.048, 0.046]]);
   if (o === 2)
     // short : un bassin de tissu
     add(10, 0.0165, 0.03, [['pelvis', [-0.056, 0, 0], [0.056, 0, 0], 0.126, 0.126]]);
@@ -115,9 +119,10 @@ function parts(o, g, lo = 1) {
     ]);
     // bottes : tige large, bout rond, semelle épaisse
     const foot = (e) => [
-      ['ft' + s, [0, -0.02, 0.03], [0, -0.022, -0.1], 0.073 + e, 0.074 + e],
-      ['ft' + s, [-0.016, -0.03, -0.06], [-0.02, -0.024, -0.148], 0.06 + e, 0.068 + e],
-      ['ft' + s, [0.016, -0.03, -0.06], [0.02, -0.024, -0.148], 0.06 + e, 0.068 + e],
+      ['ft' + s, [0, -0.02, 0.03], [0, -0.022, -0.06], 0.073 + e, 0.074 + e],
+      ['to' + s, [0, 0.003, 0.0], [0, 0.003, -0.03], 0.073 + e, 0.072 + e],
+      ['to' + s, [-0.016, -0.005, 0.01], [-0.02, 0.001, -0.078], 0.06 + e, 0.068 + e],
+      ['to' + s, [0.016, -0.005, 0.01], [0.02, 0.001, -0.078], 0.06 + e, 0.068 + e],
     ];
     add(
       6,
@@ -168,6 +173,8 @@ function parts(o, g, lo = 1) {
       ['chest', [-0.058, 0.07, 0], [0.058, 0.07, 0], 0.13, 0.13],
       ['chest', [-0.08, 0.2, 0], [0.08, 0.2, 0], 0.132, 0.132],
       ['chest', [0, 0.28, 0], [0, o === 2 ? 0.28 : puff ? 0.33 : 0.31, 0], puff ? 0.088 : 0.08, puff ? 0.085 : 0.074],
+      ['clL', [0, 0.06, 0], [0, 0.15, 0], 0.074, 0.07],
+      ['clR', [0, 0.06, 0], [0, 0.15, 0], 0.074, 0.07],
     ],
     (p, d) => {
       const y = p.y - HEM;

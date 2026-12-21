@@ -2182,12 +2182,29 @@ export function poseMan(m, s, dt) {
   B.spine.quaternion.copy(qSp);
   B.chest.position.copy(cb);
   B.chest.quaternion.copy(qCh);
-  const nk = V(0, 0.37, 0).applyQuaternion(qCh).add(cb);
-  B.head.position.copy(nk);
+  const nk = V(0, 0.3, 0).applyQuaternion(qCh).add(cb);
+  B.neck.position.copy(nk);
   {
     // à l'arrêt, le regard bouge de temps en temps de quelques degrés, puis se repose
     if (!m.gz || m.t > m.gz.t) m.gz = { t: m.t + 1.4 + Math.random() * 2.8, y: (Math.random() - 0.5) * 0.22, p: (Math.random() - 0.5) * 0.1 };
     const hd = m.qout.hd.clone();
+    // regard vivant : la tête se tourne vers l'adversaire repéré, sans dépasser ce que permet le cou
+    const free = s.gaze && !s.combat && !['dive', 'roll', 'lroll', 'flip', 'wheel', 'mantle', 'hang', 'wallclimb', 'land', 'getup'].includes(mode);
+    m.gw = mix(m.gw || 0, free ? 0.8 : 0, 1 - Math.exp(-5 * dt));
+    if (m.gw > 0.01 && s.gaze) {
+      const d = V(s.gaze.x - nk.x, s.gaze.y - nk.y - 0.1, s.gaze.z - nk.z).normalize(),
+        cf = V(0, 0, -1).applyQuaternion(qCh).setY(0).normalize(),
+        h = V(d.x, 0, d.z).normalize(),
+        lim = 1.15;
+      if (cf.dot(h) < Math.cos(lim)) {
+        const p1 = cf.clone().applyAxisAngle(UP, lim),
+          p2 = cf.clone().applyAxisAngle(UP, -lim);
+        h.copy(p1.dot(h) > p2.dot(h) ? p1 : p2);
+      }
+      const y = cl(d.y, -0.45, 0.45);
+      d.set(h.x, 0, h.z).multiplyScalar(Math.sqrt(1 - y * y)).setY(y);
+      hd.slerp(qUF(V(0, 1, 0).applyQuaternion(qCh).lerp(UP, 0.7), d), m.gw);
+    }
     if (still > 0.01) {
       hd.premultiply(new THREE.Quaternion().setFromAxisAngle(UP, m.gz.y * still));
       hd.premultiply(new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0).applyQuaternion(hd), m.gz.p * still + br * 0.008));
@@ -2196,6 +2213,9 @@ export function poseMan(m, s, dt) {
       a = 2 * Math.acos(cl(Math.abs(d.w), 0, 1)),
       tH = qCh.clone().slerp(hd, a > 1.25 ? 1.25 / a : 1);
     B.head.quaternion.copy(soft ? qSpring(m.jHd, tH, aimHard ? 40 : 20, aimHard ? 0.85 : 0.58, dt, 0.35) : tH);
+    // cou : il prend la moitié de la rotation de la tête, qui se pose au bout
+    B.neck.quaternion.copy(qCh).slerp(B.head.quaternion, 0.45);
+    B.head.position.copy(nk).add(V(0, 0.07, 0).applyQuaternion(B.neck.quaternion));
   }
   for (const [S, si] of [
     ['L', -1],
@@ -2210,6 +2230,17 @@ export function poseMan(m, s, dt) {
     limb(B['th' + S], B['sh' + S], hp, ft, LEN.th, LEN.sh, O['k' + S]);
     B['ft' + S].position.copy(ft);
     B['ft' + S].quaternion.copy(m.qout['f' + S]);
+    {
+      // orteils : quand le talon se lève, ils restent à plat et le pied plie à leur base
+      const fq = m.qout['f' + S],
+        to = V(0, -0.025, -0.07).applyQuaternion(fq).add(ft),
+        fw = V(0, 0, -1).applyQuaternion(fq),
+        gy = groundAt(to.x, to.z, to.y + 0.25),
+        near = sm(1 - (to.y - gy - 0.02) / 0.07),
+        bend = cl(Math.asin(cl(-fw.y, -1, 1)), 0, 1.05) * near - 0.12 * (1 - near) * cl(sp / 4, 0, 1);
+      B['to' + S].position.copy(to);
+      B['to' + S].quaternion.copy(fq).multiply(_q1.setFromAxisAngle(V(1, 0, 0), bend));
+    }
   }
   const sh0 = swing * (mode === 'ground' && !s.combat ? 0.035 : 0),
     lift = (Math.sin(m.br) * 0.5 + 0.5) * 0.007 * mix(1, 2, m.ex), // les épaules montent à l'inspiration
@@ -2228,6 +2259,21 @@ export function poseMan(m, s, dt) {
       L = d.length();
     if (L > 0.36) S.addScaledVector(d, (Math.min(L - 0.36, 0.16) / L) * 0.38);
     S.y += cl((H.y + p.y - S.y + 0.05) / 0.35, 0, 1) * 0.03;
+  }
+  if (m.armK) {
+    const A = m.armK;
+    A.v += (-160 * A.x - 2 * 0.5 * 12.6 * A.v) * dt;
+    A.x += A.v * dt;
+    if (Math.abs(A.x) + Math.abs(A.v) < 0.002) m.armK = null;
+    else (A.s === 'R' ? sR : sL).add(V(0, 0.02 * A.x, 0.11 * A.x).applyQuaternion(qCh));
+  }
+  for (const [S, sho, k] of [
+    ['R', sR, 1],
+    ['L', sL, -1],
+  ]) {
+    const st = V(0.03 * k, 0.24, 0).applyQuaternion(qCh).add(cb);
+    B['cl' + S].position.copy(st);
+    qUF(sho.clone().sub(st), V(0, 0, -1).applyQuaternion(qCh), B['cl' + S].quaternion);
   }
   m.rk = mix(
     m.rk || 0,
@@ -2363,6 +2409,11 @@ function carry(m, s, dt, { p, B, sR, sL, cR, cB, dn, F }) {
   for (const id of m.kit) {
     const at = (m.at[id] = where(m, id)),
       to = pose(id, at);
+    // armes portées dans le dos ou à la hanche : tenues par une sangle, elles ballottent avec le corps
+    if ((at === 'bR' || at === 'bL' || at === 'hip') && !(m.sw && w.G[id])) {
+      m.gb ||= {};
+      to.q = qSpring((m.gb[id] ||= {}), to.q, at === 'hip' ? 18 : 13, 0.3, dt, 0.22).clone();
+    } else if (m.gb) delete m.gb[id];
     if (m.sw && w.G[id]) {
       const [a, b] = w.G[id],
         e = sm((u - a) / (b - a));
@@ -2483,8 +2534,31 @@ export function raySpheres(list, o, d, max) {
   for (let i = 0; i < H.length; i += 2) if (H[i] <= far && (part === null || RANK[H[i + 1]] > RANK[part])) part = H[i + 1];
   return { t, part };
 }
-export function flinch(m, d, k = 1) {
-  m.fvx += d.x * 5 * k;
-  m.fvz += d.z * 5 * k;
+/* Impact de balle : le corps encaisse là où il est touché.
+   Tête rejetée, épaule chassée en arrière, genou qui plie, ou buste poussé ; la colonne transmet le choc. */
+export function flinch(m, d, k = 1, part = 'body') {
+  m.fvx += d.x * 5 * k * (part === 'leg' ? 0.4 : 1);
+  m.fvz += d.z * 5 * k * (part === 'leg' ? 0.4 : 1);
+  const ax = V(d.z, 0, -d.x); // axe qui fait basculer le haut du corps dans le sens de la balle
+  if (ax.lengthSq() < 1e-6) return;
+  ax.normalize();
+  const kick = (o, w) => o?.v && o.v.addScaledVector(ax, -w * k);
+  if (part === 'head') {
+    kick(m.jHd, 9);
+    kick(m.jCh, 2.5);
+  } else if (part === 'arm') {
+    // l'épaule la plus exposée part en arrière
+    const R = m.b.chest ? V(1, 0, 0).applyQuaternion(m.b.chest.quaternion) : V(1, 0, 0),
+      sd = R.dot(d) < 0 ? 'R' : 'L';
+    m.armK = { s: sd, v: 10 * k, x: 0 };
+    kick(m.jCh, 2);
+  } else if (part === 'leg') {
+    m.landV = (m.landV || 0) + 6 * k; // le genou cède un instant
+    kick(m.jSp, 1.5);
+  } else {
+    kick(m.jSp, 3);
+    kick(m.jCh, 4.5);
+    kick(m.jHd, 2.5);
+  }
 }
 export { V, qUF, wrap, cl, mix, sm, fwd, rgt, yawOf };
