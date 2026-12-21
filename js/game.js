@@ -3468,8 +3468,13 @@ function camera(dt) {
   }
   if (TEST && window.__CAM) {
     // bancs d'essai : caméra posée à côté du personnage pour juger une pose
-    const c = window.__CAM;
-    cam.position.set(F.p.x + c[0], F.p.y + c[1], F.p.z + c[2]);
+    const c = window.__CAM,
+      // c[4] : décalage exprimé dans le repère du regard (x à droite, z vers l'arrière)
+      sy = c[4] ? Math.sin(yaw) : 0,
+      cy = c[4] ? Math.cos(yaw) : 1,
+      ox = c[0] * cy + c[2] * sy,
+      oz = -c[0] * sy + c[2] * cy;
+    cam.position.set(F.p.x + ox, F.p.y + c[1], F.p.z + oz);
     cam.lookAt(F.p.x, F.p.y + c[3], F.p.z);
   }
   const fov = scoped ? wpn().scope : mix(X.fov + (hsp() > 7.5 ? 5 : 0), (48 * X.fov) / 70, aimAmt) - slowAmt * 4;
