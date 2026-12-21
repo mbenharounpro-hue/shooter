@@ -1829,6 +1829,11 @@ export function poseMan(m, s, dt) {
     chF = chF.clone().applyAxisAngle(UP, kick * 0.7 * sh);
     pel = pel.clone().addScaledVector(A, -kick * 0.12);
   }
+  if (s.reload > 0 && !s.combat && (mode === 'ground' || mode === 'cover')) {
+    // rechargement : les épaules se referment un peu sur l'arme
+    const r = Math.sin(Math.PI * cl(1 - s.reload, 0, 1));
+    chU = chU.clone().addScaledVector(fwd(m.yaw), 0.07 * r);
+  }
   T.q.hip = qUF(pelUp, hipF);
   T.q.ch = qUF(chU, chF);
   T.q.fL = qUF(UP.clone().addScaledVector(ftL[1], -ftL[1].y).lerp(UP, 0.01), ftL[1]);
@@ -2189,10 +2194,36 @@ export function poseMan(m, s, dt) {
     if (!m.gz || m.t > m.gz.t) m.gz = { t: m.t + 1.4 + Math.random() * 2.8, y: (Math.random() - 0.5) * 0.22, p: (Math.random() - 0.5) * 0.1 };
     const hd = m.qout.hd.clone();
     // regard vivant : la tête se tourne vers l'adversaire repéré, sans dépasser ce que permet le cou
-    const free = s.gaze && !s.combat && !['dive', 'roll', 'lroll', 'flip', 'wheel', 'mantle', 'hang', 'wallclimb', 'land', 'getup'].includes(mode);
-    m.gw = mix(m.gw || 0, free ? 0.8 : 0, 1 - Math.exp(-5 * dt));
-    if (m.gw > 0.01 && s.gaze) {
-      const d = V(s.gaze.x - nk.x, s.gaze.y - nk.y - 0.1, s.gaze.z - nk.z).normalize(),
+    /* Où regarder, par ordre de priorité : ses mains pendant un rechargement, l'adversaire repéré,
+       et de temps en temps, à l'arrêt, un coup d'œil à son arme. */
+    const busy = ['dive', 'roll', 'lroll', 'flip', 'wheel', 'mantle', 'hang', 'wallclimb', 'land', 'getup'].includes(mode),
+      gunP = m.gun[0]?.position;
+    m.idT = still > 0.9 && !s.combat && !busy ? (m.idT || 0) + dt : 0;
+    if (m.idT > (m.idN ||= 7 + Math.random() * 7)) {
+      m.glance = m.t + 1.3;
+      m.idT = 0;
+      m.idN = 8 + Math.random() * 8;
+    }
+    let tgt = null,
+      want = 0,
+      down = 0.45;
+    if (s.reload > 0 && !s.combat && !busy && gunP) {
+      tgt = gunP;
+      want = 0.85;
+      down = 0.8;
+    } else if (s.gaze && !s.combat && !busy) {
+      tgt = s.gaze;
+      want = 0.8;
+    } else if (m.glance > m.t && gunP && !busy) {
+      tgt = gunP;
+      want = 0.7;
+      down = 0.8;
+    }
+    if (tgt) m.lk0 = { x: tgt.x, y: tgt.y, z: tgt.z };
+    m.gw = mix(m.gw || 0, want, 1 - Math.exp(-(want ? 6 : 5) * dt));
+    if (m.gw > 0.01 && m.lk0) {
+      const G0 = m.lk0,
+        d = V(G0.x - nk.x, G0.y - nk.y - 0.1, G0.z - nk.z).normalize(),
         cf = V(0, 0, -1).applyQuaternion(qCh).setY(0).normalize(),
         h = V(d.x, 0, d.z).normalize(),
         lim = 1.15;
@@ -2201,10 +2232,21 @@ export function poseMan(m, s, dt) {
           p2 = cf.clone().applyAxisAngle(UP, -lim);
         h.copy(p1.dot(h) > p2.dot(h) ? p1 : p2);
       }
-      const y = cl(d.y, -0.45, 0.45);
+      const y = cl(d.y, -down, 0.45);
       d.set(h.x, 0, h.z).multiplyScalar(Math.sqrt(1 - y * y)).setY(y);
       hd.slerp(qUF(V(0, 1, 0).applyQuaternion(qCh).lerp(UP, 0.7), d), m.gw);
     }
+    // virage : la tête part la première vers la nouvelle direction, le corps suit
+    if (sp > 2 && dt > 0) {
+      const vy = Math.atan2(-v.x, -v.z),
+        r = m.pvy == null ? 0 : wrap(vy - m.pvy) / dt;
+      m.pvy = vy;
+      m.tr = mix(m.tr || 0, cl(r, -6, 6), 1 - Math.exp(-10 * dt));
+    } else {
+      m.pvy = null;
+      m.tr = mix(m.tr || 0, 0, 1 - Math.exp(-8 * dt));
+    }
+    if (!s.combat && Math.abs(m.tr) > 0.05) hd.premultiply(new THREE.Quaternion().setFromAxisAngle(UP, cl(m.tr * 0.16, -0.55, 0.55)));
     if (still > 0.01) {
       hd.premultiply(new THREE.Quaternion().setFromAxisAngle(UP, m.gz.y * still));
       hd.premultiply(new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0).applyQuaternion(hd), m.gz.p * still + br * 0.008));
