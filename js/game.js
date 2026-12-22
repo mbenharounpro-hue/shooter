@@ -1754,7 +1754,7 @@ function player(dt, pd) {
       const vw = bigWall(dir.x, dir.z, P.g ? 1.3 : 0.8); // pris un peu tôt, la fin de la course comble l'écart
       if (vw && dir.x * vw.n.x + dir.z * vw.n.z < -0.7) {
         const run = cl((hs - 3.5) / 5, 0, 1);
-        P.vc = { n: vw.n, y0: P.p.y, H: P.g ? 2 + 0.5 * run : 1.2 + 0.3 * run, T: 0.55, s: Math.min(hs, 8) };
+        P.vc = { n: vw.n, b: vw.b, y0: P.p.y, H: P.g ? 2 + 0.5 * run : 1.2 + 0.3 * run, T: 0.55, s: Math.min(hs, 8) };
         P.vcU = true;
         P.dd = { x: -vw.n.x, z: -vw.n.z };
         P.wn = vw.n;
@@ -3614,6 +3614,8 @@ function pose(pd) {
                   ? P.t / (P.upT || C.getup)
                   : 0,
     plant: P.st === 'hang' ? hold(P.hg) : P.lift?.plant,
+    // distance à la paroi pendant la course verticale : le premier pied va la chercher
+    wl: P.st === 'wallclimb' && P.vc.b ? Math.abs(P.vc.n.x ? P.p.x - (P.vc.n.x > 0 ? P.vc.b.x2 : P.vc.b.x1) : P.p.z - (P.vc.n.z > 0 ? P.vc.b.z2 : P.vc.b.z1)) : null,
     rel: P.lift?.rel,
     fast: !!P.lift?.fast && (mode === 'vault' || mode === 'mantle'),
     spin: mode === 'vault' && !!P.lift?.spin,
