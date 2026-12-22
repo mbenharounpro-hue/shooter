@@ -361,6 +361,12 @@ export function poseMan(m, s, dt) {
   if (m.rag) {
     return;
   }
+  // arrêt sur impact : le corps touché se fige un instant, puis la réaction part d'un coup
+  if (m.hs > 0 && dt > 0) {
+    const h = Math.min(dt, m.hs);
+    m.hs -= dt;
+    dt = dt - h + h * 0.1;
+  }
   m.t += dt;
   if (s.mode !== 'cover') m.inV = Math.hypot(s.v.x, s.v.z);
   // Dans un escalier la hauteur réelle saute de marche en marche : le corps suit la pente moyenne, les pieds les vraies marches.
@@ -578,7 +584,7 @@ export function poseMan(m, s, dt) {
     const ff = sp > 0.4 ? hipF : fwd(m.fyaw),
       fr = V(-ff.z, 0, ff.x),
       out = [];
-    const wide = mix(cb ? 0.16 : 0.12, 0.075, cl(sp / 7, 0, 1)) + cr * 0.05;
+    const wide = mix(cb ? (s.combat && !omni ? 0.19 : 0.16) : 0.12, 0.075, cl(sp / 7, 0, 1)) + cr * 0.05;
     for (const [i, si] of [
       [0, -1],
       [1, 1],
@@ -734,6 +740,13 @@ export function poseMan(m, s, dt) {
       pelUp.addScaledVector(fr, -sw * 0.075);
       chU.addScaledVector(fr, sw * 0.045);
       if (!cb) look = F.clone().addScaledVector(UP, -0.1 * fast).lerp(aim, 0.25); // en sprint, le regard file vers l'avant
+    }
+    if (s.combat && !omni) {
+      // en visée : posture de combat, genoux fléchis, bassin bas, buste penché dans l'arme
+      const cs = (1 - cr) * (1 - 0.5 * cl(sp / 4, 0, 1));
+      pel.y -= 0.065 * cs;
+      chU.add(V(aim.x, 0, aim.z).normalize().multiplyScalar(0.17 * cs));
+      pelUp.addScaledVector(hipF, 0.05 * cs);
     }
     kL = kR = hipF;
     [ftL, ftR] = out;
@@ -2099,7 +2112,17 @@ export function poseMan(m, s, dt) {
     L(gu, V(0, 1, 0), b);
     lf = at(-0.2, 0.02, -0.18);
     two = 0;
-    T.q.ch = new THREE.Quaternion().setFromAxisAngle(UP, -0.45 * a + 0.65 * b).multiply(T.q.ch);
+    // tout le corps porte le coup : on s'arme en se tassant, puis on avance d'un pas, épaule et bassin vissés, buste qui plonge
+    const H = V(aim.x, 0, aim.z).normalize(),
+      Hr = V(-H.z, 0, H.x),
+      o = b * (1 - sm((u - 0.4) / 0.3)) ** 0.5; // le corps tient la pose d'impact un peu plus longtemps que le bras
+    T.v.pel = T.v.pel.clone().addScaledVector(H, -0.05 * a + 0.17 * o).addScaledVector(UP, -0.035 * a - 0.07 * o);
+    if (mode === 'ground') T.v.fL = T.v.fL.clone().addScaledVector(H, 0.2 * o).addScaledVector(Hr, -0.04 * o);
+    T.q.hip = new THREE.Quaternion().setFromAxisAngle(UP, -0.25 * a + 0.38 * o).multiply(T.q.hip);
+    T.q.ch = new THREE.Quaternion()
+      .setFromAxisAngle(UP, -0.5 * a + 0.75 * b)
+      .multiply(new THREE.Quaternion().setFromAxisAngle(Hr, 0.12 * a - 0.32 * o))
+      .multiply(T.q.ch);
   }
   if (mode === 'slide' && !s.combat && !omni && !lp)
     lp = V(0, 0.03, 0)
@@ -2628,6 +2651,7 @@ export function raySpheres(list, o, d, max) {
 /* Impact de balle : le corps encaisse là où il est touché.
    Tête rejetée, épaule chassée en arrière, genou qui plie, ou buste poussé ; la colonne transmet le choc. */
 export function flinch(m, d, k = 1, part = 'body') {
+  m.hs = Math.max(m.hs || 0, (part === 'head' ? 0.07 : 0.045) * Math.min(1.3, k));
   m.fvx += d.x * 5 * k * (part === 'leg' ? 0.4 : 1);
   m.fvz += d.z * 5 * k * (part === 'leg' ? 0.4 : 1);
   const ax = V(d.z, 0, -d.x); // axe qui fait basculer le haut du corps dans le sens de la balle

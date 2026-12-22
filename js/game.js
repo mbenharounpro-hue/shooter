@@ -338,6 +338,13 @@ let yaw = 0,
   camH = 1.62,
   shake = 0,
   kick = 0,
+  punch = 0, // resserrement bref du champ de vision à l'élimination
+  camRoll = 0,
+  camRollV = 0,
+  dipY = 0,
+  dipV = 0,
+  airVy = 0,
+  wasG = true,
   slowAmt = 0,
   caughtAmt = 0,
   camSh = 0.62,
@@ -2933,6 +2940,13 @@ function hitNet(b, s, part, e) {
   part === 'head' ? S.head() : S.hit();
   NET.hit(b.id, d, part, WEAPONS.indexOf(s.wp), s.d);
 }
+// force de l'impact qui emporte le corps à la mort, selon l'arme
+const RAGK = { pistolet: 0.9, fusil: 1, pompe: 1.35, sniper: 1.6 };
+// élimination : la vue se resserre d'un coup puis revient, avec un léger roulis ; la visée ne bouge pas
+function feelKill(head) {
+  punch = Math.max(punch, head ? 3.4 : 2.2);
+  camRollV += (Math.random() < 0.5 ? -1 : 1) * (head ? 0.55 : 0.35);
+}
 function hitBot(b, s, part, e) {
   if (!b.alive) return;
   const z = ZONE[part],
@@ -2993,7 +3007,8 @@ function hitBot(b, s, part, e) {
   b.spot = null;
   mark('kill');
   S.kill();
-  Ph.ragdoll(b.m, { x: b.v.x * 0.6, y: 0, z: b.v.z * 0.6 }, s.d, part, s.wid === 'pompe' ? 1.1 : 1);
+  feelKill(part === 'head');
+  Ph.ragdoll(b.m, { x: b.v.x * 0.6, y: 0, z: b.v.z * 0.6 }, s.d, part, RAGK[s.wid] ?? 1);
   if (b.dummy) {
     b.resp = 1.8;
     feed(b.name + ' · ' + (b.nh > 1 ? fr(now - b.t0, 2) + ' s, ' : '') + b.nh + (b.nh > 1 ? ' impacts' : ' impact'), 'good');
@@ -3424,6 +3439,7 @@ function camera(dt) {
   }
   cam.userData.k = Math.min(k, mix(cam.userData.k ?? 1, k, 1 - Math.exp(-7 * dt)));
   cam.position.copy(piv).addScaledVector(back, dist * cam.userData.k);
+  cam.position.y += dipY;
   // La vue passe de l'épaule à l'œil : on garde exactement le même point au centre, à l'ouverture comme à la fermeture
   if (hold && open) {
     const o = cam.position,
@@ -3450,6 +3466,24 @@ function camera(dt) {
   }
   shake = Math.max(0, shake - dt * 1.4);
   kick *= Math.exp(-11 * dt);
+  // caméra qui accompagne : penche dans le sens du pas chassé et du plongeon, s'enfonce à la réception
+  const cine = X.cine ?? 1,
+    lat = P.v.x * r.x + P.v.z * r.z;
+  let rt = -cl(lat / 7, -1, 1) * 0.02;
+  if (st === 'dive' && P.dd) rt -= Math.sign(P.dd.x * r.x + P.dd.z * r.z) * 0.06 * Math.min(1, Math.hypot(P.dd.x * r.x + P.dd.z * r.z) * 1.5);
+  if (st === 'slide') rt -= cl(lat / 6, -1, 1) * 0.03;
+  rt *= cine;
+  if (!top && !scoped) {
+    if (!P.g) airVy = P.v.y;
+    if (P.g && !wasG && airVy < -4) dipV -= Math.min(1, (-airVy - 4) / 10) * 1.6 * cine;
+  }
+  wasG = !!P.g;
+  const sdt = Math.min(dt, 0.05);
+  camRollV += ((rt - camRoll) * 121 - camRollV * 15) * sdt;
+  camRoll = cl(camRoll + camRollV * sdt, -0.14, 0.14);
+  dipV += (-110 * dipY - 14 * dipV) * sdt;
+  dipY = cl(dipY + dipV * sdt, -0.14, 0.05);
+  punch *= Math.exp(-8 * dt);
   const q = shake * shake * X.shake;
   if (top) {
     const a = showMe ? performance.now() * 0.0005 : now * 0.12 + 2.4;
@@ -3462,6 +3496,7 @@ function camera(dt) {
       pitch + kick + Math.sin(now * 71) * q * 0.06,
       yaw + Math.sin(now * 57) * q * 0.06,
       Math.sin(now * 43) * q * 0.05 +
+        camRoll +
         (st === 'wallrun' ? -0.07 * wsg() : st === 'wheel' ? 0.11 * wsg() * Math.sin(Math.PI * cl(P.t / P.lift.T, 0, 1)) : 0),
       'YXZ',
     );
@@ -3478,8 +3513,10 @@ function camera(dt) {
     cam.lookAt(F.p.x, F.p.y + c[3], F.p.z);
   }
   const fov = scoped ? wpn().scope : mix(X.fov + (hsp() > 7.5 ? 5 : 0), (48 * X.fov) / 70, aimAmt) - slowAmt * 4;
-  if (open) cam.fov = fov;
-  cam.fov += (fov - cam.fov) * (1 - Math.exp(-(scoped ? 45 : 10) * dt));
+  const fu = cam.userData;
+  if (open || fu.fov == null) fu.fov = fov;
+  fu.fov += (fov - fu.fov) * (1 - Math.exp(-(scoped ? 45 : 10) * dt));
+  cam.fov = fu.fov - (scoped ? 0 : punch * (X.cine ?? 1));
   cam.updateProjectionMatrix();
   pm.root.visible = !P.out && !scoped && (F !== P || cam.userData.k * dist > (pm.root.visible ? 0.5 : 0.62) || !!top);
   cam.updateMatrixWorld();
@@ -4315,7 +4352,7 @@ const NET = createNet({
         { x: b.v.x * 0.6, y: 0, z: b.v.z * 0.6 },
         b.hitD || { x: 0, y: 0, z: 0 },
         b.hitP || 'body',
-        b.hitW === 'pompe' ? 1.1 : 1,
+        RAGK[b.hitW] ?? 1,
       );
   },
   rise(b) {
@@ -4372,6 +4409,7 @@ const NET = createNet({
   killed(b, head) {
     mark('kill');
     S.kill();
+    feelKill(head);
     reward(b?.name || 'Adversaire', head, b?.style, true);
   },
 });

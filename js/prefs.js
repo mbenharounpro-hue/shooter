@@ -80,6 +80,7 @@ const onMouse = (c) => /^(Mouse|Wheel)/.test(c);
 const SLIDE = {
     fov: [70, 55, 95, 1, '°', 'image'],
     shake: [1, 0, 1.5, 0.05, '%', 'image'],
+    cine: [1, 0, 1.5, 0.05, '%', 'image'],
     hud: [1, 0.75, 1.4, 0.05, '%', 'image'],
     res: [1, 0.5, 1.5, 0.05, '%', 'image'],
     vArm: [1, 0, 1.5, 0.05, '%', 'son'],

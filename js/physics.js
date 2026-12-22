@@ -218,9 +218,8 @@ export function ragdoll(m, vel, dir, part, k = 1) {
       ad: 0.35,
     });
     R.bodies.push([name, len, o]);
-    bi.SetLinearVelocity(o.GetID(), jv(vel));
   }
-  for (const [name, , , par, , cone, tw] of RB)
+  for (const [name, , , par, mass, cone, tw] of RB)
     if (par) {
       const b = m.b[name],
         s = new J.SwingTwistConstraintSettings();
@@ -238,11 +237,26 @@ export function ragdoll(m, vel, dir, part, k = 1) {
       const c = s.Create(R.bodies[bx[par]][2], R.bodies[bx[name]][2]);
       sys.AddConstraint(c);
       R.cons.push(c);
+      try {
+        const sc = J.castObject(c, J.SwingTwistConstraint);
+        if (sc?.SetMaxFrictionTorque) (R.stiff ||= []).push([sc, mass]);
+      } catch (e) {}
       J.destroy(s);
     }
   const tgt = part === 'head' ? 'head' : part === 'leg' ? 'thR' : 'chest',
     hb = R.bodies[bx[tgt]][2];
-  bi.AddImpulse(hb.GetID(), jv({ x: dir.x * 75 * k, y: dir.y * 75 * k + 22, z: dir.z * 75 * k }));
+  // la mort se lit en deux temps : le corps encaisse, figé une fraction de seconde, puis part sous l'impact
+  for (const [, , o] of R.bodies) bi.SetLinearVelocity(o.GetID(), jv({ x: 0, y: 0, z: 0 }));
+  R.hold = (part === 'head' ? 0.075 : 0.055) * Math.min(1.3, k);
+  const v0 = { x: vel.x, y: vel.y, z: vel.z },
+    B = 105 * k,
+    imp = (w, up = 0) => jv({ x: dir.x * B * w, y: dir.y * B * w + up, z: dir.z * B * w }),
+    // l'impact emporte le haut du corps, le bassin suit, les jambes restent : le corps part en arrière au lieu de s'affaisser
+    share = part === 'head' ? [['head', 0.38, 6], ['chest', 0.5, 14], ['pelvis', 0.25, 0]] : part === 'leg' ? [['thR', 0.45, 8], ['pelvis', 0.45, 6], ['chest', 0.3, 8]] : [['chest', 1, 18], ['pelvis', 0.55, 4], ['head', 0.12, 0]];
+  R.go = () => {
+    for (const [, , o] of R.bodies) bi.SetLinearVelocity(o.GetID(), jv(v0));
+    for (const [n, w, up] of share) bi.AddImpulse(R.bodies[bx[n]][2].GetID(), imp(w, up));
+  };
   // liens rigides pour les pièces sans corps
   const rel = (c, p) => ({
     c: m.b[c] || c,
@@ -303,6 +317,12 @@ export function step(dt, p, h) {
   }
   for (const R of rags) {
     R.t += dt;
+    if (R.go && R.t >= R.hold) {
+      R.go();
+      R.go = null;
+    }
+    // les articulations tiennent encore un instant puis lâchent
+    if (R.stiff && R.t < 1.2) for (const [c, ms] of R.stiff) c.SetMaxFrictionTorque(2.5 + ms * 4 * Math.max(0, 1 - R.t / 0.9) ** 2);
     for (const [n, len, b] of R.bodies) {
       const a = b.GetPosition(),
         q = b.GetRotation(),
