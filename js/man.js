@@ -558,11 +558,19 @@ export function poseMan(m, s, dt) {
       hipF = fwd(s.aimYaw + cl(hr, -1.2, 1.2) * (omni ? 0.95 : 0.8) * cl(sp / 3, 0, 1));
     }
     const amp = cl(sp / 1.2, 0, 1);
-    m.amp += (amp - m.amp) * (1 - Math.exp(-12 * dt));
+    m.amp += (amp - m.amp) * (1 - Math.exp(-(amp < m.amp ? 26 : 12) * dt));
     const rn = (omni ? 0.55 : cb || frame === 'wall' ? 0 : 1) * cl((sp - 2.6) / 2.6, 0, 1) * (1 - cr), // course franche
       fast = cl((sp - 5) / 3.5, 0, 1), // sprint
-      stride = 1.0 + sp * 0.27 + Math.max(0, sp - 2.5) * 0.2,
-      duty = mix(0.62, 0.27, cl((sp - 2) / 5.5, 0, 1));
+      tacK = s.combat && !omni ? 1 : 0, // visée : petits pas rapides, bassin stable
+      bw = cb && Math.abs(rel) > 1.95 ? cl(sp / 2, 0, 1) : 0, // recul : petits pas, on pose la pointe d'abord
+      stride = (1.0 + sp * 0.27 + Math.max(0, sp - 2.5) * 0.2) * (1 - 0.2 * tacK) * (1 - 0.18 * bw),
+      duty = mix(0.62, mix(0.27, 0.24, rn), cl((sp - 2) / 5.5, 0, 1)),
+      // course : le pied se pose presque sous le corps et pousse loin derrière
+      back = -0.13 * rn * fast - 0.05 * rn,
+      // freinage : ce qu'il reste d'élan quand on s'arrête net
+      vlS = m.vl.length(),
+      bk = cl((vlS - sp - 0.8) / 4, 0, 1) * cl(1 - sp / 3, 0, 1) * (1 - cr),
+      bd = vlS > 0.1 ? m.vl.clone().divideScalar(vlS) : F.clone();
     const p0 = m.ph;
     m.ph = (m.ph + (sp * dt) / stride) % 1;
     if (sp > 1 && Math.floor(p0 * 2) !== Math.floor(m.ph * 2)) m.foot = 1;
@@ -585,6 +593,7 @@ export function poseMan(m, s, dt) {
       fr = V(-ff.z, 0, ff.x),
       out = [];
     const wide = mix(cb ? (s.combat && !omni ? 0.19 : 0.16) : 0.12, 0.075, cl(sp / 7, 0, 1)) + cr * 0.05;
+    if (sp > 1) m.bkF = m.ph < 0.5 ? 1 : 0; // le pied en l'air sera celui qui freine
     for (const [i, si] of [
       [0, -1],
       [1, 1],
@@ -597,7 +606,7 @@ export function poseMan(m, s, dt) {
       if (f < duty) {
         const u = f / duty;
         al = mix(half, -half, u);
-        pt = u < 0.18 ? -0.35 * (1 - u / 0.18) : u > 0.7 ? (u - 0.7) * 1.6 : 0;
+        pt = u < 0.18 ? mix(mix(-0.35, -0.08, rn * fast), 0.5, bw) * (1 - u / 0.18) : u > 0.7 ? (u - 0.7) * mix(1.6, -0.9, bw) : 0;
       } else {
         const u = (f - duty) / (1 - duty);
         al = mix(-half, half, mix(sm(u), sm(Math.pow(u, 1.18)), rn));
@@ -608,13 +617,19 @@ export function poseMan(m, s, dt) {
           (1 - u * 0.35);
         // en course, le talon remonte derrière puis le genou ramène la jambe devant
         y = mix(y, mix(0.38, 0.64, fast) * Math.pow(Math.sin(Math.PI * Math.pow(u, 0.66)), 1.25), rn);
-        pt = mix(mix(0.9, 1.65, rn), -0.35, sm(u)) * cl(sp / 4, 0, 1);
+        pt = mix(mix(mix(0.9, 1.65, rn), 0.1, bw), mix(-0.35, 0.5, bw), sm(u)) * cl(sp / 4, 0, 1);
+        y *= 1 - 0.35 * tacK - 0.25 * bw;
+        // la jambe va chercher devant, puis revient griffer le sol juste avant de se poser
+        al += 0.13 * rn * Math.sin(Math.PI * cl((u - 0.5) / 0.5, 0, 1));
       }
+      al += back;
       const st = cb ? (si < 0 ? 0.13 : -0.11) * sh : 0;
       const q = V()
         .addScaledVector(fr, si * wide)
         .addScaledVector(dir, al * m.amp)
-        .addScaledVector(ff, st * (1 - m.amp));
+        .addScaledVector(ff, st * (1 - m.amp))
+        // arrêt net : un pied se plante devant, l'autre retient derrière
+        .addScaledVector(bd, bk * (1 - m.amp) * (i === (m.bkF ?? 0) ? 0.36 : -0.14));
       q.y = y * m.amp + (m.stepT < 1 && i === (m.stepT < 0.5 ? 0 : 1) ? Math.sin((m.stepT * 2 * Math.PI) % Math.PI) * 0.07 : 0);
       if (frame !== 'wall') {
         m.fg ||= [];
@@ -630,8 +645,8 @@ export function poseMan(m, s, dt) {
         } else {
           const u = (f - duty) / (1 - duty),
             left = ((1 - u) * (1 - duty) * stride) / Math.max(sp, 0.1),
-            lx = p.x + v.x * left + fr.x * si * wide + dir.x * half,
-            lz = p.z + v.z * left + fr.z * si * wide + dir.z * half,
+            lx = p.x + v.x * left + fr.x * si * wide + dir.x * (half + back),
+            lz = p.z + v.z * left + fr.z * si * wide + dir.z * (half + back),
             g0 = cl((m.fg[i] ?? p.y) - p.y, -0.7, 0.7),
             g1 = gr(lx, lz),
             up = Math.max(0, g1 - g0);
@@ -679,7 +694,13 @@ export function poseMan(m, s, dt) {
           }
         } else {
           // presque immobile
-          let A = L || (m.lk[i] = { x: wx, z: wz });
+          let A = L;
+          if (!A) {
+            // foulée coupée : le pied part de là où il est vraiment, pas de sa place d'arrivée
+            const o = m.out?.[i ? 'fR' : 'fL'],
+              near = o && Math.hypot(o.x - q.x, o.z - q.z) < 1.2;
+            A = m.lk[i] = near ? { x: p.x + o.x, z: p.z + o.z } : { x: wx, z: wz };
+          }
           const S = m.stp;
           if (S && S.i === i) {
             S.t = Math.min(1, S.t + dt / S.T);
@@ -696,6 +717,7 @@ export function poseMan(m, s, dt) {
           } else {
             const e = Math.hypot(A.x - wx, A.z - wz);
             if (e > 1.2) A = m.lk[i] = { x: wx, z: wz }; // téléporté
+            else if (!S && bk > 0.45 && i === (m.bkF ?? 0) && e > 0.13) m.stp = { i, t: 0, x: A.x, z: A.z, T: mix(0.1, 0.17, cl(e / 0.9, 0, 1)), h: 0.05 }; // il plante le pied tout de suite
             else if (!S && e > 0.13 && (m.lastStep !== i || e > 0.3)) m.stp = { i, t: 0, x: A.x, z: A.z, T: mix(0.17, 0.24, cl(e / 0.5, 0, 1)), h: mix(0.05, 0.1, cl(e / 0.5, 0, 1)) };
             q.x = A.x - p.x;
             q.z = A.z - p.z;
@@ -705,24 +727,26 @@ export function poseMan(m, s, dt) {
       out.push([q, ff.clone().applyAxisAngle(fr, -pt * m.amp)]);
     }
     // le bassin est au plus bas au milieu de l'appui, au plus haut en suspension
-    const bob = -Math.cos((m.ph - duty / 2) * 4 * Math.PI) * mix(0.014, mix(0.042, 0.066, rn), cl(sp / 7, 0, 1)) * m.amp;
+    const bob = -Math.cos((m.ph - duty / 2) * 4 * Math.PI) * mix(0.014, mix(0.042, 0.066, rn), cl(sp / 7, 0, 1)) * m.amp * (1 - 0.55 * tacK);
     pel = V(0, mix(0.93, 0.5, cr) - 0.035 * m.amp * cl(sp / 5, 0, 1) + bob - m.land * 0.34, 0);
     pel.y += Math.min(0, out[0][0].y, out[1][0].y) * 0.8;
     pel.addScaledVector(fr, Math.sin(m.ph * 2 * Math.PI) * 0.022 * m.amp);
     if (!cb) pel.addScaledVector(dir, 0.02 * sp * 0.3);
     const dv = v.clone().sub(m.vl),
-      brake = dv.dot(m.vl) < 0 ? 0.5 : 1,
+      brake = dv.dot(m.vl) < 0 ? 0.3 : 1,
       push = dv.multiplyScalar(brake * (cb ? 0.03 : 0.088));
     if (push.length() > 0.62) push.setLength(0.62);
     const lean = V()
       .copy(m.lean)
-      .multiplyScalar(cb ? 1 : 0.45)
+      .multiplyScalar(cb ? 1 : 0.62)
       .add(push);
     lean.addScaledVector(
       dir,
-      Math.min(omni ? 0.2 : cb ? 0.12 : 0.46, sp * (omni ? 0.022 : cb ? 0.011 : 0.052)) * (cr > 0.5 ? 0.5 : 1),
+      Math.min(omni ? 0.2 : cb ? 0.12 : 0.46, sp * (omni ? 0.03 : cb ? 0.011 : 0.052)) * (cr > 0.5 ? 0.5 : 1),
     );
-    pel.y -= push.length() * (cb ? 0.05 : 0.2);
+    pel.y -= push.length() * (cb ? 0.05 : 0.2) + 0.13 * bk + 0.05 * bw + (omni ? 0.03 * cl(sp / 5, 0, 1) : 0);
+    pel.addScaledVector(bd, -0.17 * bk); // les hanches restent derrière, les genoux absorbent
+    if (bw) lean.addScaledVector(hipF, 0.3 * bw); // en reculant, le buste reste vers l'avant, prêt à tirer
     if (!cb) lean.addScaledVector(dir, Math.sin(m.ph * 4 * Math.PI - 0.6) * 0.05 * rn * m.amp);
     pel.addScaledVector(push, 0.12);
     if (rn > 0) hipF = hipF.clone().applyAxisAngle(UP, -Math.cos(m.ph * 2 * Math.PI) * 0.26 * rn * m.amp);
@@ -1119,16 +1143,16 @@ export function poseMan(m, s, dt) {
     ftL = leg(0);
     ftR = leg(1);
     const bob = -Math.cos((m.ph - duty / 2) * 4 * Math.PI) * 0.045;
-    pel = V(0, 0.98 + bob - (1 - k) * 0.12, 0).addScaledVector(n, mix(-0.02, 0.16, k));
+    pel = V(0, 0.98 + bob - (1 - k) * 0.18, 0).addScaledVector(n, mix(-0.02, 0.2, k));
     pelUp = UP.clone()
-      .addScaledVector(n, mix(0.12, 0.5, k))
-      .addScaledVector(dir, 0.1);
+      .addScaledVector(n, mix(0.12, 0.62, k))
+      .addScaledVector(dir, 0.16);
     chU = UP.clone()
-      .addScaledVector(n, mix(0.2, 0.36, k))
-      .addScaledVector(dir, 0.3);
-    hipF = dir.clone().applyAxisAngle(UP, -Math.cos(m.ph * 2 * Math.PI) * 0.14);
+      .addScaledVector(n, mix(0.2, 0.42, k))
+      .addScaledVector(dir, 0.44 + Math.sin(m.ph * 4 * Math.PI) * 0.05);
+    hipF = dir.clone().applyAxisAngle(UP, -Math.cos(m.ph * 2 * Math.PI) * 0.26);
     if (!s.combat) {
-      chF = dir.clone().applyAxisAngle(UP, Math.cos(m.ph * 2 * Math.PI) * 0.1);
+      chF = dir.clone().applyAxisAngle(UP, Math.cos(m.ph * 2 * Math.PI) * 0.24);
       look = dir.clone().addScaledVector(n, 0.12);
       if (m.wsd < 0) {
         // main libre côté mur : elle frôle la paroi pour l'équilibre
@@ -1170,6 +1194,22 @@ export function poseMan(m, s, dt) {
         foot(-ld, three(-0.62 * k - 0.03, -0.46 * k - 0.02, -0.1 * k + 0.02), three(0.02, mix(0.24, 0.4, k), 0.16)),
         dir.clone().addScaledVector(UP, three(-1.5, -1.1, -0.15)),
       ];
+    if (!s.tuck && !s.combat && !w) {
+      // un rebord juste devant : le genou monte contre le mur et la main libre part chercher l'arête
+      const F2 = fwd(m.yaw),
+        h = [0.55, 0.85].map((d) => groundAt(p.x + F2.x * d, p.z + F2.z * d, s.p.y + 2.3) - s.p.y).find((x) => x > 0.45 && x < 2.25);
+      m.rch = mix(m.rch || 0, h ? 1 : 0, 1 - Math.exp(-16 * dt));
+      if (h) m.rchH = h;
+      if (m.rch > 0.02) {
+        const q = m.rch;
+        front[0].lerp(foot(ld, 0.24, 0.5), q);
+        front[1].lerp(dir.clone().addScaledVector(UP, 0.35), q);
+        back[0].lerp(foot(-ld, -0.26, 0.06), q);
+        chU.addScaledVector(F2, 0.16 * q);
+        lp = V(0, cl(m.rchH + 0.05, 0.9, 2.05), 0).addScaledVector(r, -0.2).addScaledVector(F2, 0.42);
+        lpk = q;
+      }
+    } else m.rch = 0;
     if (s.tuck) {
       // genoux à la poitrine, talons sous les hanches
       pel.y = 0.46;
@@ -1550,12 +1590,12 @@ export function poseMan(m, s, dt) {
       rate = 30;
       lie = k;
       if (st === 0) {
-        pel = P3(0, mix(0.9, 0.56, k), -0.04 * k);
+        pel = P3(0, mix(0.9, 0.58, k) - 0.07 * Math.sin(Math.PI * cl(u / 0.14, 0, 1)), 0.02 * k);
         pelUp = UP.clone().addScaledVector(D, 0.12 + 0.3 * k);
-        chU = UP.clone().addScaledVector(D, 0.24 + 0.62 * k);
+        chU = UP.clone().addScaledVector(D, 0.24 + 0.85 * k);
         hipF = D.clone().addScaledVector(r, 0.35 * k);
-        ftL = [path([[0, -0.1, 0.04, -0.4], [0.22, -0.1, 0.46, 0.34], [0.45, -0.09, 0.42, 0.74], [0.72, -0.09, 0.14, 0.62], [1, -0.09, 0.03, 0.36]]), toe(1, 0.7 * k)]; // prettier-ignore
-        ftR = [path([[0, 0.1, 0.04, -0.5], [0.22, 0.2, 0.34, -0.6], [0.45, 0.42, 0.42, -0.34], [0.72, 0.3, 0.42, -0.1], [1, 0.1, 0.3, -0.4]]), toe(0.5, -0.5 * k, 0.8 * k)]; // prettier-ignore
+        ftL = [path([[0, -0.1, 0.04, -0.4], [0.2, -0.1, 0.56, 0.42], [0.42, -0.09, 0.54, 0.88], [0.7, -0.09, 0.16, 0.7], [1, -0.09, 0.03, 0.36]]), toe(1, 0.7 * k)]; // prettier-ignore
+        ftR = [path([[0, 0.1, 0.04, -0.5], [0.22, 0.16, 0.34, -0.72], [0.45, 0.4, 0.5, -0.5], [0.72, 0.32, 0.5, 0.02], [1, 0.1, 0.3, -0.4]]), toe(0.5, -0.5 * k, 0.8 * k)]; // prettier-ignore
         kL = toe(0.5, 1);
         kR = toe(0.35, 0.25, 1);
       } else if (st === 2) {
@@ -1793,41 +1833,46 @@ export function poseMan(m, s, dt) {
       wallF = edge.clone().setY(0).addScaledVector(D, -0.17),
       push = sm((u - 0.15) / 0.5),
       rise = sm((u - 0.6) / 0.4);
-    rate = 20;
-    const dip = Math.sin(Math.PI * cl((u - 0.3) / 0.62, 0, 1));
-    pel = V(0, mix(0.9, 0.93, u) - dip * mix(0.2, 0.34, high), 0).addScaledVector(
-      D,
-      mix(-0.04, 0.02, u) - high * 0.05 * (1 - push),
-    );
-    chU = UP.clone().addScaledVector(D, mix(0.12, 0.2, high) + dip * mix(0.45, 0.75, high));
-    pelUp = UP.clone().addScaledVector(D, dip * 0.4);
-    hipF = chF = D;
-    look = D.clone().add(V(0, mix(0.5 * high, -0.15, push), 0));
-    // pied droit : pousse contre la face puis se pose sur le rebord ; le gauche suit
-    const kR1 = sm((u - mix(0.05, 0.28, high)) / 0.36),
-      kL1 = sm((u - mix(0.45, 0.55, high)) / 0.38),
-      r0 = wallF
-        .clone()
-        .addScaledVector(r, 0.12)
-        .add(V(0, mix(0.02, 0.34, high), 0)),
-      l0 = wallF
-        .clone()
-        .addScaledVector(r, -0.12)
-        .addScaledVector(D, -0.1 * (1 - high))
-        .add(V(0, mix(0, 0.08, high), 0)),
-      r1 = on(0.12, 0.16),
-      l1 = on(-0.11, 0.3),
-      arc = (a, b, k) =>
-        a
-          .clone()
-          .lerp(b, k)
-          .add(V(0, Math.sin(Math.PI * k) * 0.14, 0))
-          .addScaledVector(D, -Math.sin(Math.PI * k) * 0.1);
-    const toe = (k) => D.clone().add(V(0, mix(0.55 * high, 0, k) - Math.sin(Math.PI * k) * 0.5, 0));
-    ftR = [arc(r0, r1, kR1), toe(kR1)];
-    ftL = [arc(l0, l1, kL1), toe(kL1)];
-    kR = D.clone().addScaledVector(r, 0.25).addScaledVector(UP, 0.3);
-    kL = D.clone().addScaledVector(r, -0.2);
+    rate = 24;
+    /* Le corps ne monte plus tout droit : il se tasse sous l'arête, bascule par-dessus, une jambe passe haute sur le côté,
+       puis il se déplie vers l'avant dans la foulée. */
+    const load = sm(u / 0.14) * (1 - sm((u - 0.14) / 0.2)), // accroche : tout le poids dans les bras
+      over = sm((u - 0.12) / 0.34) * (1 - sm((u - 0.66) / 0.34)), // buste basculé au-dessus du rebord
+      sg = s.side || 1; // jambe qui passe la première
+    pel = V(0, 0.92 - load * mix(0.08, 0.2, high) - over * mix(0.24, 0.32, high), 0)
+      .addScaledVector(D, -0.1 * load * high + over * 0.14)
+      .addScaledVector(r, -sg * 0.09 * over);
+    chU = UP.clone()
+      .addScaledVector(D, 0.14 + 0.1 * load + over * mix(0.85, 1.15, high) + 0.2 * rise * (1 - rise) * 4 * 0.5)
+      .addScaledVector(r, -sg * 0.3 * over);
+    pelUp = UP.clone()
+      .addScaledVector(D, over * 0.75)
+      .addScaledVector(r, -sg * 0.38 * over);
+    hipF = D.clone().addScaledVector(r, -sg * 0.35 * over);
+    chF = D.clone().addScaledVector(r, sg * 0.18 * over);
+    look = D.clone().add(V(0, mix(0.5 * high, -0.05, push), 0));
+    const k1 = sm((u - mix(0.04, 0.16, high)) / 0.42),
+      k2 = sm((u - mix(0.36, 0.44, high)) / 0.42),
+      a1 = wallF.clone().addScaledVector(r, sg * 0.13).add(V(0, mix(0.04, 0.36, high), 0)), // prettier-ignore
+      a2 = wallF.clone().addScaledVector(r, -sg * 0.11).addScaledVector(D, -0.08).add(V(0, mix(0, 0.12, high), 0)), // prettier-ignore
+      b1 = on(sg * 0.13, 0.2),
+      b2 = on(-sg * 0.1, 0.46),
+      swg = Math.sin(Math.PI * k1),
+      tr = Math.sin(Math.PI * k2),
+      // jambe haute : elle s'ouvre sur le côté et passe au-dessus de l'arête
+      hiF = [
+        a1.lerp(b1, k1).addScaledVector(r, sg * 0.34 * swg).addScaledVector(D, -0.12 * swg).add(V(0, 0.24 * swg, 0)),
+        D.clone().addScaledVector(r, sg * 0.7 * swg).add(V(0, 0.4 * high * (1 - k1) - 0.3 * swg, 0)),
+      ],
+      // l'autre pousse sur le mur jusqu'au bout, pointe tendue, puis repart directement en foulée
+      loF = [
+        a2.lerp(b2, k2).addScaledVector(D, -0.2 * tr).add(V(0, 0.2 * tr, 0)),
+        D.clone().add(V(0, 0.5 * high * (1 - sm(u / 0.3)) - 1.1 * sm((u - 0.2) / 0.2) * (1 - sm((k2 - 0.5) / 0.5)), 0)),
+      ];
+    [ftL, ftR] = sg > 0 ? [loF, hiF] : [hiF, loF];
+    const kh = D.clone().addScaledVector(r, sg * 0.9).addScaledVector(UP, 0.4),
+      kl = D.clone().addScaledVector(r, -sg * 0.15);
+    [kL, kR] = sg > 0 ? [kl, kh] : [kh, kl];
     // mains : posées à plat sur l'arête, elles poussent puis lâchent
     const off = sm((u - 0.74) / 0.22),
       free = (x) =>
@@ -2035,6 +2080,13 @@ export function poseMan(m, s, dt) {
         .addScaledVector(r, m.short ? 0.12 : 0.1);
       two = mode === 'vault' && s.fast && m.wid === 'pompe' ? 1 : 0;
       lf = at(-0.34, 0.1, -0.12);
+      if (mode === 'vault' && s.fast && m.short) {
+        // haie : le bras libre plonge vers le pied avant, puis balaie derrière
+        const u = cl(s.prog, 0, 1),
+          a = sm(u / 0.25) * (1 - sm((u - 0.42) / 0.2)),
+          b = sm((u - 0.42) / 0.2) * (1 - sm((u - 0.75) / 0.25));
+        lf.lerp(at(-0.16, 0.0, -0.5), a).lerp(at(-0.42, 0.06, 0.28), b);
+      } else if (mode === 'wallrun') lf.addScaledVector(D, swing * 0.35); // le bras libre pompe
     } else if (m.short) {
       const a = swing * (st ? 0.46 : 0.32),
         fw = cl(-a / 0.36, -1, 1), // bras droit devant : 1, derrière : -1
