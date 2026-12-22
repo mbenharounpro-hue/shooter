@@ -118,9 +118,36 @@ export const S = {
     setTimeout(() => noise(0.04, 2100, 2.4, 0.3), 150);
     setTimeout(() => noise(0.04, 2700, 2.4, 0.3), 330);
   },
-  enemy(d) {
-    const g = 0.4 / (1 + d * 0.09);
-    noise(0.15, 1300, 0.7, g, 'bandpass', 400);
+  // tir adverse : chaque arme a sa signature, et la distance l'assourdit
+  enemy(d, id) {
+    const g = 0.42 / (1 + d * 0.09),
+      m = 1 / (1 + d * 0.018); // de loin, il ne reste que les graves
+    if (id === 'pompe') {
+      noise(0.36, 1100 * m, 0.5, g * 1.5, 'lowpass', 200);
+      tone(0.2, 115, 38, g * 1.4);
+    } else if (id === 'sniper') {
+      noise(0.05, 4600 * m, 0.8, g * 1.3); // claquement
+      noise(0.75, 1300 * m, 0.4, g * 1.5, 'lowpass', 180); // longue traîne
+      tone(0.24, 140, 36, g * 1.3);
+    } else if (id === 'pistolet') {
+      noise(0.13, 2300 * m, 0.8, g, 'bandpass', 700);
+      tone(0.07, 210, 70, g * 0.7);
+    } else noise(0.14, 1500 * m, 0.65, g, 'bandpass', 420), tone(0.09, 150, 52, g * 0.7);
+  },
+  // le verrou qu'on réarme : la fenêtre pour sortir
+  boltAt(d) {
+    const g = 0.42 / (1 + d * 0.05);
+    noise(0.035, 3000, 2.4, g);
+    setTimeout(() => noise(0.045, 2000, 2.4, g * 1.1), 150);
+    setTimeout(() => noise(0.045, 2700, 2.4, g * 1.1), 330);
+  },
+  // balle qui frôle
+  whiz(d, big) {
+    const g = (big ? 0.55 : 0.34) * (1 - d / 2);
+    noise(big ? 0.2 : 0.11, big ? 5200 : 4300, 1.6, g, 'bandpass', big ? 700 : 1100);
+  },
+  tink(g, big) {
+    tone(0.07, (big ? 2300 : 3900) + Math.random() * 500, big ? 1700 : 3100, g, 'triangle');
   },
   hit() {
     tone(0.05, 1500, 900, 0.14, 'triangle');
@@ -200,9 +227,9 @@ export const S = {
 };
 
 const FAM = {
-  vArm: ['pistolet', 'fusil', 'pompe', 'sniper', 'bolt', 'enemy', 'reload', 'dry'],
+  vArm: ['pistolet', 'fusil', 'pompe', 'sniper', 'bolt', 'enemy', 'boltAt', 'reload', 'dry'],
   vMov: ['step', 'land', 'woosh', 'slide', 'cloth', 'swing'],
-  vImp: ['butt', 'hit', 'head', 'kill', 'steel', 'wall', 'hurt', 'glass', 'pop'],
+  vImp: ['butt', 'hit', 'head', 'kill', 'steel', 'wall', 'hurt', 'glass', 'pop', 'whiz', 'tink'],
   vUi: ['lock', 'bt', 'btOff', 'gate', 'win', 'fail', 'tick'],
 };
 for (const k in FAM)

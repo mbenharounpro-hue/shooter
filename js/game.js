@@ -149,6 +149,7 @@ const P = {
   adr: 50,
   bt: 0,
   caught: false,
+  slowK: 0.35, // vitesse du temps quand je suis pris dans le ralenti d'un autre
   st: 'move',
   t: 0,
   dd: { x: 0, z: -1 },
@@ -347,6 +348,11 @@ let yaw = 0,
   wasG = true,
   slowAmt = 0,
   caughtAmt = 0,
+  camAhead = 1,
+  camYaw = 0,
+  camW = 0,
+  camLift = 0,
+  camSide = 0,
   camSh = 0.62,
   camD = 3.1,
   ts = 1,
@@ -652,6 +658,10 @@ const links = new THREE.LineSegments(
 );
 links.frustumCulled = false;
 scene.add(links);
+/* Portée du ralenti : plein effet de près, puis il s'affaiblit avec la distance. Et une ligne de vue coupée une fraction
+   de seconde (poteau, coin de caisse) ne fait pas clignoter le temps. */
+const btForce = (a, b) => mix(C.slow, Math.max(C.slow, 0.8), cl((Math.hypot(a.x - b.x, a.z - b.z) - 16) / 28, 0, 1)),
+  BT_HOLD = 0.22;
 function bulletTime(dt) {
   P.bt = Math.max(0, P.bt - dt);
   const L = [],
@@ -667,8 +677,9 @@ function bulletTime(dt) {
     for (const b of live)
       if (los(ph, head(b))) {
         b.caught = 1;
+        b.btH = BT_HOLD;
         L.push(ph, head(b));
-      }
+      } else if ((b.btH -= dt) > 0) b.caught = 1;
     for (const b of live)
       if (!b.caught) {
         const s = live.find((o) => o.caught === 1 && o !== b && los(head(o), head(b)));
@@ -687,13 +698,21 @@ function bulletTime(dt) {
         const r = pals.find((o) => los(head(b), head(o)) && los(head(o), ph));
         if (r) L.push(head((by = b)), head(r), head(r), ph);
       }
+  if (by) {
+    P.btBy = by;
+    P.btH = BT_HOLD;
+  } else if (P.bt <= 0 && P.btBy?.alive && P.btBy.bt > 0 && (P.btH -= dt) > 0) by = P.btBy;
   const was = P.caught;
   P.caught = !!by;
+  if (by) {
+    const w = btForce(by.p, P.p);
+    P.slowK = was ? P.slowK + (w - P.slowK) * (1 - Math.exp(-5 * dt)) : w;
+  }
   if (P.caught && !was) {
     feed('Pris dans le ralenti : casse la ligne de vue', 'bad');
     S.bt();
   }
-  for (const b of live) b.ts = b.caught || b.bt > 0 ? C.slow : 1;
+  for (const b of live) b.ts = b.bt > 0 ? C.slow : b.caught ? btForce(b.p, P.p) : 1;
   const a = links.geometry.attributes.position;
   L.slice(0, 32).forEach((q, i) => a.setXYZ(i, q.x, q.y - 0.25, q.z));
   links.geometry.setDrawRange(0, Math.min(32, L.length));
@@ -2211,7 +2230,7 @@ function fire() {
     return;
   }
   P.ammo[P.w]--;
-  P.cd = (1 / w.rate) * (P.caught ? 1 / C.slow : 1);
+  P.cd = (1 / w.rate) * (P.caught ? 1 / P.slowK : 1);
   P.chT = w.chamber && (w.single || P.ammo[P.w] > 0) ? P.cd : 0;
   if (w.bolt) P.boltT = 0;
   P.combat = P.blind ? 0.15 : 1.3; // après un tir à l'aveugle on reste caché
@@ -2279,7 +2298,7 @@ function fire() {
   pm.rec = 1;
   pm.recoil = 1;
   Fx.muzzle(mz, d);
-  Fx.shell(mz.clone().addScaledVector(d, -0.3), rgt(yaw));
+  if (!w.bolt) Fx.shell(mz.clone().addScaledVector(d, -0.3), rgt(yaw), w.id); // au verrou, la douille sort quand on le tire
   kick += w.kick;
   pitch = Math.min(1.15, pitch + w.kick * 0.55);
   yaw += rnd(w.kick, -w.kick) * 0.35;
@@ -2291,11 +2310,28 @@ function bullets(dt, mine) {
       q = s.from === P ? mine : dt,
       L = s.v * q;
     s.life -= q;
+    if (s.wp?.scope && !s.beam)
+      s.beam = Fx.beam(s.p.clone().addScaledVector(s.d, s.from === P && scoped ? 1.4 : 0), s.p, s.from === P || pal(s.from) ? '#ffffff' : '#ff6a2a');
     const h = trace(s.p, s.d, L, s.from);
+    if (s.from !== P && !s.wz && P.st !== 'dead' && !pal(s.from)) {
+      // une balle qui frôle s'entend, du bon côté
+      const o = head(P),
+        k = (o.x - s.p.x) * s.d.x + (o.y - s.p.y) * s.d.y + (o.z - s.p.z) * s.d.z;
+      if (k > 0 && k < h.t) {
+        const c = s.p.clone().addScaledVector(s.d, k),
+          m = Math.hypot(c.x - o.x, c.y - o.y, c.z - o.z);
+        s.wz = true;
+        if (m < 1.9 && h.who !== P) {
+          heard(c, () => S.whiz(m, !!s.wp?.scope));
+          shake = Math.max(shake, (s.wp?.scope ? 0.16 : 0.07) * (1 - m / 1.9));
+        }
+      }
+    }
     for (const q of h.glass || []) breakGlass(q, s.d.x * (q.ax === 'x') + s.d.z * (q.ax === 'z'), s.from === P);
     const real = h.t < L - 1e-6 || h.who || h.tgt || h.prop;
     s.p.addScaledVector(s.d, h.t);
     s.gone += h.t;
+    if (s.beam && s.gone < 160) s.beam.b.copy(s.p);
     if (!real) {
       if (s.life <= 0) shots.splice(i, 1);
       continue;
@@ -2319,7 +2355,7 @@ function bullets(dt, mine) {
       S.wall(dist);
     } else if (h.box) {
       const n = boxNormal(e, h.box);
-      Fx.decal(e, n);
+      Fx.decal(e, n, s.wid === 'sniper' ? 1.9 : s.wid === 'pompe' ? 0.7 : 1);
       Fx.burst(e, 4, '#e0d6c2', 1.7, { nx: n[0], ny: n[1], nz: n[2] });
       if (Math.random() < 0.5) Fx.burst(e, 2, '#ffcf85', 3.5, { nx: n[0], ny: n[1], nz: n[2], s: 0.016 });
       S.wall(dist);
@@ -2667,6 +2703,7 @@ function setPanes(L) {
 // nouvelle manche, nouveau départ : toutes les vitres sont remises
 function mkGlass() {
   for (const q of panes) q.on = q.m.visible = true;
+  Fx.clearShards();
 }
 setPanes(COURSE_GLASS);
 function breakGlass(q, way = 1, mine = false) {
@@ -3288,13 +3325,16 @@ function botShot(b, d, precise) {
     t = precise
       ? pm.b.head.position.clone().add(V(0, 0.1, 0))
       : pm.b.chest.position.clone().add(V(0, P.cover?.low ? 0.12 : 0, 0)),
+    /* Bouger protège, rester planté expose. Le bot anticipe bien un pas tranquille ; en sprint ou en pleine figure,
+       il vise en retard et large : les balles passent tout près au lieu de toucher. */
+    fig = ['dive', 'wallrun', 'wallclimb', 'vault', 'slide', 'roll', 'lroll', 'flip', 'wheel', 'mantle'].includes(P.st),
+    ev = cl((hsp() - 4.2) / 3.4, 0, 1) * 0.7 + (fig ? 0.45 : P.g ? 0 : 0.2),
     s = precise
       ? mix(0.02, 0.002, C.botSkill) + hsp() * 0.0035
-      : mix(0.075, 0.018, C.botSkill) +
-        Math.min(0.05, hsp() * 0.004) +
-        (b.shakeT > 0 ? 0.05 : 0) +
-        (['dive', 'wallrun', 'roll'].includes(P.st) ? 0.03 : 0),
+      : mix(0.07, 0.017, C.botSkill) * (hsp() < 1 && P.g && !fig ? 0.75 : 1) + Math.min(1, ev) * mix(0.075, 0.04, C.botSkill) + (b.shakeT > 0 ? 0.05 : 0),
+    ld = precise ? 0 : (d / 72) * (P.bt > 0 ? C.slow : 1) * mix(0.55, 1, C.botSkill) * (1 - 0.75 * Math.min(1, ev)),
     q = t
+      .add(V(P.v.x * ld, 0, P.v.z * ld))
       .sub(mz)
       .normalize()
       .add(V(rnd(s, -s), rnd(s, -s) * 0.4, rnd(s, -s)))
@@ -3305,14 +3345,16 @@ function botShot(b, d, precise) {
     v: precise ? 92 : 72,
     life: 1.6,
     gone: 0,
-    trail: precise ? 3 : 1.5,
-    w: precise ? 0.04 : 0.03,
-    c: precise ? '#ff3a22' : '#ff7a3a',
+    trail: precise ? 5 : 3,
+    w: precise ? 0.045 : 0.034,
+    hot: 1.25,
+    c: precise ? '#ff1c0a' : '#ff5210',
     precise, // seul le tir annoncé au laser tue d'une balle en tête ; une balle perdue fait le double
     dmg: 10,
     from: b,
   });
-  heard(b.p, () => S.enemy(d));
+  heard(b.p, () => S.enemy(d, WEAPONS[b.wi]?.id));
+  Fx.shell(mz.clone().addScaledVector(q, -0.3), rgt(b.yaw), 'fusil');
   b.m.rec = 1;
   Fx.muzzle(mz, q);
   b.burst++;
@@ -3389,6 +3431,16 @@ function camera(dt) {
   }
   if (open) camD = dk;
   camD += (dk - camD) * (1 - Math.exp(-(aim ? 16 : 6) * dt));
+  /* Au bord d'un toit la caméra monte un peu : on voit où l'on va tomber avant de sauter. */
+  let lift = 0;
+  if (F === P && !aim && started && ['move', 'wallrun', 'vault', 'flip', 'wheel'].includes(st) && hsp() > 2) {
+    const h = hsp(),
+      ax = F.p.x + (P.v.x / h) * (0.9 + h * 0.2),
+      az = F.p.z + (P.v.z / h) * (0.9 + h * 0.2),
+      drop = F.p.y - groundAt(ax, az, F.p.y + 0.4);
+    lift = cl((drop - 1.6) / 2.4, 0, 1) * 0.5;
+  }
+  camLift += (lift - camLift) * (1 - Math.exp(-(lift > camLift ? 5 : 2.6) * dt));
   const eye =
     st === 'dead'
       ? 0.9
@@ -3415,7 +3467,7 @@ function camera(dt) {
     r = rgt(yaw),
     dist = camD,
     side = camSh,
-    piv = V(F.p.x, camP.y + camH, F.p.z),
+    piv = V(F.p.x, camP.y + camH + camLift, F.p.z),
     off = r.clone().multiplyScalar(side);
   let t = ray(piv, off.clone().normalize(), Math.abs(side) + 0.25).t - 0.22;
   if (t < Math.abs(side)) off.setLength(Math.max(0.02, t));
@@ -3437,8 +3489,48 @@ function camera(dt) {
     o.y += b;
     k = Math.min(k, Math.max(0.02, ray(o, back, dist + 0.2).t - 0.2) / dist);
   }
-  cam.userData.k = Math.min(k, mix(cam.userData.k ?? 1, k, 1 - Math.exp(-7 * dt)));
+  /* La caméra anticipe : on regarde où elle sera dans un tiers de seconde et, si un mur arrive, elle se rapproche déjà,
+     en douceur, au lieu de sauter au contact. Deux moustaches de chaque côté la décalent avant que l'angle ne la touche. */
+  let kA = k,
+    push = 0;
+  camW += (cl(wrap(yaw - camYaw) / Math.max(dt, 0.004), -5, 5) - camW) * (1 - Math.exp(-14 * dt));
+  camYaw = yaw;
+  if (F === P && !aim && !scoped && !top && st !== 'dead') {
+    const a = V(P.v.x * 0.32, 0, P.v.z * 0.32),
+      al = a.length();
+    if (al > 0.3) {
+      const free_ = ray(piv, a.clone().divideScalar(al), al + 0.3).t - 0.3,
+        o = piv.clone().addScaledVector(a, Math.max(0, Math.min(1, free_ / al)));
+      // trois instants à venir, avec la rotation en cours de la vue
+      for (const f of [0.35, 0.7, 1]) {
+        const q = piv.clone().lerp(o, f),
+          b = back.clone().applyAxisAngle(UP, camW * 0.32 * f);
+        kA = Math.min(kA, Math.max(0.35, ray(q, b, dist + 0.2).t - 0.2) / dist + (f - 0.35) * 0.25);
+      }
+    }
+    for (const [w, m] of [
+      [0.32, 1],
+      [0.62, 0.5],
+    ])
+      for (const s of [1, -1]) {
+        const o = back.clone().multiplyScalar(Math.cos(w)).addScaledVector(r, s * Math.sin(w)),
+          L = dist * 0.95,
+          h = ray(piv, o, L).t;
+        if (h < L) push -= s * m * (1 - h / L);
+      }
+    push = cl(push, -1, 1) * 0.34 * (k > 0.55 ? 1 : 0);
+  }
+  camSide += (push - camSide) * (1 - Math.exp(-4 * dt));
+  camAhead += (kA - camAhead) * (1 - Math.exp(-(kA < camAhead ? 9 : 3) * dt));
+  cam.userData.k = Math.min(k, mix(cam.userData.k ?? 1, Math.min(k, camAhead), 1 - Math.exp(-(k < (cam.userData.k ?? 1) ? 30 : 7) * dt)));
   cam.position.copy(piv).addScaledVector(back, dist * cam.userData.k);
+  if (Math.abs(camSide) > 0.002) {
+    // décalage au fond du bras seulement, et jamais dans un mur
+    const g_ = Math.sign(camSide),
+      l = Math.abs(camSide) * cam.userData.k,
+      m = Math.min(l, Math.max(0, ray(cam.position, r.clone().multiplyScalar(g_), l + 0.25).t - 0.25));
+    cam.position.addScaledVector(r, g_ * m);
+  }
   cam.position.y += dipY;
   // La vue passe de l'épaule à l'œil : on garde exactement le même point au centre, à l'ouverture comme à la fermeture
   if (hold && open) {
@@ -3534,6 +3626,7 @@ const SWIFT = new Set(['dive', 'wallrun', 'vault', 'slide', 'wheel', 'flip']);
 // vault 360 : le tour se fait une fois la main posée, l'arme ne tire qu'à la sortie
 const spinning = () => !!P.lift?.spin && (P.st === 'vault' || P.leapT != null) && leapU(P.leapT ?? P.t) < 0.85;
 let myTrail = null;
+const UP = new THREE.Vector3(0, 1, 0);
 const BOLT = 0.8; // durée du geste de verrou
 // main qui tient l'arête : à gauche du corps, vu de dos
 const hold = (H) => ({ x: H.x - H.n.x * (R + 0.09) - H.n.z * 0.17, y: H.y, z: H.z - H.n.z * (R + 0.09) + H.n.x * 0.17 });
@@ -3633,7 +3726,16 @@ function pose(pd) {
   pSph = hitSpheres(pm);
   if (pm.foot) {
     pm.foot = 0;
-    if (P.g || wr) S.step(hsp() > 7 ? 0.3 : 0.14);
+    if ((mode === 'wallrun' || mode === 'wallclimb') && P.wn) {
+      // la semelle marque le mur
+      const n = P.wn,
+        near = (q) => q.x * n.x + q.z * n.z,
+        ft = near(pm.b.ftL.position) < near(pm.b.ftR.position) ? pm.b.ftL.position : pm.b.ftR.position,
+        o = V(ft.x + n.x * 0.4, ft.y, ft.z + n.z * 0.4),
+        q = ray(o, V(-n.x, 0, -n.z), 1.1);
+      if (q.box && q.t < 1.1) Fx.scuff({ x: o.x - n.x * q.t, y: o.y, z: o.z - n.z * q.t }, n);
+    }
+    if (P.g || wr || mode === 'wallclimb') S.step(hsp() > 7 ? 0.3 : 0.14);
   }
 }
 /* Sécurité : une figure qui n'avance plus et ne finit pas rend la main. Elle ne devrait jamais servir ;
@@ -3666,12 +3768,12 @@ export function tick(dt) {
   }
   bulletTime(dt);
   const slow = P.bt > 0 || P.caught,
-    k = slow ? C.slow : 1;
+    k = P.bt > 0 ? C.slow : P.caught ? P.slowK : 1;
   ts = k;
   const pd = dt * k;
   if (slow !== lastBt) {
     A.slow(slow);
-    A.setRate(slow ? 0.55 : 1);
+    A.setRate(slow ? mix(0.55, 1, cl((k - C.slow) / (1 - C.slow), 0, 1)) : 1);
     if (!slow) S.btOff();
     lastBt = slow;
   }
@@ -3686,7 +3788,7 @@ export function tick(dt) {
     if (panes.length) crashGlass(P, P.h, true);
     const w = wpn();
     if (P.rel > 0) {
-      P.rel -= (dt / w.reload) * (P.caught ? C.slow : 1);
+      P.rel -= (dt / w.reload) * (P.caught ? P.slowK : 1);
       if (P.rel <= 0) {
         P.rel = 0;
         P.ammo[P.w] = w.mag;
@@ -3700,8 +3802,9 @@ export function tick(dt) {
     }
     if (w.bolt && P.boltT < BOLT) {
       const o = P.boltT;
-      P.boltT += dt * (P.caught ? C.slow : 1);
+      P.boltT += dt * (P.caught ? P.slowK : 1);
       if (o < 0.14 && P.boltT >= 0.14) S.bolt();
+      if (o < 0.3 && P.boltT >= 0.3) Fx.shell(pm.muzzle[0].clone().addScaledVector(fwd(yaw), -0.75), rgt(yaw), 'sniper');
     }
     const can =
       P.cd <= 0 &&
@@ -3748,7 +3851,17 @@ export function tick(dt) {
     if (b.net) {
       b.pdt = dt * (b.slowed ? C.slow : 1);
       b.flash -= dt;
-      b.boltT += b.pdt;
+      {
+        const o = b.boltT;
+        b.boltT += b.pdt;
+        if (WEAPONS[b.wi]?.bolt && b.alive) {
+          if (o < 0.14 && b.boltT >= 0.14 && !pal(b)) {
+            const d = Math.hypot(b.p.x - P.p.x, b.p.z - P.p.z);
+            if (d < 60) heard(b.p, () => S.boltAt(d));
+          }
+          if (o < 0.3 && b.boltT >= 0.3) Fx.shell(b.m.muzzle[0].clone().addScaledVector(fwd(b.yaw), -0.75), rgt(b.yaw), 'sniper');
+        }
+      }
       if (b.s && WEAPONS[b.wi]?.bolt) b.s.bolt = b.boltT / BOLT;
       b.melT += b.pdt / MEL;
       if (b.alive && b.s && panes.length) crashGlass(b, b.h || 1.8, false);
@@ -4169,6 +4282,18 @@ const glintM = new THREE.SpriteMaterial({ blending: THREE.AdditiveBlending, dept
   g.addColorStop(1, '#fff0');
   x.fillStyle = g;
   x.fillRect(0, 0, 64, 64);
+  // étoile à quatre branches : se repère même sur un ciel clair
+  for (const [w, h] of [
+    [64, 3],
+    [3, 64],
+  ]) {
+    const s = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+    s.addColorStop(0, '#fff');
+    s.addColorStop(0.5, '#fff9');
+    s.addColorStop(1, '#fff0');
+    x.fillStyle = s;
+    x.fillRect(32 - w / 2, 32 - h / 2, w, h);
+  }
   glintM.map = new THREE.CanvasTexture(c);
 }
 function glint(b) {
@@ -4182,11 +4307,11 @@ function glint(b) {
     d = V(-Math.sin(b.yaw) * Math.cos(b.pitch), Math.sin(b.pitch), -Math.cos(b.yaw) * Math.cos(b.pitch)),
     to = cam.position.clone().sub(m),
     l = to.length(),
-    k = cl((to.dot(d) / l - 0.94) / 0.05, 0, 1);
+    k = cl((to.dot(d) / l - 0.9) / 0.07, 0, 1);
   b.glint.visible = k > 0;
   b.glint.position.copy(m).addScaledVector(d, -0.72);
   b.glint.position.y += 0.06;
-  b.glint.scale.setScalar((0.25 + l * 0.022) * k * (0.85 + Math.sin(now * 23) * 0.15));
+  b.glint.scale.setScalar((0.35 + l * 0.034) * k * (0.85 + Math.sin(now * 23) * 0.15));
 }
 const tagE = new Map();
 function tags() {
@@ -4386,9 +4511,10 @@ const NET = createNet({
         v: W_.speed,
         life: 1.4,
         gone: 0,
-        trail: W_.scope ? 9 : 2.6,
-        w: W_.scope ? 0.034 : 0.022,
-        c: pal(b) ? '#9fe8df' : '#ff7a3a',
+        trail: W_.scope ? 9 : pal(b) ? 2.6 : 4.2,
+        w: W_.scope ? 0.034 : pal(b) ? 0.022 : 0.032,
+        hot: 1.25,
+        c: pal(b) ? '#9fe8df' : '#ff5210',
         dmg: 0,
         wp: W_,
         wid: W_.id,
@@ -4396,7 +4522,8 @@ const NET = createNet({
         ghost: true, // l'impact sur moi est décidé par le tireur
       });
     }
-    heard(b.p, () => S.enemy(Math.hypot(b.p.x - P.p.x, b.p.z - P.p.z) * (W_.id === 'pompe' ? 0.5 : W_.scope ? 0.35 : 0.8)));
+    heard(b.p, () => S.enemy(Math.hypot(b.p.x - P.p.x, b.p.z - P.p.z) * (W_.id === 'pompe' ? 0.5 : W_.scope ? 0.35 : 0.8), W_.id));
+    if (!W_.bolt) Fx.shell(mz.clone().addScaledVector(n, -0.3), rgt(b.yaw), W_.id);
     b.m.rec = 1;
     b.boltT = 0;
     Fx.muzzle(mz, n);
@@ -4560,6 +4687,10 @@ async function boot() {
   } catch {}
   W.build(scene, base);
   Fx.init(scene);
+Fx.onTink((q) => {
+  const d = Math.hypot(q.x - P.p.x, q.y - P.p.y, q.z - P.p.z);
+  if (q.id !== undefined && d < 9) heard(q, () => S.tink(0.07 / (1 + d * 0.5), q.id === 'pompe'));
+});
   addEventListener('resize', resize);
   resize();
   resetRun();
@@ -4653,6 +4784,8 @@ if (TEST)
       shots,
       swap,
       setGal,
+      botShot,
+      hitBot,
       startDrill,
       cam,
       scene,

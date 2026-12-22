@@ -684,7 +684,7 @@ export function createNet(g) {
       cover: q.cov ? { low: q.low, n: { x: q.nx, z: q.nz }, d: q.d, top: q.top, hi: q.hi, lo: q.lo, tx: -q.nz, tz: q.nx } : null,
     };
     if (b.s.mode === 'cover' && (!b.s.cover || (!q.nx && !q.nz))) b.s.mode = 'ground';
-    if (['wallrun', 'wheel', 'hang'].includes(b.s.mode) && !q.nx && !q.nz) b.s.mode = 'air';
+    if (['wallrun', 'wheel', 'hang', 'wallclimb'].includes(b.s.mode) && !q.nx && !q.nz) b.s.mode = 'air';
   }
 
   // ---------- hôte ----------

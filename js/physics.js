@@ -2,6 +2,7 @@
 // son déplacement reste calculé à part pour pouvoir être rejoué à l'identique par un serveur.
 import * as THREE from 'three';
 import { LEN } from './man.js';
+import { groundAt } from './level.js';
 let J = null,
   jolt,
   sys,
@@ -239,7 +240,7 @@ export function ragdoll(m, vel, dir, part, k = 1) {
       R.cons.push(c);
       try {
         const sc = J.castObject(c, J.SwingTwistConstraint);
-        if (sc?.SetMaxFrictionTorque) (R.stiff ||= []).push([sc, mass]);
+        if (sc?.SetMaxFrictionTorque) (R.stiff ||= []).push([sc, mass, name]);
       } catch (e) {}
       J.destroy(s);
     }
@@ -248,11 +249,29 @@ export function ragdoll(m, vel, dir, part, k = 1) {
   // la mort se lit en deux temps : le corps encaisse, figé une fraction de seconde, puis part sous l'impact
   for (const [, , o] of R.bodies) bi.SetLinearVelocity(o.GetID(), jv({ x: 0, y: 0, z: 0 }));
   R.hold = (part === 'head' ? 0.075 : 0.055) * Math.min(1.3, k);
+  const slowBody = Math.hypot(vel.x, vel.z) < 3.2;
+  R.buckle = part === 'leg' || (part !== 'head' && slowBody && (k < 1 || (k === 1 && Math.random() < 0.4)));
   const v0 = { x: vel.x, y: vel.y, z: vel.z },
     B = 105 * k,
     imp = (w, up = 0) => jv({ x: dir.x * B * w, y: dir.y * B * w + up, z: dir.z * B * w }),
     // l'impact emporte le haut du corps, le bassin suit, les jambes restent : le corps part en arrière au lieu de s'affaisser
-    share = part === 'head' ? [['head', 0.38, 6], ['chest', 0.5, 14], ['pelvis', 0.25, 0]] : part === 'leg' ? [['thR', 0.45, 8], ['pelvis', 0.45, 6], ['chest', 0.3, 8]] : [['chest', 1, 18], ['pelvis', 0.55, 4], ['head', 0.12, 0]];
+    share = part === 'head' ? [['head', 0.38, 6], ['chest', 0.5, 14], ['pelvis', 0.25, 0]] : part === 'leg'
+      ? [['thR', 0.5, 0], ['shR', 0.4, 4], ['pelvis', 0.12, -22], ['chest', -0.38, -10]] // la jambe se dérobe, le buste part vers l'avant
+      : R.buckle
+        ? [['chest', 0.3, -8], ['pelvis', -0.22, -34], ['shL', 0.16, 0], ['shR', 0.16, 0]] // les genoux lâchent, le corps s'effondre sur place
+        : [['chest', 1, 18], ['pelvis', 0.55, 4], ['head', 0.12, 0]];
+  /* Le corps réagit à l'endroit touché : une main se porte à la blessure, l'autre part vers le sol pour amortir la chute.
+     Une balle en tête coupe tout : rien ne se protège. Un tir léger sur un corps presque immobile fait céder les genoux. */
+  if (part !== 'head') {
+    const on = part === 'leg' ? 'thR' : 'chest',
+      w = R.bodies[bx[on]][2],
+      q = w.GetRotation(),
+      loc = new THREE.Vector3(-dir.x, 0, -dir.z)
+        .multiplyScalar(on === 'chest' ? 0.17 : 0.1)
+        .applyQuaternion(new THREE.Quaternion(q.GetX(), q.GetY(), q.GetZ(), q.GetW()).invert());
+    if (part === 'leg') loc.y += 0.05;
+    R.hands = { hurt: R.bodies[bx.faL], save: R.bodies[bx.faR], w, loc, chest: R.bodies[bx.chest][2] };
+  }
   R.go = () => {
     for (const [, , o] of R.bodies) bi.SetLinearVelocity(o.GetID(), jv(v0));
     for (const [n, w, up] of share) bi.AddImpulse(R.bodies[bx[n]][2].GetID(), imp(w, up));
@@ -285,6 +304,50 @@ export function ragdoll(m, vel, dir, part, k = 1) {
   m.rag = R;
   rags.push(R);
   return true;
+}
+const _a = new THREE.Vector3(),
+  _b = new THREE.Vector3(),
+  _r = new THREE.Quaternion();
+// une main tirée vers un point : force musculaire bornée, reprise par le buste
+function reach(R, [, len, o], to, f, dt) {
+  const p = o.GetPosition(),
+    q = o.GetRotation(),
+    v = bi.GetLinearVelocity(o.GetID()),
+    vx = v.GetX(),
+    vy = v.GetY(),
+    vz = v.GetZ();
+  _a.set(0, len / 2, 0).applyQuaternion(_r.set(q.GetX(), q.GetY(), q.GetZ(), q.GetW()));
+  _b.set(to.x - p.GetX() - _a.x, to.y - p.GetY() - _a.y, to.z - p.GetZ() - _a.z);
+  const c = bi.GetLinearVelocity(R.hands.chest.GetID()),
+    cx = c.GetX(),
+    cy = c.GetY(),
+    cz = c.GetZ();
+  _b.multiplyScalar(11).clampLength(0, 6);
+  _b.set(_b.x + cx - vx, _b.y + cy - vy, _b.z + cz - vz).multiplyScalar(3.4 * f * Math.min(1, 16 * dt));
+  bi.AddImpulse(o.GetID(), jv(_b));
+  bi.AddImpulse(R.hands.chest.GetID(), jv(_b.multiplyScalar(-0.8)));
+}
+const _w = new THREE.Vector3();
+function guard(R, dt) {
+  const h = R.hands,
+    p = h.w.GetPosition(),
+    q = h.w.GetRotation(),
+    f = Math.min(1, (R.t - R.hold) / 0.12) * Math.min(1, (1.5 - R.t) / 0.5);
+  if (f <= 0) return;
+  _w.copy(h.loc).applyQuaternion(_r.set(q.GetX(), q.GetY(), q.GetZ(), q.GetW()));
+  _w.set(_w.x + p.GetX(), _w.y + p.GetY(), _w.z + p.GetZ());
+  reach(R, h.hurt, _w, f, dt);
+  const c = h.chest.GetPosition(),
+    cx = c.GetX(),
+    cy = c.GetY(),
+    cz = c.GetZ(),
+    v = bi.GetLinearVelocity(h.chest.GetID()),
+    vx = v.GetX(),
+    vy = v.GetY(),
+    vz = v.GetZ(),
+    gy = groundAt(cx, cz, cy),
+    sp = Math.hypot(vx, vz) || 1;
+  if (vy < -0.5 && cy - gy < 1.35) reach(R, h.save, _w.set(cx + (vx / sp) * 0.42, gy + 0.05, cz + (vz / sp) * 0.42), f, dt);
 }
 export function unrag(m) {
   const R = m.rag;
@@ -322,7 +385,13 @@ export function step(dt, p, h) {
       R.go = null;
     }
     // les articulations tiennent encore un instant puis lâchent
-    if (R.stiff && R.t < 1.2) for (const [c, ms] of R.stiff) c.SetMaxFrictionTorque(2.5 + ms * 4 * Math.max(0, 1 - R.t / 0.9) ** 2);
+    if (R.stiff && R.t < 1.2)
+      for (const [c, ms, n] of R.stiff) {
+        const leg = R.buckle && (n[0] === 't' || n[0] === 's'),
+          arm = R.hands && (n[0] === 'u' || n[0] === 'f');
+        c.SetMaxFrictionTorque(2.5 + ms * (leg ? 0.5 : arm ? 1 : 4) * Math.max(0, 1 - R.t / 0.9) ** 2);
+      }
+    if (R.hands && !R.go && R.t < 1.5) guard(R, dt);
     for (const [n, len, b] of R.bodies) {
       const a = b.GetPosition(),
         q = b.GetRotation(),
