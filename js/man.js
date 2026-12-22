@@ -426,7 +426,26 @@ export function poseMan(m, s, dt) {
   }
   m.lt = mode === m.was ? (m.lt || 0) + dt : 0; // temps passé dans ce mouvement
   if (!['dive', 'land', 'lroll'].includes(mode)) m.pth = null;
-  if (mode !== m.was) m.from = m.was;
+  if (mode !== m.was) {
+    m.from = m.was;
+    // entrée dans un geste : le corps encaisse au lieu d'y glisser
+    const D = sp > 0.5 ? V(s.v.x, 0, s.v.z).normalize() : fwd(m.yaw ?? s.aimYaw),
+      k = cl(sp / 8, 0.35, 1),
+      jolt = (o, d, w) => o?.v && o.v.addScaledVector(V(d.z, 0, -d.x), -w * k),
+      back = D.clone().negate();
+    if (mode === 'slide') {
+      m.landV = (m.landV || 0) + 5 * k;
+      jolt(m.jCh, back, 3);
+      jolt(m.jHd, back, 3.5);
+    } else if (mode === 'roll' || mode === 'lroll') jolt(m.jHd, D, 6);
+    else if (mode === 'vault' || mode === 'mantle' || mode === 'wheel') {
+      jolt(m.jCh, D, 2.5);
+      jolt(m.jHd, D, 2);
+    } else if (mode === 'land' && m.was === 'dive') {
+      jolt(m.jCh, D, 5);
+      jolt(m.jHd, D, 6);
+    } else if (mode === 'wallclimb') jolt(m.jCh, back, 1.5);
+  }
   // réception : on sait à quelle vitesse on tombait, et sur quel pied on arrive
   if (mode === 'air' || mode === 'vault') m.vyA = s.v.y;
   else {
@@ -2207,7 +2226,37 @@ export function poseMan(m, s, dt) {
     let tgt = null,
       want = 0,
       down = 0.45;
-    if (s.reload > 0 && !s.combat && !busy && gunP) {
+    // pendant les acrobaties, le regard prépare la suite : le rebord, le point de chute, la direction de la course
+    const dirV = sp > 0.5 ? V(s.v.x / sp, 0, s.v.z / sp) : fwd(m.yaw),
+      dd = s.dd ? V(s.dd.x, 0, s.dd.z).normalize() : dirV,
+      ahead = !s.combat
+        ? mode === 'mantle' && s.plant && (s.prog || 0) < 0.6
+          ? [s.plant, 0.75, 0.8]
+          : mode === 'vault'
+            ? [{ x: p.x + dd.x * 1.7, y: p.y - 0.2, z: p.z + dd.z * 1.7 }, 0.6, 0.8]
+            : mode === 'slide'
+              ? [{ x: p.x + dirV.x * 5, y: p.y + 1.1, z: p.z + dirV.z * 5 }, 0.55, 0.45]
+              : mode === 'wallrun'
+                ? [{ x: p.x + dirV.x * 4, y: p.y + 1.7, z: p.z + dirV.z * 4 }, 0.5, 0.45]
+                : mode === 'wallclimb' && s.n
+                  ? [{ x: p.x - s.n.x * 0.6, y: p.y + 3.2, z: p.z - s.n.z * 0.6 }, 0.7, 0.45]
+                  : null
+        : null;
+    // à couvert, de temps en temps, il jette un œil par-dessus ou au coin
+    if (mode === 'cover' && s.cover && !s.combat && !s.blind && still > 0.5) {
+      if (m.t > (m.cvN ||= m.t + 3 + Math.random() * 4)) {
+        m.cvG = m.t + 1.1;
+        m.cvN = m.t + 4 + Math.random() * 4;
+      }
+    } else m.cvN = 0;
+    if (ahead) {
+      tgt = ahead[0];
+      want = ahead[1];
+      down = ahead[2];
+    } else if (mode === 'cover' && m.cvG > m.t && s.cover) {
+      tgt = { x: p.x - s.cover.n.x * 4, y: p.y + (s.cover.low ? 1.3 : 1.5), z: p.z - s.cover.n.z * 4 };
+      want = 0.65;
+    } else if (s.reload > 0 && !s.combat && !busy && gunP) {
       tgt = gunP;
       want = 0.85;
       down = 0.8;
