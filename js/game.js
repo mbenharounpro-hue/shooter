@@ -3824,8 +3824,14 @@ function pose(pd) {
   const guard = P.st === 'dive' && P.wd ? 1 - sm((P.t - 0.24) / 0.14) : 0;
   const combat = P.combat > 0 && !['lroll', 'mantle', 'wheel', 'flip', 'wallclimb'].includes(mode) && !spinning() && guard < 0.5;
   const wr = mode === 'wallrun';
+  // réception de plongeon : la physique colle le corps au sol en une image, l'image à l'écran finit la chute normalement
+  if (P.stY === 'dive' && (P.st === 'roll' || P.st === 'land')) P.yo = cl((P.pyY ?? P.p.y) + (P.vyY || 0) * pd - P.p.y, 0, 0.12);
+  P.yo = (P.yo || 0) * Math.exp(-16 * pd);
+  P.stY = P.st;
+  P.pyY = P.p.y;
+  P.vyY = P.v.y;
   lastS = {
-    p: P.p,
+    p: P.yo > 1e-4 ? { x: P.p.x, y: P.p.y + P.yo, z: P.p.z } : P.p,
     lean: P.lean,
     scare: P.scare || 0,
     tip: P.st === 'dive' && P.near ? 1 - cl(P.t / 0.24, 0, 1) : 0,

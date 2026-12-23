@@ -275,24 +275,43 @@ const LOWPT = [
   ['chest', 0.2, 0.25, 0.075],
   ['head', 0, 0.126, 0.126],
 ];
-/* Cheville : le pied reste dans ce que permet l'articulation, quoi que demande la pose. */
-function ankle(sh, q, k) {
-  // repère du tibia, debout : le haut vers le genou, l'avant du côté où il plie
-  sh = qUF(V(0, -1, 0).applyQuaternion(sh), V(0, 0, -1).applyQuaternion(sh));
-  const r = sh.clone().invert().multiply(q),
-    f = V(0, 0, -1).applyQuaternion(r),
-    up = V(0, 1, 0).applyQuaternion(r),
-    fl = Math.asin(cl(f.y, -1, 1)),
-    // au-delà de la verticale, le « devant » passe derrière : on lit le lacet sur le dessus du pied
-    ya = Math.abs(f.y) > 0.92 ? 0 : Math.atan2(-f.x, -f.z),
-    fl2 = cl(fl, mix(-1.5, -0.85, k), mix(1.5, 0.5, k)),
-    ya2 = cl(ya, -mix(3.2, 0.42, k), mix(3.2, 0.42, k)),
-    ro = cl(up.x, -mix(1, 0.3, k), mix(1, 0.3, k));
-  const f2 = V(-Math.sin(ya2) * Math.cos(fl2), Math.sin(fl2), -Math.cos(ya2) * Math.cos(fl2)),
-    s = V(Math.cos(ya2), 0, -Math.sin(ya2)),
-    u2 = V().crossVectors(s, f2).normalize().addScaledVector(s, ro);
-  u2.addScaledVector(f2, -u2.dot(f2)).normalize();
-  return q.slerp(sh.clone().multiply(qUF(u2, f2)), k);
+/* Cheville : le pied demandé est ramené dans ce que l'articulation permet (flexion, lacet, bascule), dans le repère du tibia. */
+function ankle(sh, q) {
+  const base = qUF(V(0, -1, 0).applyQuaternion(sh), V(0, 0, -1).applyQuaternion(sh)),
+    r = qLog(base.clone().invert().multiply(q), V()),
+    // tolérance douce : on approche la butée sans la cogner
+    lim = (v, a, b) => (v > b * 0.7 ? b * 0.7 + b * 0.3 * Math.tanh((v - b * 0.7) / (b * 0.3)) : v < a * 0.7 ? a * 0.7 + a * 0.3 * Math.tanh((v - a * 0.7) / (a * 0.3)) : v);
+  r.set(lim(r.x, -1.15, 0.85), lim(r.y, -0.7, 0.7), lim(r.z, -0.5, 0.5));
+  return q.copy(base.multiply(qExp(r, _q1)));
+}
+/* Pied pendant une figure : il est décrit par rapport au tibia (flexion, un peu de lacet), jamais par une direction du monde.
+   En l'air il pend, pointe relâchée ; près du sol il se met à plat. La pose avance depuis celle d'avant : aucun demi-tour possible. */
+function footAcro(m, S, sh, ft, gy, toe, dt) {
+  const U = V(0, -1, 0).applyQuaternion(sh),
+    F = V(0, 0, -1).applyQuaternion(sh),
+    base = qUF(U, F),
+    c = sm(1 - (ft.y - gy - 0.11) / 0.2) * sm((U.y - 0.05) / 0.35),
+    flat = cl(Math.atan2(-F.y, Math.max(0.05, U.y)), -0.85, 0.5),
+    fx = mix(-0.4, flat, c);
+  let ya = 0;
+  if (toe && c > 0) {
+    const f = V(F.x, 0, F.z).addScaledVector(V(U.x, 0, U.z), Math.tan(cl(flat, -0.8, 0.5)));
+    if (f.lengthSq() > 1e-3) {
+      f.normalize();
+      const dt_ = f.dot(toe);
+      ya = cl(Math.atan2(f.z * toe.x - f.x * toe.z, dt_), -0.5, 0.5) * c * sm((dt_ + 0.1) / 0.6);
+    }
+  }
+  const rel = new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), ya).multiply(_q1.setFromAxisAngle(V(1, 0, 0), fx)),
+    M = (m.qlm ||= {}),
+    o = (M['f' + S] ||= { f: -1, cur: null, pr: null }),
+    want = sh.clone().invert().multiply(base).multiply(rel); // dans le repère brut du tibia, celui de qLim
+  if (o.f !== m.nf) {
+    o.f = m.nf;
+    o.pr = o.cur && o.cur.clone();
+  }
+  o.cur = o.pr ? o.pr.clone().slerp(want, 1 - Math.exp(-20 * dt)) : want;
+  return sh.clone().multiply(o.cur);
 }
 /* Inertialisation (Gears of War 4, D. Bollo) : au changement de geste, l'écart entre l'ancienne pose et la nouvelle
    part avec la vitesse qu'avait le membre, puis s'éteint sur un ressort amorti critique. Pas de fondu figé,
@@ -710,14 +729,17 @@ export function poseMan(m, s, dt) {
       [1, 1],
     ]) {
       const f = (m.ph + i * 0.5) % 1,
-        half = stride * duty * 0.5;
+        half = stride * duty * 0.5,
+        // même angle de pied juste avant et juste après le décollage, et pareil à la pose : il ne saute jamais
+        pOff = mix(mix(0.55, 1.05, rn), -0.25, bw) * cl(sp / 4, 0, 1),
+        pIn = mix(mix(-0.35, -0.08, rn * fast), 0.5, bw) * cl(sp / 4, 0, 1);
       let al,
         y = 0,
         pt = 0;
       if (f < duty) {
         const u = f / duty;
         al = mix(half, -half, u);
-        pt = u < 0.18 ? mix(mix(-0.35, -0.08, rn * fast), 0.5, bw) * (1 - u / 0.18) : u > 0.7 ? (u - 0.7) * mix(1.6, -0.9, bw) : 0;
+        pt = u < 0.18 ? pIn * (1 - sm(u / 0.18)) : u > 0.62 ? pOff * ((u - 0.62) / 0.38) ** 2 : 0;
       } else {
         const u = (f - duty) / (1 - duty);
         al = mix(-half, half, mix(sm(u), sm(Math.pow(u, 1.18)), rn));
@@ -728,11 +750,13 @@ export function poseMan(m, s, dt) {
           (1 - u * 0.35);
         // en course, le talon remonte derrière puis le genou ramène la jambe devant
         y = mix(y, mix(0.38, 0.64, fast) * Math.pow(Math.sin(Math.PI * Math.pow(u, 0.66)), 1.25), rn);
-        pt = mix(mix(mix(0.9, 1.65, rn), 0.1, bw), mix(-0.35, 0.5, bw), sm(u)) * cl(sp / 4, 0, 1);
+        pt = mix(pOff, pIn, sm(u)) + 0.62 * rn * (1 - bw) * cl(sp / 4, 0, 1) * Math.sin(Math.PI * cl(u / 0.6, 0, 1)) ** 2; // la semelle continue de se lever derrière, puis revient
         y *= 1 - 0.35 * tacK - 0.25 * bw;
         // la jambe va chercher devant, puis revient griffer le sol juste avant de se poser
         al += 0.13 * rn * Math.sin(Math.PI * cl((u - 0.5) / 0.5, 0, 1));
       }
+      // le pied pivote sur sa pointe : la cheville monte au lieu d'enfoncer les orteils
+      y += 0.125 * Math.sin(Math.max(0, pt)) * (f < duty ? 1 : 1 - sm((f - duty) / (1 - duty) / 0.5));
       al += back;
       const st = cb ? (si < 0 ? 0.13 : -0.11) * sh : 0;
       const q = V()
@@ -1684,23 +1708,25 @@ export function poseMan(m, s, dt) {
     const toe = D.clone().lerp(to, sm((fw - 0.3) / 0.6)), // de côté ou en arrière, les pieds se posent dans l'axe du corps
       e1 = sm((u - 0.1) / 0.14),
       p1 = sm((u - 0.68) / 0.14),
+      go = Math.min(sp, 10.5) * 0.39, // chemin parcouru pendant la roulade : chaque pied vise l'endroit où le corps sera quand il se pose
       // le pied contourne le corps au lieu de le traverser : on fait tourner la jambe autour de la hanche
       arc = (f, g, k, si) => {
         const hp = ro(si * 0.095, -0.2, -0.1),
-          A = f.clone().sub(hp),
-          Z = g.clone().sub(hp),
-          la = A.length(),
-          lz = Z.length(),
-          qa = new THREE.Quaternion().setFromUnitVectors(A.clone().normalize(), Z.normalize());
-        return A.normalize()
-          .applyQuaternion(new THREE.Quaternion().slerp(qa, k))
-          .multiplyScalar(Math.max(0.3, mix(la, lz, k)))
-          .add(hp);
+          pol = (v) => {
+            const d = v.clone().sub(hp),
+              t = d.dot(to);
+            return [Math.atan2(t, -d.y), Math.hypot(t, d.y), d.dot(tr)];
+          },
+          A = pol(f),
+          Z = pol(g),
+          th = mix(A[0], Z[0], k),
+          R = Math.max(0.3 * (1 - k), mix(A[1], Z[1], k));
+        return hp.addScaledVector(to, Math.sin(th) * R).addScaledVector(UP, -Math.cos(th) * R).addScaledVector(tr, mix(A[2], Z[2], k));
       },
       tuckF = [ro(RL.L ? 0.12 : -0.12, -0.36, 0.2), hipF.clone()];
     if (RL.a) tuckF[0].lerp(hold('a', 0, 0), 1 - e1);
     if (u > 0.68) {
-      tuckF[0] = arc(tuckF[0], hold('b', 0.52 + 0.43 * Math.abs(sw), RL.L ? 0.1 : -0.1), p1, RL.L ? 1 : -1);
+      tuckF[0] = arc(tuckF[0], hold('b', go * 0.14 + 0.36 + 0.12 * Math.abs(sw), RL.L ? 0.1 : -0.1), p1, RL.L ? 1 : -1);
       tuckF[1].lerp(toe, p1);
     }
     // jambe longue : lancée derrière, elle fouette par-dessus, puis cherche le sol loin devant
@@ -1709,32 +1735,14 @@ export function poseMan(m, s, dt) {
       lx = RL.L ? -0.13 : 0.13,
       longF = [ro(lx - 0.25 * sw * dg, -0.18 - ln, -0.12 + 0.34 * sm((u - 0.2) / 0.4)), hipF.clone().addScaledVector(UP.clone().applyQuaternion(q), -0.7 * dg)];
     if (u > 0.82) {
-      longF[0] = arc(longF[0], hold('c', 0.72 - 0.12 * Math.abs(sw), RL.L ? -0.1 : 0.1), p2, RL.L ? -1 : 1);
+      longF[0] = arc(longF[0], hold('c', go * 0.17 + 0.4 - 0.25 * Math.abs(sw), RL.L ? -0.1 : 0.1), p2, RL.L ? -1 : 1);
       longF[1].lerp(toe, p2);
     }
     const bu = UP.clone().applyQuaternion(q);
     tuckF[2] = bu.clone().lerp(UP, p1);
     longF[2] = bu.clone().lerp(UP, p2);
-    // assis au sol, le talon reste devant les fesses : jamais dans le bassin
-    for (const [k, si] of [
-      [tuckF, RL.L ? 1 : -1],
-      [longF, RL.L ? -1 : 1],
-    ]) {
-      const f = k[0],
-        hp = ro(si * 0.095, -0.2, -0.1);
-      f.y = Math.max(0.09, f.y);
-      const y = f.y - hp.y,
-        h = V(f.x - hp.x, 0, f.z - hp.z),
-        need = Math.sqrt(Math.max(0, 0.34 * 0.34 - y * y));
-      if (u > 0.62 && h.length() < need) {
-        const b = h.dot(tr),
-          l = Math.sqrt(Math.max(0, need * need - b * b));
-        h.copy(to)
-          .multiplyScalar(l)
-          .addScaledVector(tr, b);
-        f.set(hp.x + h.x, f.y, hp.z + h.z);
-      }
-    }
+    for (const k of [tuckF, longF]) k[0].y = Math.max(0.09, k[0].y);
+    m.rtoe = toe.clone().setY(0).normalize();
     [ftL, ftR] = RL.L ? [longF, tuckF] : [tuckF, longF];
     const kf = D.clone().addScaledVector(UP, 0.15).applyQuaternion(q);
     kL = kf.clone().addScaledVector(r, -0.2);
@@ -2619,7 +2627,8 @@ export function poseMan(m, s, dt) {
 
   // --- pose finale
   m.nf = (m.nf || 0) + 1;
-  m.acro = mix(m.acro || 0, ['roll', 'flip', 'wheel'].includes(mode) ? 1 : 0, 1 - Math.exp(-(m.lt < 0.2 && m.from ? 14 : 20) * dt));
+  const acro = mode === 'roll' || mode === 'flip' || mode === 'wheel';
+  m.acro = mix(m.acro || 0, acro ? 1 : 0, 1 - Math.exp(-(m.lt < 0.2 && m.from ? 14 : 20) * dt));
   const O = m.out,
     W = (n) => O[n].clone().add(p),
     B = m.b,
@@ -2765,7 +2774,7 @@ export function poseMan(m, s, dt) {
     /* Contact au sol : pendant la roulade, c'est la partie du corps la plus basse qui touche, à chaque image.
        Le corps ne s'enfonce pas et ne flotte pas ; quand le dos porte, il repose sur l'arme sanglée. */
     let t = 0;
-    if (rlu < 1) {
+    if (mode === 'roll') {
       let low = 9;
       for (const [b, x, y, r] of LOWPT) low = Math.min(low, V(x, y, 0).applyQuaternion(B[b].quaternion).y + B[b].position.y - r);
       const back = cl(-V(0, 0, 1).applyQuaternion(qCh).y, 0, 1) * 0.045;
@@ -2785,9 +2794,9 @@ export function poseMan(m, s, dt) {
       ft = V(0, 0.085, 0)
         .applyQuaternion(m.qout['f' + S])
         .add(W('f' + S));
+    let kp = O['k' + S];
     {
       // en pleine figure, le genou plie comme une charnière du bassin : toujours vers l'avant du corps
-      let kp = O['k' + S];
       if (m.acro > 0.01) {
         const d = ft.clone().sub(hp).normalize(),
           h = V().crossVectors(V(1, 0, 0).applyQuaternion(m.qout.hip), d);
@@ -2797,20 +2806,24 @@ export function poseMan(m, s, dt) {
     }
     B['ft' + S].position.copy(ft);
     B['ft' + S].quaternion.copy(m.qout['f' + S]);
-    qLim(m, 'f' + S, B['sh' + S].quaternion, B['ft' + S].quaternion, 28 * dt);
-    if (m.acro > 0.01) {
-      ankle(B['sh' + S].quaternion, B['ft' + S].quaternion, m.acro);
-      if (rlu < 1 || mode === 'ground') {
+    if (acro) {
+      const fq = B['ft' + S].quaternion;
+      fq.copy(footAcro(m, S, B['sh' + S].quaternion, ft, mode === 'roll' ? p.y : groundAt(ft.x, ft.z, ft.y + 0.3), mode === 'roll' ? m.rtoe : null, dt));
+      if (mode === 'roll') {
         // la semelle, de la pointe au talon, reste au-dessus du sol : si la cheville est pliée à fond, le talon monte
-        const fq = B['ft' + S].quaternion,
-          lo = Math.min(V(0, -0.022, -0.14).applyQuaternion(fq).y, V(0, -0.018, 0.028).applyQuaternion(fq).y) + ft.y - 0.082 - p.y;
-        if (lo < -0.004) {
-          ft.y -= lo + 0.004;
-          limbS(m, 'k' + S, m.qout.hip, dt, 14, B['th' + S], B['sh' + S], hp, ft, LEN.th, LEN.sh, O['k' + S]);
+        const lo = Math.min(V(0, -0.022, -0.14).applyQuaternion(fq).y, V(0, -0.018, 0.028).applyQuaternion(fq).y) + ft.y - 0.082 - p.y;
+        if (lo < 0) {
+          ft.y -= lo;
+          limbS(m, 'k' + S, m.qout.hip, dt, 14, B['th' + S], B['sh' + S], hp, ft, LEN.th, LEN.sh, kp);
           B['ft' + S].position.copy(ft);
         }
       }
-      m.qout['f' + S].copy(B['ft' + S].quaternion); // le geste suivant part du pied tel qu'on le voit
+      // le geste suivant part du pied tel qu'on le voit, position et angle
+      m.qout['f' + S].copy(fq);
+      m.out['f' + S].copy(ft).sub(V(0, 0.085, 0).applyQuaternion(fq)).sub(p);
+    } else {
+      ankle(B['sh' + S].quaternion, B['ft' + S].quaternion);
+      qLim(m, 'f' + S, B['sh' + S].quaternion, B['ft' + S].quaternion, 28 * dt);
     }
     {
       // orteils : quand le talon se lève, ils restent à plat et le pied plie à leur base
