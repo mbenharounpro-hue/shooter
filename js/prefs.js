@@ -95,6 +95,9 @@ const SLIDE = {
     bloom: [true, 'image'],
     autoQ: [true, 'image'],
     fps: [false, 'image'],
+    calme: [false, 'image'],
+    hints: [true, 'image'],
+    moves: [false, 'image'],
   },
   TABS = { options: ['jeu', 'souris', 'touches', 'viseur', 'image', 'son'], equip: ['tenue', 'armes', 'caisses'] },
   groupOf = (t) => (TABS.equip.includes(t) ? 'equip' : 'options');

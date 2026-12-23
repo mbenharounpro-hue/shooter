@@ -477,8 +477,15 @@ export function createNet(g) {
     const M = N.M,
       head = part === 'head';
     if (by === me) g.killed(recs.get(victim)?.bot, head);
-    else if (victim !== me)
-      g.feed((by ? nameOf(by) + ' a eu ' : '') + nameOf(victim) + (head ? ' · tête' : ''), M.tm[victim] === N.team ? 'bad' : '');
+    g.kill({
+      by: by && by !== victim ? nameOf(by) : '',
+      victim: nameOf(victim),
+      foeBy: M.tm[by] !== N.team,
+      foeVictim: M.tm[victim] !== N.team,
+      me: by === me || victim === me,
+      head,
+      w: by === me ? g.P.w : recs.get(by)?.buf.at(-1)?.w,
+    });
     if (N.host && M.ph === 'play' && victim) {
       (M.st[victim] ||= [0, 0])[1]++;
       if (by && by !== victim && M.tm[by] !== M.tm[victim]) {
@@ -969,24 +976,26 @@ export function createNet(g) {
   N.nextSpec = () => spec++;
   N.hud = () => {
     const M = N.M,
-      m = Math.floor(M.left / 60),
-      s = String(Math.floor(M.left % 60)).padStart(2, '0'),
-      a = M.sc[N.team],
-      b = M.sc[1 - N.team],
+      t = Math.max(0, M.left),
+      mmss = Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0'),
       [ok, all] = N.count(),
-      wait = all < 2 ? 'En attente d’un autre joueur, code ' + N.code.toUpperCase() : ok + ' sur ' + all + ' prêts',
-      mine = N.isOk(me) ? 'Tu es prêt' : g.key('KeyG') + ' : prêt';
-    if (M.ph === 'hub') return { zone: null, sub: N.matchName(), clock: wait, ok: mine };
+      mine = N.isOk(me) ? 'Tu es prêt' : '[' + g.key('KeyG') + '] prêt',
+      calm = all < 2 ? { time: N.code.toUpperCase(), sub: 'code du groupe, en attente d’un joueur' } : { time: ok + ' / ' + all, sub: 'prêts' };
+    if (M.ph === 'hub') return { zone: null, sub: N.matchName(), top: calm, ok: mine };
+    if (M.ph === 'tour') return { zone: 'Visite · ' + MAPS[M.map].n, sub: N.matchName(), top: calm, ok: mine };
+    const L = N.players().filter((p) => !p.out),
+      T = MODES[M.mode].target;
     return {
-      zone: (M.ph === 'tour' ? 'Visite' : MODES[M.mode].n) + ' · ' + MAPS[M.map].n,
-      sub: M.ph === 'tour' ? N.matchName() : 'Maintiens ' + g.key('Tab') + ' pour le tableau',
-      clock:
-        M.ph === 'tour'
-          ? wait
-          : M.ph === 'count'
-            ? String(Math.ceil(M.left))
-            : a + ' – ' + b + (M.ph === 'play' ? ' · ' + m + ':' + s : ''),
-      ok: M.ph === 'tour' || M.ph === 'over' ? mine + (M.ph === 'over' ? ' · ' + ok + ' sur ' + all : '') : '',
+      zone: M.ph === 'play' ? '' : MODES[M.mode].n + ' · ' + MAPS[M.map].n,
+      sub: M.ph === 'count' ? '[' + g.key('Tab') + '] tableau des scores' : '',
+      top: {
+        team: [0, 1].map((k) => L.filter((p) => (p.team === N.team) === !k).map((p) => ({ dead: p.dead, me: p.me }))),
+        score: [M.sc[N.team], M.sc[1 - N.team]],
+        time: M.ph === 'count' ? String(Math.ceil(t)) : M.ph === 'play' ? mmss : M.ph === 'over' ? 'Fin' : '–',
+        sub: M.ph === 'count' ? 'prépare-toi' : (M.mode === 'elim' ? 'manche ' + M.n + ' · ' : '') + 'premier à ' + T,
+        urgent: M.ph === 'play' && t < 15,
+      },
+      ok: M.ph === 'over' ? mine + ' · ' + ok + ' sur ' + all : '',
     };
   };
   N.players = () =>

@@ -41,7 +41,7 @@ export function createStash({ store, $, S, feed, onEquip, onKit, snap }) {
     const g = Math.round((net ? 20 : 3) * (1 + (head ? 0.5 : 0) + (fig ? 0.5 : 0)) * comboN);
     coins += g;
     save();
-    feed('+' + g + ' pièces' + (comboN > 1 ? ' · combo ×' + comboN : ''), comboN > 1 ? 'coin big' : 'coin');
+    feed(g);
     draw();
     return g;
   };

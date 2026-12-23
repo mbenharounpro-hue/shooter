@@ -50,6 +50,7 @@ import { createPrefs, sensRow, SKINS } from './prefs.js';
 import { createStash } from './stash.js';
 import { makeGun } from './guns.js';
 import { createMenu } from './menu.js';
+import { createHud } from './hud.js';
 import { showHit, warm, lod } from './body.js';
 const $ = (s) => document.querySelector(s),
   S = A.S,
@@ -118,7 +119,15 @@ scene.add(sun, sun.target);
 let comp,
   quality = store.get('q', 2),
   lowT = 0;
+// taille de l'affichage : suit la hauteur de la fenêtre, puis le réglage du joueur
+function hudScale() {
+  const k = cl(innerHeight / 1080, 0.6, 2) * (X.hud || 1),
+    st = document.body.style;
+  st.setProperty('--hz', k.toFixed(3));
+  st.setProperty('--hr', cl(innerHeight / 1080, 0.75, 1.6).toFixed(3)); // ce qui entoure le viseur ne suit que la fenêtre
+}
 function resize() {
+  hudScale();
   const w = innerWidth,
     h = innerHeight,
     pr = Math.min(devicePixelRatio, quality === 2 ? 1.5 : 1) * (quality ? 1 : 0.85) * X.res;
@@ -256,7 +265,8 @@ function applyOpt(k) {
   }
   if (k === 'bloom') comp.bloom.enabled = quality === 2 && X.bloom;
   if (k === 'shadow') sun.castShadow = X.shadow;
-  if (k === 'hud') document.body.style.setProperty('--hud', X.hud);
+  if (k === 'hud') hudScale();
+  if (k === 'calme') document.body.classList.toggle('calme', X.calme);
   if (k === 'fps') $('#fps').hidden = !X.fps;
   if (k in A.parts) A.parts[k] = X[k];
 }
@@ -270,7 +280,54 @@ function snapGun(w, f, cb) {
   o ? o.cb.push(cb) : thumbs.q.push({ k, w, f, cb: [cb] });
 }
 const SHOT = [[0.5, -0.06, -0.02], [1.2, -0.185, 0.012], [1.22, -0.17, 0.018], [1.68, -0.335, 0.035]]; // prettier-ignore
+/* Silhouettes d'armes pour l'affichage : tirées des vrais modèles, vus de profil, une seule fois. */
+function silhouettes() {
+  const sc = new THREE.Scene(),
+    c = new THREE.OrthographicCamera(),
+    W0 = 384,
+    rt = new THREE.WebGLRenderTarget(W0, 192, { samples: 4 }),
+    bg = rd.getClearColor(new THREE.Color()).clone(),
+    ba = rd.getClearAlpha();
+  sc.overrideMaterial = new THREE.MeshBasicMaterial({ color: '#fff', side: THREE.DoubleSide, toneMapped: false });
+  for (const w of WEAPONS) {
+    const o = makeGun(w.id);
+    sc.add(o);
+    const b = new THREE.Box3().setFromObject(o),
+      z = b.getSize(V()),
+      m = b.getCenter(V()),
+      H0 = Math.min(192, Math.max(48, Math.round((W0 * z.y) / z.z))),
+      k = (z.z / 2) * 1.02;
+    Object.assign(c, { left: -k, right: k, top: (k * H0) / W0, bottom: (-k * H0) / W0, near: 0.1, far: 20 });
+    c.position.set(-6, m.y, m.z);
+    c.lookAt(6, m.y, m.z);
+    c.updateProjectionMatrix();
+    rt.setSize(W0, H0);
+    rd.setRenderTarget(rt);
+    rd.setClearColor('#000', 0);
+    rd.clear();
+    rd.render(sc, c);
+    const px = new Uint8Array(W0 * H0 * 4);
+    rd.readRenderTargetPixels(rt, 0, 0, W0, H0, px);
+    const cv = document.createElement('canvas');
+    cv.width = W0;
+    cv.height = H0;
+    const x = cv.getContext('2d'),
+      im = x.createImageData(W0, H0);
+    for (let j = 0; j < H0; j++) for (let i = 0; i < W0; i++) im.data[((H0 - 1 - j) * W0 + i) * 4 + 3] = px[(j * W0 + i) * 4];
+    x.putImageData(im, 0, 0);
+    HUD.sil(w.id, cv.toDataURL());
+    sc.remove(o);
+  }
+  rd.setRenderTarget(null);
+  rd.setClearColor(bg, ba);
+  rt.dispose();
+}
+let silOk = false;
 function takeShots() {
+  if (!silOk) {
+    silOk = true;
+    silhouettes();
+  }
   if (!thumbs.q.length) return;
   if (!thumbs.sc) {
     const s = (thumbs.sc = new THREE.Scene()),
@@ -314,7 +371,7 @@ const STASH = createStash({
   store,
   $,
   S,
-  feed: (...a) => feed(...a),
+  feed: (v) => HUD.coin(v),
   snap: snapGun,
   onEquip() {
     pm.fins = STASH.fins();
@@ -325,6 +382,7 @@ const STASH = createStash({
   },
   onKit: () => takeKit(),
 });
+const sayK = (t) => t.replace(/\{(\w+)\}( ·)?/g, (_, c) => '[' + X.key(c) + ']');
 const say = (t) => t.replace(/\{(\w+)\}/g, (_, c) => X.key(c)); // consignes : touche réelle du joueur
 let showMe = false,
   showGun = false,
@@ -588,15 +646,8 @@ const toast = (t, s = '') => {
   $('#toast').classList.add('v');
   toastT = 2.6;
 };
-const feed = (t, c = '') => {
-  const d = document.createElement('div');
-  d.textContent = t;
-  d.className = c;
-  const f = $('#feed');
-  f.prepend(d);
-  while (f.children.length > 5) f.lastChild.remove();
-  setTimeout(() => d.remove(), 3200);
-};
+const HUD = createHud($, { key: (c) => X.key(c), weapons: WEAPONS });
+const feed = (t, c = '') => HUD.note(t, c);
 const nums = Array.from({ length: 14 }, () => {
   const e = document.createElement('i');
   $('#nums').append(e);
@@ -711,7 +762,6 @@ function bulletTime(dt) {
     P.slowK = was ? P.slowK + (w - P.slowK) * (1 - Math.exp(-5 * dt)) : w;
   }
   if (P.caught && !was) {
-    feed('Pris dans le ralenti : casse la ligne de vue', 'bad');
     btPop = 0;
     btPopK = 0.5;
     S.bt();
@@ -2118,7 +2168,6 @@ function swap(i) {
   P.rel = 0;
   P.cd = T + (P.wait[i] || 0);
   P.chT = P.wait[i] ? P.cd : 0;
-  feed(WEAPONS[i].name + ' · ' + WEAPONS[i].role);
   setGun(pm, WEAPONS[i], undefined, T);
   S.reload();
 }
@@ -2378,8 +2427,7 @@ function hurt(d, by, dir, part) {
   shake = Math.max(shake, 0.22);
   if (dir) {
     flinch(pm, dir, 0.6, part);
-    hurtDir = Math.atan2(-dir.x, -dir.z) + Math.PI;
-    hurtDT = 1;
+    HUD.hit(Math.atan2(-dir.x, -dir.z) + Math.PI, d);
   }
   if (P.hp > 0) {
     if (P.st === 'hang' && dir) drop(0.7); // touché, il lâche prise
@@ -2399,9 +2447,7 @@ function hurt(d, by, dir, part) {
   if (run.on) run.on = false;
   if (arena.on) arena.lost++;
 }
-let hurtA = 0,
-  hurtDir = 0,
-  hurtDT = 0;
+let hurtA = 0;
 function respawn() {
   if (visit) {
     visitSpot();
@@ -2943,9 +2989,8 @@ const styleNow = () =>
 function reward(name, head, st, net) {
   STASH.kill({ net, head, fig: !!st });
   P.hp = Math.min(100, P.hp + C.killHeal);
-  const g = C.btOn ? (st ? C.adrStyle : C.adrKill) : 0;
-  P.adr = Math.min(100, P.adr + g);
-  feed(name + (head ? ' · tête' : '') + (st ? ' · en ' + st : '') + (g ? '  +' + g : ''), st ? 'st' : '');
+  if (C.btOn) P.adr = Math.min(100, P.adr + (st ? C.adrStyle : C.adrKill));
+  HUD.style(name, { head, fig: st });
 }
 // Joueur distant : je décide de l'impact, il applique les dégâts
 function hitNet(b, s, part, e) {
@@ -3991,8 +4036,7 @@ export function tick(dt) {
   hit.clear();
   M0p = false;
 }
-const pr = V(),
-  bars = { hp: $('#hp i'), ad: $('#ad i'), fl: $('#fl i'), cb: $('#combo .bar i') };
+const pr = V();
 const put = (s, t) => {
   if (hudS[s] !== t) {
     hudS[s] = t;
@@ -4014,29 +4058,22 @@ function gauge(dt, w) {
   put('#rl b', k === 'rch' ? fr(P.rel * w.reload) : k === 'vide' ? X.key('KeyR') + ' · recharger' : '');
 }
 function hud(dt) {
-  const w = wpn();
+  const w = wpn(),
+    up = P.st !== 'dead' && started;
   gauge(dt, w);
-  bars.hp.style.width = P.hp + '%';
-  $('#hp').classList.toggle('low', P.hp < 35);
-  $('#ad').hidden = $('#adl').hidden = !C.btOn;
   $('#scope').hidden = !scoped;
-  bars.fl.style.width = (P.flow || 0) * 100 + '%';
-  const cb = STASH.combo();
-  $('#combo').hidden = !(cb.n > 1 && cb.t > 0);
-  if (cb.n > 1) {
-    put('#combo b', '×' + cb.n);
-    bars.cb.style.width = cb.t * 100 + '%';
-  }
-  $('#fl').hidden = $('#fll').hidden = !(P.flow > 0.02);
-  bars.ad.style.width = P.adr + '%';
-  $('#ad').classList.toggle('rdy', P.adr >= C.costDive);
-  put('#ammo b', P.rel > 0 ? '··' : String(P.ammo[P.w]));
-  put('#ammo span', w.name + (P.rel > 0 ? ' · recharge' : ''));
-  document.querySelectorAll('#slots i').forEach((e, i) => {
-    const q = WEAPONS[P.kit[i]];
-    e.className = P.kit[i] === P.w ? 'a' : '';
-    if (e.textContent !== q.tag) e.textContent = q.tag;
+  HUD.vit({ hp: P.hp, adr: P.adr, on: C.btOn, flow: P.flow > 0.02 ? P.flow : 0, dt });
+  HUD.arm({ kit: P.kit, w: P.w, ammo: P.ammo, rel: P.rel, dt });
+  HUD.ret({
+    on: up,
+    btU: P.bt / (P.btD || 1),
+    caught: P.caught,
+    few: P.rel <= 0 && w.mag > 1 && P.ammo[P.w] > 0 && P.ammo[P.w] <= Math.max(1, w.mag * 0.25) ? P.ammo[P.w] : null, // dernières balles
+    yaw,
+    dt,
   });
+  const cb = STASH.combo();
+  HUD.combo(cb.n, cb.t);
   const cr = $('#cross'),
     gap =
       X.cross.gap +
@@ -4047,10 +4084,6 @@ function hud(dt) {
   hm -= dt;
   $('#hm').className = hm > 0 ? 'v ' + hmK : '';
   hurtA = Math.max(0, hurtA - dt * 1.3);
-  hurtDT -= dt;
-  const hd = $('#hd');
-  hd.style.opacity = Math.max(0, hurtDT);
-  if (hurtDT > 0) hd.style.transform = `rotate(${-(hurtDir - yaw)}rad)`;
   // canon bouché par un mur
   let blk = false;
   if (P.combat > 0 && !P.blind && playing) {
@@ -4083,72 +4116,60 @@ function hud(dt) {
   else if (visit) put('#zone b', map.n);
   const lz = map && P.st !== 'dead' && map.zones.find((a) => P.p.x > a[1] && P.p.x < a[2] && P.p.z > a[3] && P.p.z < a[4] && P.p.y >= a[5] - 0.05); // prettier-ignore
   if (!map || P.g || !lz) put('#zone em', lz ? lz[0] : '');
-  let o = '',
-    s = (z && say(z.prompt)) || 'Sors du hub pour choisir un exercice';
-  if (visit) s = say('{KeyT} · autre point de départ');
+  let time = '',
+    sub = '',
+    s = (z && sayK(z.prompt)) || 'Sors du hub pour choisir un exercice';
+  if (visit) s = sayK('{KeyT} autre point de départ');
   else if (zone === 'stand') {
-    o = drill.on ? fr(Math.max(0, drill.t)) + ' s · ' + drill.pts + ' pts' : '';
-    if (!drill.on && drill.best) s += ' · record ' + drill.best;
+    if (drill.on) (time = fr(Math.max(0, drill.t)) + ' s'), (sub = drill.pts + ' points');
+    else if (drill.best) s += ' · record ' + drill.best;
   } else if (zone === 'parcours') {
-    o = run.on ? fr(run.t, 2) + ' s' : '';
-    s = run.on ? say(COURSE[run.i]?.tip || '') : s + (run.best ? ' · record ' + fr(run.best, 2) + ' s' : '');
+    if (run.on) (time = fr(run.t, 2)), (sub = run.best ? 'record ' + fr(run.best, 2) + ' s' : 'secondes');
+    s = run.on ? sayK(COURSE[run.i]?.tip || '') : s + (run.best ? ' · record ' + fr(run.best, 2) + ' s' : '');
   } else if (zone === 'couvert') {
-    o = gal.run ? fr(gal.t, 2) + ' s' : '';
-    if (gal.best) s += ' · record ' + fr(gal.best, 2) + ' s';
-  } else if (zone === 'arene') o = arena.k + ' à ' + arena.lost;
+    if (gal.run) (time = fr(gal.t, 2)), (sub = gal.best ? 'record ' + fr(gal.best, 2) + ' s' : 'secondes');
+    else if (gal.best) s += ' · record ' + fr(gal.best, 2) + ' s';
+  } else if (zone === 'arene') (time = arena.k + ' – ' + arena.lost), (sub = 'toi – bots');
+  let top = { time, sub };
   if (NET.on) {
     const q = NET.hud();
-    if (q.zone) put('#zone b', q.zone);
-    s = q.sub + (!map && z ? ' · ' + say(z.prompt) : '');
-    o = q.zone || !o ? q.clock : o;
-    put('#rdy', q.ok);
-  } else put('#rdy', '');
-  put('#zone span', s);
-  put('#clock', o);
+    if (q.zone != null) put('#zone b', q.zone);
+    s = q.sub + (!map && z ? ' · ' + sayK(z.prompt) : '');
+    if (q.zone != null || !time) top = q.top;
+    HUD.say($('#rdy'), q.ok);
+  } else HUD.say($('#rdy'), '');
+  HUD.say($('#zone span'), s);
+  HUD.top(top);
   tags();
   LOB.board(NET.on && started && (tabHeld || NET.M.ph === 'over') && $('#menu').hidden);
   const wt = watching();
-  let st =
-    P.inv > 0 && NET.live && P.st !== 'dead'
-      ? 'Protégé ' + fr(P.inv) + ' s · tirer y met fin'
-      : wt
-        ? 'Tu regardes ' + wt.name + ' · ' + X.key('Mouse0').toLowerCase() + ' pour changer'
-        : P.caught
-          ? 'Pris dans le ralenti'
-          : P.bt > 0
-            ? 'Ralenti ' + fr(P.bt) + ' s · ' + X.key('KeyF') + ' pour couper'
-            : P.heavy > 0
-              ? 'Réception lourde'
+  // une consigne n'apparaît que si elle demande une action
+  const T = (c, v) => '[' + X.key(c) + '] ' + v,
+    st =
+      P.inv > 0 && NET.live && P.st !== 'dead'
+        ? 'Protégé ' + fr(P.inv) + ' s'
+        : wt
+          ? 'Tu regardes ' + wt.name + ' ' + T('Mouse0', 'joueur suivant')
+          : P.caught
+            ? 'Casse la ligne de vue'
+            : !X.hints || !up
+              ? ''
               : !P.g && P.st === 'move' && P.v.y < -8.5
-                ? X.key('KeyV') + ' juste avant le sol : roulade'
+                ? T('KeyV', 'roulade avant le sol')
                 : P.st === 'hang'
-                  ? X.key('KeyE') + ' : monter · ' + X.key('KeyC') + ' : lâcher'
+                  ? T('KeyE', 'monter') + ' ' + T('KeyC', 'lâcher')
                   : P.canFlip && P.st === 'move'
-                    ? X.key('KeyE') + ' : salto mural'
+                    ? T('KeyE', 'salto mural')
                     : P.st === 'wallrun' && P.canTop
-                      ? X.key('KeyE') + ' : passer par-dessus · ' + X.key('KeyC') + ' : monter à plat ventre'
-                      : P.st === 'land'
-                        ? P.belly
-                          ? 'À plat ventre · ' + X.key('KeyV') + ' : roulade · avance pour te relever'
-                          : 'Au sol · roule de côté ou relâche ' + X.key('Space')
-                        : P.blind
-                          ? 'Tir à l’aveugle'
-                          : P.cover
-                            ? P.cover.low
-                              ? M2
-                                ? P.lean
-                                  ? 'Sortie de côté'
-                                  : 'Au-dessus du couvert'
-                                : 'À couvert'
-                              : 'Mur haut'
-                            : P.crouch
-                              ? 'Accroupi'
-                              : '';
-  put('#state', st);
-  $('#state').className = P.caught ? 'bad' : P.bt > 0 ? 'bt' : '';
+                      ? T('KeyE', 'par-dessus') + ' ' + T('KeyC', 'à plat ventre')
+                      : P.st === 'land' && P.belly
+                        ? T('KeyV', 'roulade')
+                        : '';
+  HUD.say($('#state'), st);
+  $('#state').className = 'hud' + (P.caught ? ' bad' : '');
   const L = seq,
     mv = $('#mv');
-  if (L.length && (now - seqEnd < 2.5 || !L.at(-1).done)) {
+  if (X.moves && L.length && (now - seqEnd < 2.5 || !L.at(-1).done)) {
     mv.classList.add('v');
     const T = L.reduce((a, b) => a + b.t, 0);
     put('#mv b', fr(T, 2) + ' s');
@@ -4185,7 +4206,7 @@ export function render(dt) {
     comp.grade.pop.value = btPop < 0.3 ? 0.6 * zk * cl(btPop / 0.05, 0, 1) * (1 - cl((btPop - 0.05) / 0.22, 0, 1)) : 0;
     comp.grade.bt.value = slowAmt;
     comp.grade.ca.value = caughtAmt;
-    comp.grade.hurt.value = hurtA;
+    comp.grade.hurt.value = Math.max(hurtA, P.hp < 35 && P.st !== 'dead' && started ? 0.3 + 0.1 * Math.sin(now * 6) : 0); // presque mort : les bords rougissent
     comp.render();
   } else rd.render(scene, cam);
 }
@@ -4359,6 +4380,7 @@ const NET = createNet({
   S,
   store,
   feed,
+  kill: (o) => HUD.kill(o),
   toast,
   yaw: () => yaw,
   pitch: () => pitch,
@@ -4802,6 +4824,8 @@ if (TEST)
       swap,
       setGal,
       botShot,
+      hurt,
+      HUD,
       hitBot,
       startDrill,
       cam,
