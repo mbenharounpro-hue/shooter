@@ -347,7 +347,9 @@ function guard(R, dt) {
     vz = v.GetZ(),
     gy = groundAt(cx, cz, cy),
     sp = Math.hypot(vx, vz) || 1;
-  if (vy < -0.5 && cy - gy < 1.35) reach(R, h.save, _w.set(cx + (vx / sp) * 0.42, gy + 0.05, cz + (vz / sp) * 0.42), f, dt);
+  // encore debout : le bras libre part sur le côté chercher l'équilibre ; puis il descend amortir la chute
+  if (vy > -1.1 && cy - gy > 0.95 && R.t < 0.7) reach(R, h.save, _w.set(cx + (vz / sp) * 0.6, cy + 0.22, cz - (vx / sp) * 0.6), f * 0.7, dt);
+  else if (vy < -0.5 && cy - gy < 1.35) reach(R, h.save, _w.set(cx + (vx / sp) * 0.42, gy + 0.05, cz + (vz / sp) * 0.42), f, dt);
 }
 export function unrag(m) {
   const R = m.rag;

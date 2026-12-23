@@ -1307,10 +1307,16 @@ export function poseMan(m, s, dt) {
     pel = V(0, 0.42 + tip * 0.42, 0).addScaledVector(D, -0.15);
     look = aim;
     const foot = (x, l, h) => pel.clone().addScaledVector(D, -l).addScaledVector(side, x).addScaledVector(f, -h);
-    ftL = [foot(-0.11, 0.84 - 0.03 * open, 0.02 + 0.07 * open + w), D.clone().negate().addScaledVector(f, 0.2)];
-    ftR = [foot(0.13, 0.84 - 0.2 * open, 0.04 + 0.24 * open - w), D.clone().negate().addScaledVector(f, -0.15)];
-    kL = f.clone().addScaledVector(side, -0.15);
-    kR = f.clone().addScaledVector(side, 0.35);
+    /* Jambes : l'appel les laisse grandes ouvertes, puis elles battent en ciseaux. Une longue, une repliée.
+       Plongé de côté, la longue est toujours celle du dessus (Max Payne 3). */
+    const lg = L.wS > 0.5 && side.y > 0.3 ? 1 : -1, // jambe longue : gauche (-1) ou droite (1)
+      beat = Math.sin(Math.PI * cl((m.lt - 0.1) / 0.6, 0, 1)) * open,
+      wide = mix(0.15, mix(0.27, 0.23, L.wS), open),
+      long = [foot(lg * wide, 0.84 - 0.02 * open, 0.02 + 0.06 * beat + w), D.clone().negate().addScaledVector(f, 0.2)],
+      bent = [foot(-lg * (wide - 0.02 + 0.06 * beat), 0.82 - 0.1 * open - 0.2 * beat, 0.03 + (0.1 + 0.07 * L.wS) * beat - w), D.clone().negate().addScaledVector(f, -0.15)],
+      kl = f.clone().addScaledVector(side, lg * 0.2),
+      kb = f.clone().addScaledVector(side, -lg * 0.6);
+    [ftL, ftR, kL, kR] = lg < 0 ? [long, bent, kl, kb] : [bent, long, kb, kl];
     if (s.wd > 0) {
       // plongeon de fenêtre : tête rentrée, avant-bras devant le visage pour casser la vitre
       const g = sm(s.wd);
@@ -1329,8 +1335,10 @@ export function poseMan(m, s, dt) {
       f = L.face(L.ro),
       k = cl((sp - 1) / 4.5, 0, 1), // encore en glissade : corps plus étiré
       drop = m.from === 'lroll' ? 0 : 1, // après une roulade au sol, pas de choc
+      // réception en trois temps : l'épaule touche, le bassin suit, les jambes retombent en dernier et rebondissent un peu
+      hipUp = drop * 0.2 * (1 - sm(m.lt / 0.17)),
+      legUp = drop * (0.44 * (1 - sm((m.lt - 0.05) / 0.2)) + 0.075 * Math.sin(Math.PI * cl((m.lt - 0.25) / 0.2, 0, 1))),
       hit = drop * Math.exp(-m.lt * 7), // choc de l'arrivée : buste au sol, puis il se redresse sur les coudes
-      kick = drop * Math.sin(Math.PI * cl(m.lt / 0.42, 0, 1)) * 0.2,
       br = Math.sin(m.t * 1.9) * 0.012,
       S = r.clone().multiplyScalar(sg), // côté visé
       P0 = (l, x, y) =>
@@ -1355,7 +1363,7 @@ export function poseMan(m, s, dt) {
           .add(V(0, y, 0));
     rate = 13;
     hipF = L.face(L.ro * mix(1, 0.86, L.wS)); // le bassin suit le buste avec un peu de retard
-    pel = V(0, 0.13 * L.wF + 0.165 * L.wS + 0.135 * L.wB, 0).addScaledVector(A, -0.15);
+    pel = V(0, 0.13 * L.wF + 0.165 * L.wS + 0.135 * L.wB + hipUp, 0).addScaledVector(A, -0.15);
     pelUp = A.clone().addScaledVector(UP, 0.02 * L.wF + 0.06 * L.wS + 0.16 * L.wB);
     const up = (mix(0.46, 0.26, k) * L.wF + 0.5 * L.wS + mix(0.95, 0.6, k) * L.wB) * (1 - 0.8 * hit) + br;
     chU = A.clone().addScaledVector(UP, up);
@@ -1379,10 +1387,10 @@ export function poseMan(m, s, dt) {
     kR = get(fR, sR, bR, 2);
     for (const [q, g] of [
       [ftL[0], 1],
-      [ftR[0], 0.6],
+      [ftR[0], 0.72],
     ]) {
       q.addScaledVector(A, -0.15);
-      q.y += gy(q) + kick * g * (1 - L.wB);
+      q.y += gy(q) + legUp * g * (1 - 0.35 * L.wB);
     }
   } else if (mode === 'lroll') {
     // tour complet autour de l'axe du corps : les épaules lancent, le bassin puis les jambes suivent
@@ -2647,6 +2655,11 @@ function carry(m, s, dt, { p, B, sR, sL, cR, cB, dn, F }) {
         .addScaledVector(F, low0 ? 0.62 : 0.72)
         .addScaledVector(UP, -0.24 * low0)
         .addScaledVector(cR, -0.12);
+    if ((s.mode === 'dive' || s.mode === 'land') && s.dd) {
+      // couché de côté ou sur le dos : l'arme longue traîne le long des jambes au lieu de pointer vers le ciel
+      const k = sm((Math.abs(m.pth || 0) - 0.4) / 0.8);
+      if (k > 0) D.lerp(V(-s.dd.x, 0.12, -s.dd.z), k);
+    }
     D.normalize();
     const len = -g.userData.muzzle,
       low = p.y + 0.07 - h.y;

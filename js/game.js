@@ -348,6 +348,8 @@ let yaw = 0,
   wasG = true,
   slowAmt = 0,
   caughtAmt = 0,
+  btPop = 9, // secondes réelles depuis l'entrée dans le ralenti
+  btPopK = 0,
   camAhead = 1,
   camYaw = 0,
   camW = 0,
@@ -710,6 +712,8 @@ function bulletTime(dt) {
   }
   if (P.caught && !was) {
     feed('Pris dans le ralenti : casse la ligne de vue', 'bad');
+    btPop = 0;
+    btPopK = 0.5;
     S.bt();
   }
   for (const b of live) b.ts = b.bt > 0 ? C.slow : b.caught ? btForce(b.p, P.p) : 1;
@@ -723,6 +727,8 @@ const goSlow = (d, cost) => {
   P.adr -= cost;
   P.bt = P.btD = d;
   P.btC = cost;
+  btPop = 0;
+  btPopK = 1;
   S.bt();
 };
 // Couper son ralenti rend la moitié de ce qui n'a pas servi
@@ -3420,9 +3426,11 @@ function camera(dt) {
   const open = scoped && !was;
   if (open) camSh = sd;
   camSh += (sd - camSh) * (1 - Math.exp(-sk * dt));
+  // au relevé, la caméra se rapproche en même temps que le corps remonte
+  const upK = st === 'getup' && F === P ? sm(cl(P.t / (P.upT || C.getup), 0, 1)) : 1;
   let dk = scoped
     ? 0.12
-    : mix(lowS ? 3.9 : I ? (I.low ? 3.2 : 3.2) : 3.1, lowS ? 2.5 : 1.45, aimAmt) +
+    : mix(lowS ? 3.9 : I ? (I.low ? 3.2 : 3.2) : 3.1, ['dive', 'land', 'lroll'].includes(st) ? 3.15 : lowS ? 2.5 : mix(3.15, 1.45, upK), aimAmt) +
       (F === P && K.ShiftLeft && hsp() > 7 ? 0.45 : 0);
   if (st === 'hang') {
     // dos au mur : la caméra se rapproche, pour ne pas voir la rue à travers le toit
@@ -3446,8 +3454,10 @@ function camera(dt) {
       ? 0.9
       : lowS
         ? st === 'dive'
-          ? 0.95
-          : 0.85
+          ? 0.84
+          : st === 'land' || st === 'lroll'
+            ? 0.64 // couché : l'œil descend avec lui, le personnage reste bien visible
+            : 0.85
         : I?.low
           ? P.lean
             ? 1.2
@@ -3456,7 +3466,9 @@ function camera(dt) {
               : 1.52
           : st === 'hang'
             ? HANG + 0.4 - PEEK * P.hg.r * 0.8 // au-dessus de l'arête : on voit le toit avant de se montrer
-            : Math.max(1.12, F.h - 0.16);
+            : upK < 1
+              ? mix(0.66, 1.64, upK)
+              : Math.max(1.12, F.h - 0.16);
   if (open) camH = eye;
   camH += (eye - camH) * (1 - Math.exp(-9 * dt));
   camP.x = F.p.x;
@@ -4166,6 +4178,11 @@ export function render(dt) {
   caughtAmt += ((P.caught ? 1 : 0) - caughtAmt) * (1 - Math.exp(-9 * dt));
   hud(dt);
   if (comp) {
+    /* Entrée dans le ralenti : un éclair doux, puis le décor file vers les bords. Le centre reste net pour viser. */
+    btPop += dt;
+    const zk = btPopK * mix(0.25, 1, Math.min(1, X.cine ?? 1));
+    comp.grade.zoom.value = btPop < 0.6 ? zk * cl(btPop / 0.07, 0, 1) * (1 - cl((btPop - 0.12) / 0.46, 0, 1)) ** 1.4 : 0;
+    comp.grade.pop.value = btPop < 0.3 ? 0.6 * zk * cl(btPop / 0.05, 0, 1) * (1 - cl((btPop - 0.05) / 0.22, 0, 1)) : 0;
     comp.grade.bt.value = slowAmt;
     comp.grade.ca.value = caughtAmt;
     comp.grade.hurt.value = hurtA;
