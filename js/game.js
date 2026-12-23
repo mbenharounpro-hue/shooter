@@ -796,9 +796,9 @@ const setH = (t) => {
 const STAND = 1.8,
   LOW = 1.02;
 const glideH = (t, dt) => {
-  const v = ((STAND - LOW) / C.crouchTime / (1 + 0.45 * cl((P.duck || 0) - 1, 0, 3))) * (P.inCov ? 2 : 1) * dt,
+  const v = ((STAND - LOW) / C.crouchTime / (1 + 0.45 * cl((P.duck || 0) - 1, 0, 3))) * (P.inCov ? 2 : P.softOn ? 1.9 : 1) * dt,
     h = P.h + cl(t - P.h, -v, v);
-  P.ducking = !P.inCov && Math.abs(t - h) > 0.02;
+  P.ducking = !P.inCov && !P.softOn && Math.abs(t - h) > 0.02;
   if (h <= P.h || free(P.p.x, P.p.y, P.p.z, h)) P.h = h;
 };
 /* Élan : enchaîner proprement des mouvements accélère le sprint. Il récompense les déplacements, jamais le duel :
@@ -1101,8 +1101,9 @@ function player(dt, pd) {
   P.cover = null;
   P.blind = false;
   if (P.st !== 'move' || !P.g) {
-    P.inCov = false;
-    P.lean = 0;
+    P.inCov = P.softOn = false;
+    P.near = null;
+    P.leanT = P.riseH = P.lean = 0;
   }
   if (M2) P.combat = Math.max(P.combat, 0.15);
   if (P.hurtT > 5 && P.hp < C.regenMax) P.hp = Math.min(C.regenMax, P.hp + 12 * dt);
@@ -1975,8 +1976,9 @@ function player(dt, pd) {
     else if (Math.abs(see) > (Math.sign(see) === P.cs ? 0.2 : 0.35)) P.cs = see > 0 ? 1 : -1;
     else if (hs < 0.5 && Math.min(I.hi, I.lo) < 0.75) P.cs = I.hi < I.lo ? 1 : -1;
   }
-  P.lean = corner || (I && wantAim ? peekSide(I, low) : 0);
-  if (P.lean) P.cs = P.lean * (r.x * I.tx + r.z * I.tz) > 0 ? 1 : -1;
+  if (COVER) P.lean = corner || (I && wantAim ? peekSide(I, low) : 0);
+  else adapt(dt);
+  if (P.lean && I) P.cs = P.lean * (r.x * I.tx + r.z * I.tz) > 0 ? 1 : -1;
   const over = low && M2 && !P.lean;
   // jambes repliées en l'air : 45 cm de passage en plus sous les pieds, une fois par saut
   if (P.g) {
@@ -1989,7 +1991,7 @@ function player(dt, pd) {
       P.tuck = 0;
     }
   }
-  if (!P.tuck) glideH(P.crouch || (low && !over) ? LOW : over ? 1.5 : STAND, pd);
+  if (!P.tuck) glideH(P.crouch || (low && !over) ? P.riseH || LOW : over ? 1.5 : STAND, pd);
   const limp = (P.slowT > 0 ? 0.68 : 1) * (P.heavy > 0 ? 0.42 : 1);
   // omni-mouvement : même allure dans toutes les directions, à peine moins vite de côté et en arrière
   const ahead = w.x * f.x + w.z * f.z,
@@ -2114,6 +2116,88 @@ function player(dt, pd) {
   }
 }
 // Cherche de quel côté sortir : rien si la ligne est libre, sinon le plus petit décalage qui dégage l'arme
+/* Couverture souple, dans l'esprit de The Last of Us 2 : on n'est jamais « à couvert », le déplacement reste entièrement libre.
+   Le corps ne s'adapte que si le décor gêne vraiment le tir demandé :
+   - accroupi derrière un muret, viser ou tirer le fait dépasser juste de ce qu'il faut ; relâcher le fait redescendre ;
+   - près d'un angle, il se penche du côté libre, juste assez pour que l'arme passe ;
+   - rechargement ou visée relâchée : il se recache tout seul. */
+const LEAN_MAX = 0.8;
+function leanFor(d, y, keep) {
+  const r = rgt(yaw),
+    clear = (a) => {
+      for (const e of [-0.12, 0.1]) {
+        const o = { x: P.p.x + r.x * (a + e), y, z: P.p.z + r.z * (a + e) };
+        if (ray(o, d, 1.9).t < 1.8) return false;
+      }
+      const s = Math.sign(a);
+      return ray({ x: P.p.x, y, z: P.p.z }, { x: r.x * s, y: 0, z: r.z * s }, Math.abs(a) + 0.3).t > Math.abs(a) + 0.24;
+    };
+  // d'abord le côté où il est déjà penché, sinon le bord le plus proche
+  let best = 0;
+  for (let a = 0.08; a <= LEAN_MAX; a += 0.06) {
+    const S_ = keep ? [keep, -keep] : [P.sh, -P.sh];
+    for (const s of S_)
+      if (clear(a * s)) {
+        best = (a + 0.05) * s;
+        break;
+      }
+    if (best) break;
+  }
+  return best;
+}
+function adapt(dt) {
+  const want = P.g && (M2 || M0 || P.rq > 0) && P.rel <= 0 && P.melT >= 1 && !K.ShiftLeft,
+    d = { x: -Math.sin(yaw) * Math.cos(pitch), y: Math.sin(pitch), z: -Math.cos(yaw) * Math.cos(pitch) },
+    c = hsp() < 7 ? coverAt(P.p, 0.5) : null;
+  P.near = c && coverInfo(P.p, c);
+  P.scare = Math.max(0, (P.scare || 0) - dt * 1.5);
+  let T = 0,
+    H = 0;
+  if (want) {
+    const y = P.p.y + (P.crouch ? LOW - 0.33 : 1.44),
+      q = ray({ x: P.p.x, y, z: P.p.z }, d, 1.5);
+    if (q.box && q.t < 1.5) {
+      const top = q.box.y2 - P.p.y,
+        // plus on vise bas, plus il faut dépasser pour voir l'autre côté
+        h = cl(top + 0.47 + Math.max(0, -pitch) * 0.7, LOW, STAND),
+        up = P.crouch && top < 1.4 && free(P.p.x, P.p.y, P.p.z, h),
+        a = leanFor(d, y, Math.sign(P.leanT || 0));
+      if (a && (!up || Math.abs(a) < (P.leanT ? 0.68 : 0.54))) T = a;
+      else if (up) H = h;
+    }
+  }
+  // en marchant, un poteau ou une arête frôlée ne fait pas clignoter la posture : elle ne change que si la situation dure
+  const kind = (T, H) => (T ? Math.sign(T) : H ? 5 : 0),
+    k0 = kind(P.leanT || 0, P.riseH || 0),
+    k1 = kind(T, H);
+  if (want && k0 !== k1) {
+    P.kT = (P.kT || 0) + dt;
+    if (P.kT < (k0 ? 0.14 : hsp() > 2 ? 0.05 : 0)) {
+      T = P.leanT || 0;
+      H = P.riseH || 0;
+    } else P.kT = 0;
+  } else P.kT = 0;
+  // de quel côté passe la caméra pendant qu'il se penche ; on lui rend son épaule ensuite
+  if (T) {
+    if (!P.leanT) P.sh0 = P.sh;
+    P.sh = Math.sign(T);
+    P.shT = 0.35;
+  } else if (P.sh0 && (P.shT -= dt) <= 0) {
+    P.sh = P.sh0;
+    P.sh0 = 0;
+  }
+  const was = P.softOn;
+  P.softOn = !!(T || H);
+  P.softT = P.softOn ? (was ? P.softT + dt : 0) : 0;
+  P.leanT = T;
+  P.riseH = H;
+  P.lean = (P.lean || 0) + (T - (P.lean || 0)) * (1 - Math.exp(-(T ? 17 : 13) * dt));
+  if (!T && Math.abs(P.lean) < 0.01) P.lean = 0;
+  // visée relâchée derrière un abri : il se recache aussitôt, l'arme ne reste pas en l'air
+  if (was && !P.softOn) P.hideT = 0.5;
+  P.hideT = Math.max(0, (P.hideT || 0) - dt);
+  if (!want && P.hideT > 0) P.combat = Math.min(P.combat, 0.05);
+}
 function peekSide(I, low) {
   const r = rgt(yaw),
     f = fwd(yaw),
@@ -2267,6 +2351,11 @@ let pSph = [];
 const panes = [];
 // À couvert, la balle ne part qu'une fois l'arme réellement sortie
 const armed = () => {
+  if (P.softOn && P.softT < 0.4) {
+    // le coup part dès que l'arme est vraiment dégagée
+    if (Math.abs(P.lean - P.leanT) > 0.07 || (P.riseH && P.h < P.riseH - 0.06)) return false;
+    return ray(pm.muzzle[0], fwd(yaw), 0.7).t > 0.6;
+  }
   const c = pm.cv;
   if (!c || !P.cover) return true;
   return P.blind ? c.bw > 0.82 : c.aw > 0.86 && Math.abs(c.ln - P.lean) < 0.09;
@@ -2291,7 +2380,7 @@ function fire() {
   P.combat = P.blind ? 0.15 : 1.3; // après un tir à l'aveugle on reste caché
   const { pt } = aimPoint(),
     mz = pm.muzzle[0].clone(),
-    sh = P.cover ? V(P.p.x, mz.y, P.p.z).addScaledVector(rgt(yaw), P.lean) : V(P.p.x, P.p.y + P.h * 0.78, P.p.z);
+    sh = P.cover ? V(P.p.x, mz.y, P.p.z).addScaledVector(rgt(yaw), P.lean) : V(P.p.x, P.p.y + P.h * 0.78, P.p.z).addScaledVector(rgt(yaw), P.lean || 0);
   let d = pt.clone().sub(mz);
   if (d.length() < 0.6) d = fwd(yaw);
   d.normalize();
@@ -2378,6 +2467,7 @@ function bullets(dt, mine) {
         s.wz = true;
         if (m < 1.9 && h.who !== P) {
           heard(c, () => S.whiz(m, !!s.wp?.scope));
+          P.scare = Math.min(1, (P.scare || 0) + (s.wp?.scope ? 1 : 0.65)); // une balle qui frôle : il se tasse derrière son abri
           shake = Math.max(shake, (s.wp?.scope ? 0.16 : 0.07) * (1 - m / 1.9));
         }
       }
@@ -2410,6 +2500,7 @@ function bullets(dt, mine) {
       S.wall(dist);
     } else if (h.box) {
       const n = boxNormal(e, h.box);
+      if (s.from !== P && P.near && Math.hypot(e.x - P.p.x, e.y - P.p.y - 1, e.z - P.p.z) < 1.8) P.scare = Math.min(1, (P.scare || 0) + 0.5);
       Fx.decal(e, n, s.wid === 'sniper' ? 1.9 : s.wid === 'pompe' ? 0.7 : 1);
       Fx.burst(e, 4, '#e0d6c2', 1.7, { nx: n[0], ny: n[1], nz: n[2] });
       if (Math.random() < 0.5) Fx.burst(e, 2, '#ffcf85', 3.5, { nx: n[0], ny: n[1], nz: n[2], s: 0.016 });
@@ -3464,6 +3555,7 @@ function camera(dt) {
       sk = 5;
     }
   }
+  if (!I && F === P && aim && P.leanT) sd = P.leanT + Math.sign(P.leanT) * 0.36; // penché : la vue passe l'angle avec lui
   if (scoped) {
     sd = P.lean || P.sh * 0.14; // l'œil derrière la lunette
     sk = 16;
@@ -3513,7 +3605,9 @@ function camera(dt) {
             ? HANG + 0.4 - PEEK * P.hg.r * 0.8 // au-dessus de l'arête : on voit le toit avant de se montrer
             : upK < 1
               ? mix(0.66, 1.64, upK)
-              : Math.max(1.12, F.h - 0.16);
+              : F === P && P.crouch && P.near?.low && !P.leanT
+                ? Math.max(1.12, F.h - 0.16, Math.min(1.6, P.near.top + 0.34)) // derrière un muret : l'œil reste au-dessus de l'arête
+                : Math.max(1.12, F.h - 0.16);
   if (open) camH = eye;
   camH += (eye - camH) * (1 - Math.exp(-9 * dt));
   camP.x = F.p.x;
@@ -3733,6 +3827,7 @@ function pose(pd) {
   lastS = {
     p: P.p,
     lean: P.lean,
+    scare: P.scare || 0,
     tip: P.st === 'dive' && P.near ? 1 - cl(P.t / 0.24, 0, 1) : 0,
     v: P.v,
     mode,

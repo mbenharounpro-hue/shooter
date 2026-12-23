@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { makeGun, paintGun } from './guns.js';
 import { makeBody, BONES, LEN, HB } from './body.js';
 export { LEN };
-import { groundAt } from './level.js';
+import { groundAt, coverAt, coverInfo } from './level.js';
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z),
   UP = V(0, 1, 0);
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a)),
@@ -2000,6 +2000,69 @@ export function poseMan(m, s, dt) {
       .normalize();
   }
 
+  /* --- le corps et le décor (The Last of Us 2)
+     Penché : le pied extérieur s'écarte, le bassin suit à moitié, le buste s'incline, la tête reste droite.
+     Près d'une paroi, sans viser : il se rapproche, l'épaule y va, la main libre s'y pose ; accroupi, la tête rentre sous l'arête. */
+  {
+    const ok = mode === 'ground' && s.g !== false,
+      ln = ok && s.combat ? s.lean || 0 : 0,
+      c = ok && sp < 6.5 ? coverAt(p, 0.42) : null,
+      I = c && coverInfo(p, c);
+    m.ln = mix(m.ln || 0, ln, 1 - Math.exp(-20 * dt));
+    if (Math.abs(m.ln) > 0.01) {
+      const R2 = rgt(s.aimYaw),
+        a = m.ln,
+        si = Math.sign(a),
+        k = mix(1, 0.55, m.amp || 0); // en marchant, les pas portent déjà le corps
+      pel = pel.clone().addScaledVector(R2, a * 0.6);
+      pel.y -= Math.abs(a) * 0.07;
+      pelUp = pelUp.clone().addScaledVector(R2, a * 0.22);
+      chU = chU.clone().addScaledVector(R2, a * 0.5);
+      const foot = (f, side) => [f[0].clone().addScaledVector(R2, a * (side === si ? 0.92 : 0.2 + 0.4 * (1 - k))), f[1].clone().addScaledVector(R2, side === si ? si * 0.25 : 0).normalize(), f[2]]; // prettier-ignore
+      ftL = foot(ftL, -1);
+      ftR = foot(ftR, 1);
+      if (si > 0) kR = kR.clone().addScaledVector(R2, 0.4);
+      else kL = kL.clone().addScaledVector(R2, -0.4);
+    }
+    // accroupi : hanches en arrière, dos penché en avant, comme quelqu'un prêt à bondir
+    if (ok && !s.combat && !omni) {
+      const c0 = cl((s.crouch || 0) / 0.9, 0, 1);
+      if (c0 > 0.01) {
+        chU = chU.clone().addScaledVector(F, 0.24 * c0);
+        pel = pel.clone().addScaledVector(F, -0.07 * c0);
+        pelUp = pelUp.clone().addScaledVector(F, 0.12 * c0);
+      }
+    }
+    // sous le feu : il se tasse d'un coup, tête rentrée, puis se redresse lentement
+    const sc = ok && !s.combat && sp < 4 ? s.scare || 0 : 0;
+    m.sc = mix(m.sc || 0, sc, 1 - Math.exp(-(sc > (m.sc || 0) ? 26 : 5) * dt));
+    if (m.sc > 0.01) {
+      pel = pel.clone();
+      pel.y -= 0.09 * m.sc;
+      chU = chU.clone().addScaledVector(F, 0.42 * m.sc);
+      look = look.clone().addScaledVector(UP, -0.7 * m.sc);
+    }
+    const w = I ? (s.combat ? 0 : 1) * (1 - sm((I.d - 0.42) / 0.3)) * (1 - sm((sp - 3.2) / 2.6)) : 0;
+    if (I) m.nr = I;
+    m.nw = mix(m.nw || 0, w, 1 - Math.exp(-(w > (m.nw || 0) ? 7 : 11) * dt));
+    if (m.nw > 0.01 && m.nr && ok) {
+      const q = m.nr,
+        N = V(q.n.x, 0, q.n.z),
+        cr = cl(s.crouch || 0, 0, 1),
+        k = m.nw,
+        pull = cl(q.d - 0.27, 0, 0.16) * k;
+      for (const f of [ftL, ftR]) f[0] = f[0].clone().addScaledVector(N, -pull * 0.8);
+      pel = pel.clone().addScaledVector(N, -pull);
+      chU = chU.clone().addScaledVector(N, -(0.13 + 0.05 * cr) * k);
+      if (cr > 0.3 && q.low) {
+        // tête sous l'arête : il s'enroule un peu plus si le muret est bas
+        const t = cl((1.24 - q.top) / 0.35, 0, 1) * k * cr;
+        pel.y -= 0.05 * t;
+        chU.addScaledVector(F, 0.1 * k + 0.24 * t);
+      }
+    }
+  }
+
   // rotation due aux impacts
   if (m.flx || m.flz) {
     chU.x += m.flx;
@@ -2321,6 +2384,36 @@ export function poseMan(m, s, dt) {
       lf = V(0, 0.33, 0).addScaledVector(V(s.dd.x, 0, s.dd.z), -0.42).addScaledVector(rgt(m.yaw), -0.36); // le bras traîne derrière, fusil au ras du sol
     if (mode === 'slide' || mode === 'wallrun') lp = null;
   }
+  // main libre sur la paroi : à plat contre un mur, sur le haut d'un muret. L'arme reste dans l'autre main.
+  if (m.nw > 0.05 && m.nr && !lg && !busy && !cv && !(s.reload > 0) && mode === 'ground') {
+    const q = m.nr,
+      N = V(q.n.x, 0, q.n.z),
+      side = N.dot(Ri), // positif : la paroi est à gauche
+      k = sm((m.nw - 0.35) / 0.4) * sm((side + 0.45) / 0.35);
+    if (k > 0.01) {
+      const tg = V(-N.z, 0, N.x);
+      if (tg.dot(F) < 0) tg.negate();
+      const y = q.low ? Math.min(q.top - 0.05, 1.02) : (pel.y < 0.75 ? 0.95 : 1.3),
+        h = V(0, y + Math.sin(m.t * 1.7) * 0.004, 0)
+          .addScaledVector(N, -(q.d - (q.low && q.top < 1.02 ? -0.03 : 0.035)))
+          .addScaledVector(tg, 0.2 - Math.cos(m.ph * 2 * Math.PI) * 0.09 * m.amp);
+      const from = lp ? lp.clone() : m.lf || h;
+      lf = from.clone().lerp(h, k);
+      if (k > 0.5) {
+        lp = null;
+        two = 0;
+      }
+    }
+  }
+  // sous le feu, la main libre remonte devant la tête
+  if (m.sc > 0.3 && !lg && !busy && !cv && !(s.reload > 0) && mode === 'ground' && !s.combat) {
+    const k = sm((m.sc - 0.3) / 0.4);
+    lf = (lp ? lp.clone() : lf || m.lf || at(-0.2, 0.1, -0.2)).clone().lerp(at(-0.13, 0.42, -0.2), k);
+    if (k > 0.4) {
+      lp = null;
+      two = 0;
+    }
+  }
   // la main gauche glisse entre l'arme et sa place libre, sans jamais sauter
   if (lp) {
     two = 1 - lpk;
@@ -2430,7 +2523,7 @@ export function poseMan(m, s, dt) {
                   : null
         : null;
     // à couvert, de temps en temps, il jette un œil par-dessus ou au coin
-    if (mode === 'cover' && s.cover && !s.combat && !s.blind && still > 0.5) {
+    if (((mode === 'cover' && s.cover) || (m.nw > 0.6 && (s.crouch || 0) > 0.4)) && !s.combat && !s.blind && still > 0.5) {
       if (m.t > (m.cvN ||= m.t + 3 + Math.random() * 4)) {
         m.cvG = m.t + 1.1;
         m.cvN = m.t + 4 + Math.random() * 4;
@@ -2440,8 +2533,9 @@ export function poseMan(m, s, dt) {
       tgt = ahead[0];
       want = ahead[1];
       down = ahead[2];
-    } else if (mode === 'cover' && m.cvG > m.t && s.cover) {
-      tgt = { x: p.x - s.cover.n.x * 4, y: p.y + (s.cover.low ? 1.3 : 1.5), z: p.z - s.cover.n.z * 4 };
+    } else if (m.cvG > m.t && ((mode === 'cover' && s.cover) || (m.nw > 0.6 && m.nr))) {
+      const q = mode === 'cover' ? s.cover : m.nr;
+      tgt = { x: p.x - q.n.x * 4, y: p.y + (q.low ? 1.3 : 1.5), z: p.z - q.n.z * 4 };
       want = 0.65;
     } else if (s.reload > 0 && !s.combat && !busy && gunP) {
       tgt = gunP;

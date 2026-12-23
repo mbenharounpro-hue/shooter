@@ -1,5 +1,5 @@
 // Tous les réglages de gameplay. Modifiables en jeu avec Tab.
-// Système de couverture (se coller au mur, sortir pour viser, tir à l'aveugle) : coupé en attendant sa refonte. Mettre true pour le rallumer.
+// Ancien système de couverture (on se colle au mur) : remplacé par la couverture souple, voir adapt() dans game.js. Gardé coupé.
 export const COVER = false;
 export const DEF = {
   run: 5.8,
