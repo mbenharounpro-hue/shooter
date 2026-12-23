@@ -1744,16 +1744,17 @@ export function poseMan(m, s, dt) {
       const back = fw < -0.5,
         h1 = back ? sm((u - 0.24) / 0.1) * (1 - sm((u - 0.5) / 0.12)) : sm(u / 0.1) * (1 - sm((u - 0.3) / 0.12)),
         op = sm((u - 0.5) / 0.35); // au relevé, le bras s'ouvre sur le côté pour l'équilibre
-      lp = ro(-0.2 - 0.16 * op, -0.02 + 0.06 * op, 0.36 - 0.06 * op);
+      lp = ro(-0.2 - 0.16 * op - 0.12 * Math.abs(sw), -0.02 + 0.06 * op + 0.16 * Math.abs(sw), 0.36 - 0.06 * op - 0.14 * Math.abs(sw));
       if (h1 > 0) lp.lerp(hold('h', back ? 0.35 : 0.62, fw > 0 ? -0.22 : 0.22, 0.05), h1);
-      lp.y = Math.max(lp.y, 0.05);
+      lp.y = Math.max(lp.y, 0.05 + 0.09 * Math.abs(sw));
+      const lg0 = sm((-m.gun[0].userData.muzzle - 0.25) / 0.15); // 1 : arme longue
+      const bl = lg0 * Math.max(0, fw) * sm((u - 0.04) / 0.1) * (1 - sm((u - 0.34) / 0.12)); // face au sol, elle se loge sous le ventre
       // l'arme reste contre la poitrine et ressort la première, déjà pointée
-      gp = ro(0.14, 0.06, 0.3).lerp(pel.clone().addScaledVector(toe, 0.42).addScaledVector(r, 0.16).add(V(0, 0.3, 0)), rise);
+      gp = ro(0.14 + 0.08 * Math.abs(sw) * lg0, 0.06 - 0.24 * bl, 0.3 + 0.05 * lg0 - 0.13 * bl).lerp(pel.clone().addScaledVector(toe, 0.42).addScaledVector(r, 0.16).add(V(0, 0.3, 0)), rise);
       gp.y = Math.max(gp.y, 0.12);
       // l'arme longue se couche en travers de la poitrine, le long de l'axe de rotation : elle tourne avec le corps sans balayer
-      const lg0 = sm((-m.gun[0].userData.muzzle - 0.25) / 0.15),
-        gx = D.clone()
-          .multiplyScalar(0.25 + Math.abs(sw))
+      const gx = D.clone()
+          .multiplyScalar(Math.abs(sw) - 0.18 * Math.abs(fw)) // la crosse s'écarte du bras au lieu de le traverser
           .addScaledVector(r, -1.1 * Math.abs(fw))
           .addScaledVector(UP, 0.12)
           .applyQuaternion(q)
@@ -2990,8 +2991,9 @@ function carry(m, s, dt, { p, B, sR, sL, cR, cB, dn, F }) {
         z = V(0, 0, -1).applyQuaternion(T.quaternion);
       return { p: V(-0.118, 0.1, 0.01).applyQuaternion(T.quaternion).add(T.position), q: qUF(z, y.addScaledVector(z, -0.12)) };
     }
-    if (at === 'bR') return { p: inC(0.1, 0.12, 0.165), q: qUF(dB(-0.9, 0.42, 0), dB(-0.42, -0.9, 0.05)) };
-    if (at === 'bL') return { p: inC(-0.1, 0.12, 0.222), q: qUF(dB(0.9, 0.42, 0), dB(0.42, -0.9, 0.03)) };
+    if (at === 'bR') return { p: inC(0.1, 0.12, 0.178), q: qUF(dB(-0.9, 0.42, 0), dB(-0.42, -0.9, 0.05)) };
+    // seule dans le dos, elle se plaque ; à deux, la seconde croise par-dessus la première
+    if (at === 'bL') return { p: inC(-0.1, 0.12, mix(0.178, 0.23, (m.two2 = mix(m.two2 ?? 1, m.kit.some((x) => m.at[x] === 'bR') || m.tucked > 0.3 ? 1 : 0, 1 - Math.exp(-10 * dt))))), q: qUF(dB(0.9, 0.42, 0), dB(0.42, -0.9, 0.03)) };
     // main gauche : l'arme suit l'avant-bras, canon vers l'avant et un peu vers le bas, jamais dans le sol
     const h = B.haL.position,
       fd = h.clone().sub(B.faL.position).normalize(),
@@ -3046,7 +3048,7 @@ function carry(m, s, dt, { p, B, sR, sL, cR, cB, dn, F }) {
       m.gb ||= {};
       const g = (m.gb[id] ||= {}),
         hip = at === 'hip',
-        tight = 1 - 0.8 * m.acro; // en pleine figure la sangle est tendue : l'arme colle au dos
+        tight = 1 - 0.85 * (m.tgh = Math.max(m.acro, (m.tgh || 0) * Math.exp((-3.5 * dt) / m.kit.length))); // en pleine figure la sangle est tendue : l'arme colle au dos
       to.q = qSpring(g, to.q, hip ? 18 : 11, hip ? 0.3 : 0.24, dt, (hip ? 0.22 : 0.3) * tight).clone();
       // l'arme a du poids : elle retarde sur les pas, décolle du dos à la réception et retombe
       if (!hip) {
@@ -3069,9 +3071,9 @@ function carry(m, s, dt, { p, B, sR, sL, cR, cB, dn, F }) {
         const L = g.o.clone().applyQuaternion(C.quaternion.clone().invert()); // dans le repère du buste
         L.z = Math.max(L.z, -0.012); // jamais dans le dos
         L.multiplyScalar(tight);
-        to.p.add(dC(L.x * 0.5, L.y * 0.55, L.z * 0.7));
+        to.p.add(dC(L.x * 0.5, L.y * 0.55, L.z * 0.45));
         // tenue par la sangle à l'épaule : c'est le bas qui balance
-        to.q.premultiply(_q1.setFromAxisAngle(dC(0, 0, 1), cl(L.x * 3.2, -0.2, 0.2))).premultiply(_q1.setFromAxisAngle(dC(1, 0, 0), -cl((L.z + Math.max(0, L.y) * 0.5) * 3.2, 0, 0.24)));
+        to.q.premultiply(_q1.setFromAxisAngle(dC(0, 0, 1), cl(L.x * 3.2, -0.2, 0.2))).premultiply(_q1.setFromAxisAngle(dC(1, 0, 0), -cl((L.z + Math.max(0, L.y) * 0.5) * 2.4, 0, 0.15)));
       }
     } else if (m.gb) delete m.gb[id];
     if (m.sw && w.G[id]) {

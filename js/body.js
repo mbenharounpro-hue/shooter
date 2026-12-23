@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 export const LEN = { pelvis: 0.15, spine: 0.14, chest: 0.34, head: 0.24, ua: 0.28, fa: 0.25, th: 0.44, sh: 0.43 };
-export const BONES = ['pelvis', 'spine', 'chest', 'head', 'uaL', 'uaR', 'faL', 'faR', 'haL', 'haR', 'thL', 'thR', 'shL', 'shR', 'ftL', 'ftR', 'neck', 'clL', 'clR', 'toL', 'toR']; // prettier-ignore
+export const BONES = ['pelvis', 'spine', 'chest', 'head', 'uaL', 'uaR', 'faL', 'faR', 'haL', 'haR', 'thL', 'thR', 'shL', 'shR', 'ftL', 'ftR', 'neck', 'clL', 'clR', 'toL', 'toR', 'knL', 'knR', 'elL', 'elR']; // prettier-ignore
 /* Os de détail (cou, clavicules, orteils) : ils ne portent que la peau et les vêtements, jamais les zones touchées. */
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 /* os, bout A, bout B, rayon en A, rayon en B, zone touchée.
@@ -60,6 +60,8 @@ const REST = (() => {
     o['sh' + s] = frame(V(h, 0.93 - LEN.th, 0), dn, F);
     o['ft' + s] = frame(V(h, 0.93 - LEN.th - LEN.sh, 0), up, F);
     o['to' + s] = frame(V(h, 0.93 - LEN.th - LEN.sh - 0.025, -0.07), up, F); // à l'articulation des orteils
+    o['kn' + s] = o['sh' + s].clone(); // rotule et coude : à mi-chemin des deux os, la peau reste ronde même pliée à fond
+    o['el' + s] = o['fa' + s].clone();
     o['cl' + s] = frame(V(0.03 * k, 1.43, 0), V(k, 0, 0), F); // du sternum vers l'épaule
   }
   return o;
@@ -273,6 +275,14 @@ function parts(o, g, lo = 1) {
 }
 /* Surface continue d'une pièce, par la méthode des « surface nets » :
    un sommet par petite case traversée par la surface, posé au plus près d'elle. */
+const _jp = V(),
+  _js = V(),
+  _jq = new THREE.Quaternion(),
+  _jr = new THREE.Quaternion();
+const JOINT = [
+  ['th', 'sh', 'kn'],
+  ['ua', 'fa', 'el'],
+];
 function skin({ id, h, k: soft, L: src, f: shape, gr, side }) {
   const L = src.map(([n, a, b, r1, r2]) => {
     const A = V(...a).applyMatrix4(REST[n]),
@@ -378,6 +388,19 @@ function skin({ id, h, k: soft, L: src, f: shape, gr, side }) {
     const W = {};
     for (const c of L) W[c.n] = Math.min(W[c.n] ?? 9, cone(v, c));
     ed[i] = gr ? gr(v) : 0;
+    for (const [up_, lw, mid] of JOINT)
+      for (const s of ['L', 'R'])
+        if (W[up_ + s] != null && W[lw + s] != null) {
+          // pli : au-dessus l'os du haut, en dessous celui du bas, au milieu l'articulation
+          const t = Math.max(-1, Math.min(1, (v.y - REST[lw + s].elements[13]) / 0.075)),
+            a = 1 - t * t * (3 - 2 * Math.abs(t)),
+            m0 = Math.min(W[up_ + s], W[lw + s]);
+          delete W[up_ + s];
+          delete W[lw + s];
+          const put = (n, w_) => w_ > 0.002 && (W[n] = m0 - 0.016 * Math.log(w_));
+          put(mid + s, a);
+          put((t > 0 ? up_ : lw) + s, 1 - a);
+        }
     const m = Math.min(...Object.values(W)),
       w = Object.entries(W)
         .map(([k, d]) => [BONES.indexOf(k), Math.exp(-(d - m) / 0.016)])
@@ -575,7 +598,19 @@ export function makeBody(root, bones, look) {
   me.userData.skin = true;
   root.add(me);
   root.updateMatrixWorld(true);
-  me.bind(new THREE.Skeleton(list, BONES.map((n) => REST[n].clone().invert())), new THREE.Matrix4()); // prettier-ignore
+  const sk = new THREE.Skeleton(list, BONES.map((n) => REST[n].clone().invert())), // prettier-ignore
+    upd = sk.update,
+    mids = JOINT.flatMap(([u, l, j]) => ['L', 'R'].map((s) => [bones[u + s], bones[l + s], bones[j + s]]));
+  sk.update = function () {
+    // rotules et coudes : posés à mi-chemin des deux os, quel que soit ce qui les a bougés
+    for (const [u, l, j] of mids) {
+      u.matrixWorld.decompose(_jp, _jq, _js);
+      l.matrixWorld.decompose(_jp, _jr, _js);
+      j.matrixWorld.compose(_jp, _jq.slerp(_jr, 0.5), _js);
+    }
+    upd.call(this);
+  };
+  me.bind(sk, new THREE.Matrix4());
   return A;
 }
 
