@@ -1,4 +1,6 @@
 // Tous les réglages de gameplay. Modifiables en jeu avec Tab.
+// Système de couverture (se coller au mur, sortir pour viser, tir à l'aveugle) : coupé en attendant sa refonte. Mettre true pour le rallumer.
+export const COVER = false;
 export const DEF = {
   run: 5.8,
   sprint: 8.5,
@@ -77,12 +79,16 @@ export const TUNE = [
     ],
   ],
   [
-    'Couvert et parkour',
+    COVER ? 'Couvert et parkour' : 'Parkour',
     [
       ['slideSpeed', 'Vitesse de glissade', 6, 15, 0.1, 'm/s'],
       ['rollSpeed', 'Vitesse de roulade', 5, 12, 0.1, 'm/s'],
-      ['coverReach', 'Portée d’entrée en couvert', 2, 9, 0.1, 'm'],
-      ['coverCancel', 'Distance d’annulation', 0.5, 6, 0.1, 'm'],
+      ...(COVER
+        ? [
+            ['coverReach', 'Portée d’entrée en couvert', 2, 9, 0.1, 'm'],
+            ['coverCancel', 'Distance d’annulation', 0.5, 6, 0.1, 'm'],
+          ]
+        : []),
       ['wallPush', 'Plongeon depuis un mur : écart', 0, 1, 0.02, ''],
       ['wallUp', 'Plongeon depuis un mur : hauteur', 4, 13, 0.1, 'm/s'],
       ['wallrunTime', 'Durée du wallrun', 0.4, 3, 0.05, 's'],

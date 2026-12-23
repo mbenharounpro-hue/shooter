@@ -1,3 +1,4 @@
+import { COVER } from './config.js';
 // Préférences du joueur : touches, viseur, tenue, façon de plonger. Gardées sur cet ordinateur, jamais des avantages de jeu.
 // sub : corps ; shell : haut ; boot : bottes ; pat : 1 rayures, 2 écharpe, 3 pois, 4 dégradé (en accent)
 // o : 0 sweat à capuche, 1 doudoune, 2 maillot et short, 3 gilet ; g : 1 casque audio, 2 bonnet, 3 casquette, 4 bandeau, 5 crête
@@ -26,7 +27,7 @@ export const ACTS = [
   ['KeyV', 'Roulade'],
   ['KeyE', 'Sauter, grimper'],
   ['KeyC', 'S’accroupir, glisser'],
-  ['KeyZ', 'Se mettre à couvert'],
+  ...(COVER ? [['KeyZ', 'Se mettre à couvert']] : []),
   ['KeyF', 'Ralenti'],
   ['KeyQ', 'Changer d’épaule'],
   ['Mouse0', 'Tirer'],
@@ -332,6 +333,8 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, onOpt, onReset,
             ['ShiftLeft', 'Lancé sur une fenêtre : plongeon à travers la vitre, sans ralenti, réception en roulade'],
           ],
         ],
+        ...(COVER
+          ? [
         [
           'À couvert',
           [
@@ -341,6 +344,8 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, onOpt, onReset,
             ['ShiftLeft', 'Quitter le couvert en sprintant'],
           ],
         ],
+            ]
+          : []),
         [
           'Partie',
           [
@@ -395,6 +400,7 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, onOpt, onReset,
     }
     for (const k in SWITCH) $('[data-sw=' + k + ']').setAttribute('aria-checked', X[k]);
     press('[data-dive]', (b) => b.dataset.dive === X.dive);
+    $('[data-cov]').closest('.o').hidden = !COVER;
     press('[data-cov]', (b) => (b.dataset.cov === '1') === X.autoCover);
     press('[data-aim]', (b) => (b.dataset.aim === '1') === X.aimToggle);
     press('[data-plain]', (b) => (b.dataset.plain === '1') === X.plain);

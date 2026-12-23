@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { C, DEF, NETDEF, TUNE, WEAPONS, PRESETS, POMPE_HEAD, ZONE, falloff, kitOk } from './config.js';
+import { C, COVER, DEF, NETDEF, TUNE, WEAPONS, PRESETS, POMPE_HEAD, ZONE, falloff, kitOk } from './config.js';
 import {
   B,
   R,
@@ -1419,7 +1419,7 @@ function player(dt, pd) {
       move(P, pd);
       if (P.t > ROLL) {
         setH(1.8);
-        if (X.autoCover) P.stick = 0.25; // une roulade qui finit contre un couvert s'y accroche
+        if (COVER && X.autoCover) P.stick = 0.25; // une roulade qui finit contre un couvert s'y accroche
         go('move');
       }
       return;
@@ -1913,7 +1913,7 @@ function player(dt, pd) {
     if (P.g && K.ShiftLeft && wl && hs > 5) {
       P.dd = dir;
       const q = ray({ x: P.p.x, y: P.p.y + 0.6, z: P.p.z }, { x: dir.x, y: 0, z: dir.z }, C.coverReach + R);
-      P.slideTo = X.autoCover && q.box && q.box.t !== 'beam' && q.box.y2 - P.p.y > 0.85 ? q.box : null;
+      P.slideTo = COVER && X.autoCover && q.box && q.box.t !== 'beam' && q.box.y2 - P.p.y > 0.85 ? q.box : null;
       P.v.x = dir.x * C.slideSpeed;
       P.v.z = dir.z * C.slideSpeed;
       go('slide');
@@ -1930,14 +1930,14 @@ function player(dt, pd) {
   // Couvert automatique coupé dans les options : seule la touche dédiée accroche.
   let c = null;
   P.noCov = Math.max(0, (P.noCov || 0) - dt);
-  if (hit.has('KeyZ')) {
+  if (COVER && hit.has('KeyZ')) {
     if (P.inCov) P.noCov = 0.4;
     else {
       P.stick = 0.25;
       P.noCov = 0;
     }
   }
-  if (P.g && hs < 9 && !P.noCov) {
+  if (COVER && P.g && hs < 9 && !P.noCov) {
     const q = coverAt(P.p, P.inCov ? 0.55 : P.stick > 0 ? 0.6 : 0.42),
       e = q && coverInfo(P.p, q);
     if (q && Math.min(e.hi, e.lo) > -0.08) {
