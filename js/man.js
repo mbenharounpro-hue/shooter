@@ -179,11 +179,109 @@ function limb(u, l, a, end, l1, l2, pole) {
   if (_p.lengthSq() < 1e-5) _p.set(0, 0, 1).addScaledVector(_d, -_d.z);
   _p.normalize();
   _e.copy(a).addScaledVector(_d, x).addScaledVector(_p, y);
-  const f = _p.clone();
   const d1 = _e.clone().sub(a),
-    d2 = end.clone().sub(_e);
-  bone(u, a, d1, f);
-  bone(l, _e, d2, f);
+    d2 = end.clone().sub(_e),
+    h = V().crossVectors(_d, _p); // axe de la charnière : même très plié, l'os ne se retourne pas sur lui-même
+  bone(u, a, d1, V().crossVectors(h, d1));
+  bone(l, _e, d2, V().crossVectors(h, d2));
+}
+/* Même membre, mais le genou ou le coude ne saute jamais d'un côté à l'autre : le sens du pli est retenu par rapport
+   au corps (ref) et tourne à vitesse limitée. Au ralenti, un retournement en une image se voyait comme une cassure. */
+const _iR = new THREE.Quaternion(),
+  _ax = V();
+function limbS(m, key, ref, dt, rate, u, l, a, end, l1, l2, pole) {
+  const S = (m.pol ||= {}),
+    o = (S[key] ||= { f: -1, cur: null, pr: null });
+  if (o.f !== m.nf) {
+    o.f = m.nf;
+    o.pr = o.cur && o.cur.clone();
+    o.pd = o.cd;
+    o.pn = o.cn;
+  }
+  if (key[0] === 'e') {
+    // main trop près de l'épaule : elle passe devant, sinon le bras se retourne
+    const v = end.clone().sub(a).applyQuaternion(_iR.copy(ref).invert());
+    if (v.length() < 0.27) {
+      if (v.z < 0.03) v.z = -Math.sqrt(Math.max(0.01, 0.27 * 0.27 - v.x * v.x - v.y * v.y));
+      else v.setLength(0.27);
+      end.copy(v.applyQuaternion(ref)).add(a);
+    }
+  }
+  // le membre entier tourne autour de l'épaule ou de la hanche à vitesse humaine : jamais d'un bout à l'autre en une image
+  {
+    const v = end.clone().sub(a),
+      n0 = v.length(),
+      n = o.pn == null ? n0 : cl(n0, o.pn - 9 * dt, o.pn + 9 * dt), // ni plié ni tendu d'un coup
+      e = v.clone().divideScalar(n0 || 1);
+    if (n !== n0) end.copy(e).multiplyScalar(n).add(a);
+    if (o.pd) {
+      const q = o.pd.clone().applyQuaternion(ref),
+        an = q.angleTo(e),
+        mx = (key[0] === 'e' || m.acro < 0.01 ? 26 : 22) * dt;
+      if (an > mx) {
+        const x = V().crossVectors(q, e);
+        if (x.lengthSq() < 1e-6) x.copy(V(1, 0, 0).applyQuaternion(ref));
+        end.copy(q.applyAxisAngle(x.normalize(), mx).multiplyScalar(n)).add(a);
+      }
+    }
+  }
+  const d = _ax.copy(end).sub(a);
+  o.cn = Math.min(d.length(), l1 + l2);
+  d.normalize();
+  o.cd = d.clone().applyQuaternion(_iR.copy(ref).invert());
+  const w = pole.clone().addScaledVector(d, -pole.dot(d));
+  if (o.pr) {
+    const q = o.pr.clone().applyQuaternion(ref);
+    q.addScaledVector(d, -q.dot(d));
+    if (q.lengthSq() > 1e-4) {
+      q.normalize();
+      if (w.lengthSq() < 1e-5) w.copy(q);
+      w.normalize();
+      const an = Math.atan2(V().crossVectors(q, w).dot(d), cl(q.dot(w), -1, 1)),
+        mx = rate * dt;
+      if (Math.abs(an) > mx) w.copy(q.applyAxisAngle(d, Math.sign(an) * mx));
+    }
+  }
+  if (w.lengthSq() > 1e-5) {
+    w.normalize();
+    o.cur = w.clone().applyQuaternion(_iR.copy(ref).invert());
+  } else w.copy(pole);
+  limb(u, l, a, end, l1, l2, w);
+}
+// rotation retenue par rapport à un os voisin, à vitesse limitée : ni la main ni l'arme ne se retournent en une image
+function qLim(m, key, ref, q, mx) {
+  const S = (m.qlm ||= {}),
+    o = (S[key] ||= { f: -1, cur: null, pr: null });
+  if (o.f !== m.nf) {
+    o.f = m.nf;
+    o.pr = o.cur && o.cur.clone();
+  }
+  if (o.pr) {
+    const from = ref.clone().multiply(o.pr),
+      an = 2 * Math.acos(cl(Math.abs(from.dot(q)), 0, 1));
+    if (an > mx) q.copy(from.slerp(q, mx / an));
+  }
+  o.cur = ref.clone().invert().multiply(q);
+  return q;
+}
+/* Cheville : le pied reste dans ce que permet l'articulation, quoi que demande la pose. */
+function ankle(sh, q, k) {
+  // repère du tibia, debout : le haut vers le genou, l'avant du côté où il plie
+  sh = qUF(V(0, -1, 0).applyQuaternion(sh), V(0, 0, -1).applyQuaternion(sh));
+  const r = sh.clone().invert().multiply(q),
+    f = V(0, 0, -1).applyQuaternion(r),
+    up = V(0, 1, 0).applyQuaternion(r),
+    fl = Math.asin(cl(f.y, -1, 1)),
+    // au-delà de la verticale, le « devant » passe derrière : on lit le lacet sur le dessus du pied
+    ya = Math.abs(f.y) > 0.92 ? 0 : Math.atan2(-f.x, -f.z),
+    fl2 = cl(fl, mix(-1.5, -0.85, k), mix(1.5, 0.5, k)),
+    ya2 = cl(ya, -mix(3.2, 0.42, k), mix(3.2, 0.42, k)),
+    ro = cl(up.x, -mix(1, 0.3, k), mix(1, 0.3, k));
+  const f2 = V(-Math.sin(ya2) * Math.cos(fl2), Math.sin(fl2), -Math.cos(ya2) * Math.cos(fl2)),
+    s = V(Math.cos(ya2), 0, -Math.sin(ya2)),
+    u2 = V().crossVectors(s, f2).normalize().addScaledVector(s, ro);
+  u2.addScaledVector(f2, -u2.dot(f2)).normalize();
+  return q.slerp(sh.clone().multiply(qUF(u2, f2)), k);
 }
 /* Inertialisation (Gears of War 4, D. Bollo) : au changement de geste, l'écart entre l'ancienne pose et la nouvelle
    part avec la vitesse qu'avait le membre, puis s'éteint sur un ressort amorti critique. Pas de fondu figé,
@@ -1572,24 +1670,60 @@ export function poseMan(m, s, dt) {
     chF = D.clone().addScaledVector(r, sg * 0.45 * dg).addScaledVector(UP, -0.3).applyQuaternion(q);
     look = chF;
     // jambe groupée : elle pousse le sol, se replie, et se pose la première sous le bassin
-    const e1 = sm((u - 0.1) / 0.14),
-      p1 = sm((u - 0.6) / 0.12),
+    const toe = D.clone().lerp(to, sm((fw - 0.3) / 0.6)), // de côté ou en arrière, les pieds se posent dans l'axe du corps
+      e1 = sm((u - 0.1) / 0.14),
+      p1 = sm((u - 0.74) / 0.15),
+      // le pied contourne le corps au lieu de le traverser : on fait tourner la jambe autour de la hanche
+      arc = (f, g, k, si) => {
+        const hp = ro(si * 0.095, -0.2, -0.1),
+          A = f.clone().sub(hp),
+          Z = g.clone().sub(hp),
+          la = A.length(),
+          lz = Z.length(),
+          qa = new THREE.Quaternion().setFromUnitVectors(A.clone().normalize(), Z.normalize());
+        return A.normalize()
+          .applyQuaternion(new THREE.Quaternion().slerp(qa, k))
+          .multiplyScalar(Math.max(0.3, mix(la, lz, k)))
+          .add(hp);
+      },
       tuckF = [ro(RL.L ? 0.12 : -0.12, -0.36, 0.2), hipF.clone()];
     if (RL.a) tuckF[0].lerp(hold('a', 0, 0), 1 - e1);
-    if (u > 0.6) {
-      tuckF[0].lerp(hold('b', 0.34, RL.L ? 0.1 : -0.1), p1);
-      tuckF[1].lerp(to.clone(), p1);
+    if (u > 0.74) {
+      tuckF[0] = arc(tuckF[0], hold('b', 0.42, RL.L ? 0.1 : -0.1), p1, RL.L ? 1 : -1);
+      tuckF[1].lerp(toe, p1);
     }
     // jambe longue : lancée derrière, elle fouette par-dessus, puis cherche le sol loin devant
-    const p2 = sm((u - 0.8) / 0.16),
+    const p2 = sm((u - 0.82) / 0.17),
       ln = mix(0.5, 0.74, Math.sin(Math.PI * cl((u - 0.04) / 0.6, 0, 1))) * (1 - 0.12 * sm((u - 0.55) / 0.2)),
       lx = RL.L ? -0.13 : 0.13,
       longF = [ro(lx - 0.25 * sw * dg, -0.18 - ln, -0.12 + 0.34 * sm((u - 0.2) / 0.4)), hipF.clone().addScaledVector(UP.clone().applyQuaternion(q), -0.7 * dg)];
-    if (u > 0.8) {
-      longF[0].lerp(hold('c', 0.62, RL.L ? -0.1 : 0.1), p2);
-      longF[1].lerp(to.clone(), p2);
+    if (u > 0.82) {
+      longF[0] = arc(longF[0], hold('c', 0.72, RL.L ? -0.1 : 0.1), p2, RL.L ? -1 : 1);
+      longF[1].lerp(toe, p2);
     }
-    for (const k of [tuckF, longF]) k[0].y = Math.max(0.09, k[0].y);
+    const bu = UP.clone().applyQuaternion(q);
+    tuckF[2] = bu.clone().lerp(UP, p1);
+    longF[2] = bu.clone().lerp(UP, p2);
+    // assis au sol, le talon reste devant les fesses : jamais dans le bassin
+    for (const [k, si] of [
+      [tuckF, RL.L ? 1 : -1],
+      [longF, RL.L ? -1 : 1],
+    ]) {
+      const f = k[0],
+        hp = ro(si * 0.095, -0.2, -0.1);
+      f.y = Math.max(0.09, f.y);
+      const y = f.y - hp.y,
+        h = V(f.x - hp.x, 0, f.z - hp.z),
+        need = Math.sqrt(Math.max(0, 0.34 * 0.34 - y * y));
+      if (u > 0.62 && h.length() < need) {
+        const b = h.dot(tr),
+          l = Math.sqrt(Math.max(0, need * need - b * b));
+        h.copy(to)
+          .multiplyScalar(l)
+          .addScaledVector(tr, b);
+        f.set(hp.x + h.x, f.y, hp.z + h.z);
+      }
+    }
     [ftL, ftR] = RL.L ? [longF, tuckF] : [tuckF, longF];
     const kf = D.clone().addScaledVector(UP, 0.15).applyQuaternion(q);
     kL = kf.clone().addScaledVector(r, -0.2);
@@ -1598,10 +1732,9 @@ export function poseMan(m, s, dt) {
       // main libre : posée devant pour guider l'épaule, ramenée au genou, puis elle repousse le sol au relevé
       const back = fw < -0.5,
         h1 = back ? sm((u - 0.24) / 0.1) * (1 - sm((u - 0.5) / 0.12)) : sm(u / 0.1) * (1 - sm((u - 0.3) / 0.12)),
-        h2 = back ? 0 : sm((u - 0.6) / 0.08) * (1 - sm((u - 0.84) / 0.14));
-      lp = ro(-0.2, -0.02, 0.36);
+        op = sm((u - 0.5) / 0.35); // au relevé, le bras s'ouvre sur le côté pour l'équilibre
+      lp = ro(-0.2 - 0.16 * op, -0.02 + 0.06 * op, 0.36 - 0.06 * op);
       if (h1 > 0) lp.lerp(hold('h', back ? 0.35 : 0.62, fw > 0 ? -0.22 : 0.22, 0.05), h1);
-      if (h2 > 0) lp.lerp(hold('g', 0.12, -0.36, 0.05), h2);
       lp.y = Math.max(lp.y, 0.05);
       // l'arme reste contre la poitrine et ressort la première, déjà pointée
       gp = ro(0.14, 0.06, 0.3).lerp(pel.clone().addScaledVector(to, 0.42).addScaledVector(tr, 0.16).add(V(0, 0.3, 0)), rise);
@@ -2095,6 +2228,7 @@ export function poseMan(m, s, dt) {
     const fr = f[1].clone().normalize(),
       x = V().crossVectors(fr, UP);
     if (x.lengthSq() < 1e-3) x.copy(Ri);
+    else if (Math.abs(fr.y) > 0.75 && x.dot(Ri) < 0) x.negate(); // pointe passée au-delà de la verticale : le pied ne se retourne pas
     T.q[k] = f[2]
       ? qUF(f[2].clone().addScaledVector(fr, -f[2].dot(fr)).normalize(), fr)
       : qUF(V().crossVectors(x, fr).normalize(), fr); // f[2] : semelle contre un mur
@@ -2379,7 +2513,7 @@ export function poseMan(m, s, dt) {
     if (cv || !lf || mode === 'ground' || (s.combat && !s.blind))
       lf = down
         ? at(-0.31, -0.1, -0.08)
-        : at(-0.31 - 0.02 * run, -0.24 + 0.05 * run + 0.03 * Math.abs(fw), -0.03 + fw * (s.combat || omni ? 0.06 : 0.2));
+        : at(-0.31 - 0.02 * run, -0.24 + 0.06 * run + 0.05 * Math.abs(fw) + 0.04 * Math.max(0, -fw), -0.05 + fw * (s.combat || omni ? 0.06 : 0.25));
     if (mode === 'slide' && !s.combat && !omni)
       lf = V(0, 0.33, 0).addScaledVector(V(s.dd.x, 0, s.dd.z), -0.42).addScaledVector(rgt(m.yaw), -0.36); // le bras traîne derrière, fusil au ras du sol
     if (mode === 'slide' || mode === 'wallrun') lp = null;
@@ -2454,6 +2588,8 @@ export function poseMan(m, s, dt) {
   m.root.position.copy(p).sub(p.clone().applyQuaternion(m.root.quaternion));
 
   // --- pose finale
+  m.nf = (m.nf || 0) + 1;
+  m.acro = mix(m.acro || 0, ['roll', 'flip', 'wheel'].includes(mode) ? 1 : 0, 1 - Math.exp(-(m.lt < 0.2 && m.from ? 14 : 20) * dt));
   const O = m.out,
     W = (n) => O[n].clone().add(p),
     B = m.b;
@@ -2599,12 +2735,26 @@ export function poseMan(m, s, dt) {
       ft = V(0, 0.085, 0)
         .applyQuaternion(m.qout['f' + S])
         .add(W('f' + S));
-    limb(B['th' + S], B['sh' + S], hp, ft, LEN.th, LEN.sh, O['k' + S]);
+    {
+      // en pleine figure, le genou plie comme une charnière du bassin : toujours vers l'avant du corps
+      let kp = O['k' + S];
+      if (m.acro > 0.01) {
+        const d = ft.clone().sub(hp).normalize(),
+          h = V().crossVectors(V(1, 0, 0).applyQuaternion(m.qout.hip), d);
+        if (h.lengthSq() > 0.02) kp = kp.clone().normalize().lerp(h.normalize().addScaledVector(V(si, 0, 0).applyQuaternion(m.qout.hip), 0.18), m.acro);
+      }
+      limbS(m, 'k' + S, m.qout.hip, dt, 14, B['th' + S], B['sh' + S], hp, ft, LEN.th, LEN.sh, kp);
+    }
     B['ft' + S].position.copy(ft);
     B['ft' + S].quaternion.copy(m.qout['f' + S]);
+    qLim(m, 'f' + S, B['sh' + S].quaternion, B['ft' + S].quaternion, 28 * dt);
+    if (m.acro > 0.01) {
+      ankle(B['sh' + S].quaternion, B['ft' + S].quaternion, m.acro);
+      m.qout['f' + S].copy(B['ft' + S].quaternion); // le geste suivant part du pied tel qu'on le voit
+    }
     {
       // orteils : quand le talon se lève, ils restent à plat et le pied plie à leur base
-      const fq = m.qout['f' + S],
+      const fq = B['ft' + S].quaternion,
         to = V(0, -0.025, -0.07).applyQuaternion(fq).add(ft),
         fw = V(0, 0, -1).applyQuaternion(fq),
         gy = groundAt(to.x, to.z, to.y + 0.25),
@@ -2618,7 +2768,7 @@ export function poseMan(m, s, dt) {
     lift = (Math.sin(m.br) * 0.5 + 0.5) * 0.007 * mix(1, 2, m.ex), // les épaules montent à l'inspiration
     sR = V(0.2, 0.25 - Math.abs(sh0) * 0.3 + lift, sh0).applyQuaternion(qCh).add(cb),
     sL = V(-0.2, 0.25 - Math.abs(sh0) * 0.3 + lift, -sh0).applyQuaternion(qCh).add(cb),
-    dn = V(0, -1, 0),
+    dn = V(0, -1, 0).lerp(V(0, -1, 0).applyQuaternion(qCh), Math.max(m.acro, sm((0.75 - V(0, 1, 0).applyQuaternion(qCh).y) / 0.5))), // coudes vers le bas du corps, même tête en bas
     cR = V(1, 0, 0).applyQuaternion(qCh),
     cB = V(0, 0, 1).applyQuaternion(qCh); // vers le dos : en course les coudes partent en arrière, pas sur les côtés
   // clavicules : l'épaule suit la main qui va loin ou haut, de quelques centimètres
@@ -2668,6 +2818,7 @@ export function poseMan(m, s, dt) {
     const x = V().crossVectors(D, U).normalize(),
       uu = V().crossVectors(x, D);
     qUF(uu, D, g.quaternion);
+    qLim(m, 'g' + S, qCh, g.quaternion, 30 * dt);
     g.position.copy(G);
     const wr = V(0, -0.045, 0.075).applyQuaternion(g.quaternion).add(G),
       pole = dn
@@ -2678,10 +2829,11 @@ export function poseMan(m, s, dt) {
     if (flat) pole.addScaledVector(cR, si * 0.5).add(V(0, 0.35, 0)); // coudes écartés, posés au sol
     if (bh && S === 'R') wr.add(V(0.045 * bh, 0.1 * bh, -0.05 * bh + bk * 0.1).applyQuaternion(g.quaternion));
     const tgt = wr.clone();
-    limb(B['ua' + S], B['fa' + S], sho, wr, LEN.ua, LEN.fa, pole);
+    limbS(m, 'e' + S, qCh, dt, 18, B['ua' + S], B['fa' + S], sho, wr, LEN.ua, LEN.fa, pole);
     g.position.add(wr).sub(tgt);
     B['ha' + S].position.copy(wr);
     qUF(D.clone().addScaledVector(uu, 0.25), uu.clone().negate(), B['ha' + S].quaternion);
+    qLim(m, 'h' + S, B['fa' + S].quaternion, B['ha' + S].quaternion, 30 * dt);
   };
   const dR = O.dR.clone().normalize();
   hold('R', m.gun[0], W('gR'), dR, O.uR.clone(), sR, 1);
@@ -2690,7 +2842,12 @@ export function poseMan(m, s, dt) {
       u = g.userData,
       grip = (m.short ? V(-0.03, -0.055, 0.03) : V(-0.02, 0, u.fore + pk * 0.085)).applyQuaternion(g.quaternion).add(g.position),
       t = grip.lerp(W('lp'), 1 - m.two);
-    limb(
+    limbS(
+      m,
+      'eL',
+      qCh,
+      dt,
+      18,
       B.uaL,
       B.faL,
       sL,
@@ -2704,6 +2861,7 @@ export function poseMan(m, s, dt) {
     );
     B.haL.position.copy(t);
     qUF(t.clone().sub(B.faL.position), dR.clone(), B.haL.quaternion);
+    qLim(m, 'hL', B.faL.quaternion, B.haL.quaternion, 26 * dt);
     const r = s.reload > 0 ? 1 - s.reload : 1;
     // culasse : recule à chaque tir, reste ouverte pendant le rechargement ; chargeur : tombe, puis remonte
     if (u.slide) u.slide.position.z = r < 0.8 ? 0.04 * sm(r / 0.06) : 0.045 * cl(m.rec * 1.7 - 0.7, 0, 1);
@@ -2743,11 +2901,12 @@ function carry(m, s, dt, { p, B, sR, sL, cR, cB, dn, F }) {
     // main gauche : l'arme suit l'avant-bras, canon vers l'avant et un peu vers le bas, jamais dans le sol
     const h = B.haL.position,
       fd = h.clone().sub(B.faL.position).normalize(),
+      fd0 = fd.clone(),
       low0 = h.y - p.y > 0.5 && !['dive', 'land', 'wallrun', 'vault'].includes(s.mode) ? 1 : 0, // debout : canon franchement vers le bas
       D = fd
-        .multiplyScalar(low0 ? 0.5 : 0.7)
-        .addScaledVector(F, low0 ? 0.62 : 0.72)
-        .addScaledVector(UP, -0.24 * low0)
+        .multiplyScalar(low0 ? 0.22 : 0.7)
+        .addScaledVector(F, low0 ? 0.95 : 0.72)
+        .addScaledVector(UP, -0.2 * low0) // porté au bout du bras, presque à plat, comme un fusil qu'on trimballe
         .addScaledVector(cR, -0.12);
     if ((s.mode === 'dive' || s.mode === 'land') && s.dd) {
       // couché de côté ou sur le dos : l'arme longue traîne le long des jambes au lieu de pointer vers le ciel
@@ -2766,7 +2925,9 @@ function carry(m, s, dt, { p, B, sR, sL, cR, cB, dn, F }) {
     }
     const top = UP.clone().addScaledVector(cR, 0.25),
       q = qUF(top.addScaledVector(m.lD, -top.dot(m.lD)), m.lD),
-      a = { q, p: h.clone().sub(V(0, -0.012, f * 0.42).applyQuaternion(q)) };
+      hq = qLim(m, 'hL', B.faL.quaternion, qUF(fd0, m.lD.clone()), 26 * dt), // la main se referme autour de l'arme
+      a = { q, p: h.clone().add(V(0, 0.046, 0).applyQuaternion(hq)).sub(V(0, -0.012, f * 0.42).applyQuaternion(q)) };
+    if (!m.sw) B.haL.quaternion.copy(hq);
     if (m.tucked > 0.01) {
       // les deux mains occupées : l'arme passe à plat dans le dos, croisée avec l'autre, et ne dépasse plus du corps
       const k = sm(m.tucked),
@@ -2789,7 +2950,33 @@ function carry(m, s, dt, { p, B, sR, sL, cR, cB, dn, F }) {
     // armes portées dans le dos ou à la hanche : tenues par une sangle, elles ballottent avec le corps
     if ((at === 'bR' || at === 'bL' || at === 'hip') && !(m.sw && w.G[id])) {
       m.gb ||= {};
-      to.q = qSpring((m.gb[id] ||= {}), to.q, at === 'hip' ? 18 : 13, 0.3, dt, 0.22).clone();
+      const g = (m.gb[id] ||= {}),
+        hip = at === 'hip';
+      to.q = qSpring(g, to.q, hip ? 18 : 11, hip ? 0.3 : 0.24, dt, hip ? 0.22 : 0.3).clone();
+      // l'arme a du poids : elle retarde sur les pas, décolle du dos à la réception et retombe
+      if (!hip) {
+        if (!g.o || g.at !== at || !Number.isFinite(g.o.x + g.w.x) || (dt > 0 && g.c.distanceTo(to.p) > 1.2)) ((g.o = V()), (g.w = V()), (g.c = to.p.clone()), (g.cv = null), (g.at = at));
+        if (dt > 0) {
+          const cv = to.p.clone().sub(g.c).divideScalar(dt),
+            ac = g.cv ? cv.clone().sub(g.cv).divideScalar(dt) : V();
+          if (ac.length() > 70) ac.setLength(70);
+          g.c.copy(to.p);
+          g.cv = cv;
+          const n = Math.min(8, Math.max(1, Math.ceil(dt * 240))),
+            h = dt / n,
+            K = 17;
+          for (let i = 0; i < n; i++) {
+            g.w.addScaledVector(g.o, -K * K * h).addScaledVector(ac, -h).multiplyScalar(Math.max(0, 1 - 2 * 0.22 * K * h));
+            g.o.addScaledVector(g.w, h);
+          }
+          if (g.o.length() > 0.075) g.o.setLength(0.075);
+        }
+        const L = g.o.clone().applyQuaternion(C.quaternion.clone().invert()); // dans le repère du buste
+        L.z = Math.max(L.z, -0.012); // jamais dans le dos
+        to.p.add(dC(L.x * 0.5, L.y * 0.55, L.z * 0.7));
+        // tenue par la sangle à l'épaule : c'est le bas qui balance
+        to.q.premultiply(_q1.setFromAxisAngle(dC(0, 0, 1), cl(L.x * 3.2, -0.2, 0.2))).premultiply(_q1.setFromAxisAngle(dC(1, 0, 0), -cl((L.z + Math.max(0, L.y) * 0.5) * 3.2, 0, 0.24)));
+      }
     } else if (m.gb) delete m.gb[id];
     if (m.sw && w.G[id]) {
       const [a, b] = w.G[id],
@@ -2855,9 +3042,10 @@ function carry(m, s, dt, { p, B, sR, sL, cR, cB, dn, F }) {
       D = V(0, 0, -1).applyQuaternion(g.quaternion),
       behind = t.clone().sub(C.position).dot(cB) > 0.05, // main dans le dos : le coude se lève
       pole = behind ? UP.clone().addScaledVector(cR, si * 0.9) : dn.clone().addScaledVector(cR, si * 0.6).addScaledVector(cB, 0.3); // prettier-ignore
-    limb(B['ua' + S], B['fa' + S], sho, t, LEN.ua, LEN.fa, pole);
+    limbS(m, 'e' + S, C.quaternion, dt, 18, B['ua' + S], B['fa' + S], sho, t, LEN.ua, LEN.fa, pole);
     B['ha' + S].position.copy(t);
     qUF(t.clone().sub(B['fa' + S].position), D, B['ha' + S].quaternion);
+    qLim(m, 'h' + S, B['fa' + S].quaternion, B['ha' + S].quaternion, 26 * dt);
   }
 }
 /* Volumes touchés par les balles : des capsules calées sur la pose réelle, au plus près du mannequin.
