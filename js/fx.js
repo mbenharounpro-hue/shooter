@@ -11,10 +11,10 @@ const N = 520,
 let parts,
   decals,
   scuffs,
-  beams,
   cases,
   shards,
-  trac,
+  lines,
+  stars,
   flash,
   light,
   di = 0,
@@ -23,7 +23,7 @@ const P = [],
   H = new THREE.Object3D(),
   col = new THREE.Color(),
   hide = new THREE.Matrix4().makeScale(0, 0, 0);
-const BM = Array.from({ length: 24 }, () => ({ a: new THREE.Vector3(), b: new THREE.Vector3(), l: 0, m: 1, w: 0.03, c: '#fff' }));
+const BM = Array.from({ length: 80 }, () => ({ a: new THREE.Vector3(), b: new THREE.Vector3(), l: 0, m: 1, w: 0.03, c: '#fff' }));
 let bi = 0,
   si = 0;
 const cv = (w, h, fn) => {
@@ -133,6 +133,95 @@ function rest(mesh) {
     },
   };
 }
+/* Traits de lumière : balles en vol et sillages. Dessinés dans le plan de l'écran, avec une épaisseur minimale en pixels :
+   un tir à 40 m reste visible, et un sillage qui passe au ras de la caméra ne remplit pas l'écran. */
+function mkLines(scene, n) {
+  const g = new THREE.InstancedBufferGeometry(),
+    at = (k, s) => {
+      const q = new THREE.InstancedBufferAttribute(new Float32Array(n * s), s);
+      q.setUsage(THREE.DynamicDrawUsage);
+      g.setAttribute(k, q);
+      return q;
+    };
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, -1, 0, 1, -1, 0, 1, 1, 0, 0, 1, 0]), 3));
+  g.setIndex([0, 1, 2, 0, 2, 3]);
+  const iA = at('iA', 3),
+    iB = at('iB', 3),
+    iC = at('iC', 4),
+    iW = at('iW', 4);
+  g.instanceCount = 0;
+  const res = { value: new THREE.Vector2(1280, 720) },
+    m = new THREE.Mesh(
+      g,
+      new THREE.ShaderMaterial({
+        uniforms: { res },
+        transparent: true,
+        depthWrite: false,
+        toneMapped: false,
+        vertexShader: `attribute vec3 iA,iB;attribute vec4 iC,iW;uniform vec2 res;varying vec4 c;varying vec2 q;
+void main(){vec4 a=modelViewMatrix*vec4(iA,1.),b=modelViewMatrix*vec4(iB,1.);float n=-.12,ua=0.,ub=1.;
+if(a.z>n&&b.z>n){gl_Position=vec4(2.,2.,2.,1.);return;}
+if(a.z>n){ua=(n-a.z)/(b.z-a.z);a=mix(a,b,ua);}else if(b.z>n){ub=(n-a.z)/(b.z-a.z);b=mix(a,b,ub);}
+vec4 ca=projectionMatrix*a,cb=projectionMatrix*b,p=position.x<.5?ca:cb;vec2 d=(cb.xy/cb.w-ca.xy/ca.w)*res;float l=length(d);d=l>.01?d/l:vec2(1.,0.);
+float u=res.y/720.,h=clamp(iW.x*projectionMatrix[1][1]*res.y*.5/p.w,iW.y*u,7.*u);
+p.xy+=(vec2(-d.y,d.x)*position.y+d*(position.x*2.-1.)*.5)*h*2./res*p.w;q=vec2(position.y,1.)*p.w;
+c=vec4(iC.rgb,iC.a*mix(iW.z,iW.w,position.x<.5?ua:ub));gl_Position=p;}`,
+        fragmentShader: `varying vec4 c;varying vec2 q;void main(){float e=1.-abs(q.x/q.y);gl_FragColor=vec4(mix(c.rgb,vec3(1.6,1.5,1.3),smoothstep(.55,1.,e)*.75),c.a*smoothstep(0.,.4,e));}`,
+      }),
+    );
+  m.frustumCulled = false;
+  m.renderOrder = 3;
+  const v4 = new THREE.Vector4();
+  m.onBeforeRender = (rd) => {
+    rd.getCurrentViewport(v4);
+    res.value.set(v4.z, v4.w);
+  };
+  scene.add(m);
+  let i = 0;
+  return {
+    start: () => (i = 0),
+    // w : épaisseur en mètres, px : demi-épaisseur minimale en pixels, ta / tb : force au départ et à l'arrivée
+    add(a, b, c, al, w, px, ta, tb, k = 1) {
+      if (i >= n) return;
+      iA.setXYZ(i, a.x, a.y, a.z);
+      iB.setXYZ(i, b.x, b.y, b.z);
+      col.set(c).multiplyScalar(k);
+      iC.setXYZW(i, col.r, col.g, col.b, al);
+      iW.setXYZW(i, w, px, ta, tb);
+      i++;
+    },
+    end() {
+      g.instanceCount = i;
+      m.visible = i > 0;
+      if (i) for (const q of [iA, iB, iC, iW]) q.needsUpdate = true;
+    },
+  };
+}
+// étoile de lumière cerclée de bleu sombre : elle ressort aussi bien sur un mur que sur un ciel blanc
+let starT = null;
+export const starTex = () =>
+  (starT ||= cv(96, 96, (x) => {
+    const ray = (w, h, L) => {
+      const s = x.createRadialGradient(48, 48, 0, 48, 48, 48);
+      for (const [k, c] of L) s.addColorStop(k, c);
+      x.fillStyle = s;
+      x.fillRect(48 - w / 2, 48 - h / 2, w, h);
+    };
+    ray(96, 96, [[0, 'rgba(10,40,95,.5)'], [0.34, 'rgba(10,40,95,.34)'], [0.62, 'rgba(10,40,95,0)']]); // prettier-ignore
+    for (const [w, h] of [[96, 7], [7, 96]]) ray(w, h, [[0, '#fff'], [0.55, 'rgba(255,255,255,.75)'], [1, 'rgba(255,255,255,0)']]); // prettier-ignore
+    ray(96, 96, [[0, '#fff'], [0.2, '#fff'], [0.36, 'rgba(255,255,255,0)']]);
+  }));
+// éclair de bouche vu de loin : jamais plus petit qu'une vingtaine de pixels
+export function star(p, dist, c, l = 0.07) {
+  const q = stars.reduce((a, b) => (b.userData.l < a.userData.l ? b : a));
+  q.position.copy(p);
+  q.material.color.set(c).multiplyScalar(1.5);
+  q.material.rotation = Math.random() * 1.5;
+  q.userData.l = q.userData.m = l;
+  q.userData.s = Math.max(0.5, dist * 0.085);
+  q.scale.setScalar(q.userData.s);
+  q.visible = true;
+}
 let tink = null;
 export const onTink = (f) => (tink = f);
 export function init(scene) {
@@ -149,14 +238,16 @@ export function init(scene) {
   parts = mk(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ toneMapped: false }), N);
   const onWall = (map, opacity) =>
     new THREE.MeshBasicMaterial({ map, transparent: true, opacity, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
-  decals = mk(new THREE.PlaneGeometry(0.27, 0.27), onWall(holeTex(), 0.95), D);
+  decals = mk(new THREE.PlaneGeometry(0.34, 0.34), onWall(holeTex(), 0.95), D);
   scuffs = mk(new THREE.PlaneGeometry(0.13, 0.34), onWall(scuffTex(), 0.4), 60);
-  // traînée du sniper : une ligne de lumière qui reste une demi-seconde et montre d'où vient la balle
-  beams = mk(
-    new THREE.CylinderGeometry(1, 1, 1, 6, 1, true).rotateX(Math.PI / 2),
-    new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.75, depthWrite: false, toneMapped: false, fog: false }),
-    BM.length,
-  );
+  lines = mkLines(scene, T + BM.length);
+  stars = Array.from({ length: 12 }, () => {
+    const q = new THREE.Sprite(new THREE.SpriteMaterial({ map: starTex(), transparent: true, depthWrite: false, toneMapped: false, fog: false }));
+    q.visible = false;
+    q.userData.l = 0;
+    scene.add(q);
+    return q;
+  });
   // douilles et éclats de verre : ils tombent, rebondissent et restent au sol jusqu'à ce que de plus récents les remplacent
   cases = rest(mk(new THREE.CylinderGeometry(0.5, 0.5, 1, 7), new THREE.MeshStandardMaterial({ metalness: 0.6, roughness: 0.35 }), 150));
   shards = rest(
@@ -166,7 +257,6 @@ export function init(scene) {
       240,
     ),
   );
-  trac = mk(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ toneMapped: false, fog: false }), T);
   for (let i = 0; i < N; i++) P.push({ l: 0 });
   flash = new THREE.Mesh(
     new THREE.ConeGeometry(0.1, 0.34, 7, 1, true),
@@ -234,6 +324,15 @@ export const dust = (p, n = 3, k = 0.6) => {
       { c: '#eaf8ff', s: 0.022 + Math.random() * 0.03, l: 0.45, g: -0.2, drag: 0.94, grow: 1.4 },
     );
 };
+// nuage qui sort du mur à l'impact
+export const puff = (p, n) => {
+  for (let i = 0; i < 3; i++)
+    emit(
+      { x: p.x + n[0] * 0.05, y: p.y + n[1] * 0.05, z: p.z + n[2] * 0.05 },
+      { x: n[0] * (0.9 + i * 0.5) + r(0.35), y: n[1] * (0.9 + i * 0.5) + 0.35 + r(0.3), z: n[2] * (0.9 + i * 0.5) + r(0.35) },
+      { c: '#f4f9ff', s: 0.05 + Math.random() * 0.03, l: 0.5, g: -0.1, drag: 0.9, grow: 1.6 },
+    );
+};
 // un peu plus grosses que nature, sinon on ne les voit pas en vue de dos
 const SHELL = { pompe: ['#ff3d2e', 0.028, 0.095], sniper: ['#ffb629', 0.022, 0.12], fusil: ['#ffb629', 0.017, 0.075] };
 export const shell = (p, right, id) => {
@@ -244,16 +343,17 @@ export const shell = (p, right, id) => {
     { c, sx: w * 2, sy: h, sz: w * 2, low: w, lay: Math.PI / 2, id },
   );
 };
-export function beam(a, b, c, w = 0.03) {
+/* Sillage : il reste après la balle et montre d'où elle vient. l : durée, a : force, px : demi-épaisseur minimale à l'écran. */
+export function beam(a, b, c, w = 0.03, { l = 0.6, al = 0.75, px = 1, ta = 1, tb = 1 } = {}) {
   const q = BM[bi];
   bi = (bi + 1) % BM.length;
   q.a.copy(a);
   q.b.copy(b);
-  q.l = q.m = 0.6;
-  q.c = c;
-  q.w = w;
+  q.l = q.m = l;
+  Object.assign(q, { c, w, al, px, ta, tb });
   return q;
 }
+export const clearBeams = () => BM.forEach((q) => (q.l = 0));
 export function scuff(p, n) {
   H.position.set(p.x + n.x * 0.008, p.y, p.z + n.z * 0.008);
   H.lookAt(p.x + n.x, p.y, p.z + n.z);
@@ -365,47 +465,32 @@ export function update(dt, real, shots) {
     parts.setMatrixAt(i, H.matrix);
   }
   parts.instanceMatrix.needsUpdate = true;
-  for (let i = 0; i < T; i++) {
-    const s = shots[i];
-    if (!s) {
-      trac.setMatrixAt(i, hide);
-      continue;
-    }
-    const L = Math.min(s.trail, s.gone);
-    H.position.set(s.p.x - (s.d.x * L) / 2, s.p.y - (s.d.y * L) / 2, s.p.z - (s.d.z * L) / 2);
-    H.lookAt(s.p.x, s.p.y, s.p.z);
-    if (L < 0.01) H.scale.setScalar(0);
-    else H.scale.set(s.w, s.w, L);
-    H.updateMatrix();
-    trac.setMatrixAt(i, H.matrix);
-    trac.setColorAt(i, col.set(s.c).multiplyScalar(s.hot || 1.3));
+  lines.start();
+  for (const q of BM) {
+    if (q.l <= 0) continue;
+    q.l -= dt;
+    const k = Math.max(0, q.l / q.m);
+    lines.add(q.a, q.b, q.c, q.al * Math.min(1, k * 1.8), q.w * (0.35 + 0.65 * k), q.px * (0.6 + 0.4 * k), q.ta, q.tb); // il s'amincit et s'efface
   }
-  trac.instanceMatrix.needsUpdate = true;
-  trac.instanceColor.needsUpdate = true;
+  for (let i = 0; i < Math.min(T, shots.length); i++) {
+    const s = shots[i],
+      L = Math.min(s.trail, s.gone);
+    if (L < 0.01) continue;
+    H.position.set(s.p.x - s.d.x * L, s.p.y - s.d.y * L, s.p.z - s.d.z * L);
+    lines.add(H.position, s.p, s.c, 1, s.w, s.px || 1, 0.15, 1, s.hot || 1.3);
+  }
+  lines.end();
+  for (const q of stars)
+    if (q.visible) {
+      const o = q.userData;
+      o.l -= real;
+      q.visible = o.l > 0;
+      q.scale.setScalar(o.s * (0.55 + 0.45 * Math.max(0, o.l / o.m)));
+    }
   if (dt > 0) {
     cases.update(dt);
     shards.update(dt);
   }
-  let lit = false;
-  for (let i = 0; i < BM.length; i++) {
-    const q = BM[i];
-    if (q.l <= 0) {
-      if (!q.off) beams.setMatrixAt(i, hide), (lit = q.off = true);
-      continue;
-    }
-    lit = true;
-    q.off = false;
-    q.l -= dt;
-    const k = Math.max(0, q.l / q.m),
-      L = q.a.distanceTo(q.b);
-    H.position.copy(q.a).add(q.b).multiplyScalar(0.5);
-    H.lookAt(q.b);
-    H.scale.set(q.w * k, q.w * k, Math.max(0.01, L)); // elle s'amincit jusqu'à disparaître
-    H.updateMatrix();
-    beams.setMatrixAt(i, H.matrix);
-    beams.setColorAt(i, col.set(q.c));
-  }
-  if (lit) beams.instanceMatrix.needsUpdate = beams.instanceColor.needsUpdate = true;
   ft -= real;
   if (ft <= 0) {
     flash.visible = false;

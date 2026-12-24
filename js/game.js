@@ -2486,8 +2486,19 @@ function bullets(dt, mine) {
       q = s.from === P ? mine : dt,
       L = s.v * q;
     s.life -= q;
-    if (s.wp?.scope && !s.beam)
-      s.beam = Fx.beam(s.p.clone().addScaledVector(s.d, s.from === P && scoped ? 1.4 : 0), s.p, s.from === P || pal(s.from) ? '#ffffff' : '#ff6a2a');
+    const foe = s.from !== P && !pal(s.from);
+    if (!s.beam && (foe || s.wp?.scope)) {
+      // tir adverse : un sillage orange reste un instant derrière la balle, plus fort du côté du tireur
+      const big = s.wp?.scope || s.precise,
+        pel = s.wp?.pellets > 1;
+      s.beam = Fx.beam(
+        s.p.clone().addScaledVector(s.d, s.from === P && scoped ? 1.4 : 0),
+        s.p,
+        foe ? '#ff4a08' : '#ffffff',
+        big ? 0.03 : 0.018,
+        foe ? { l: big ? 1 : pel ? 0.2 : 0.32, al: big ? 1 : pel ? 0.65 : 0.95, px: big ? 3 : pel ? 1.3 : 2.1, tb: 0.85 } : {},
+      );
+    }
     const h = trace(s.p, s.d, L, s.from);
     if (s.from !== P && !s.wz && P.st !== 'dead' && !pal(s.from)) {
       // une balle qui frôle s'entend, du bon côté
@@ -2533,6 +2544,8 @@ function bullets(dt, mine) {
     } else if (h.box) {
       const n = boxNormal(e, h.box);
       if (s.from !== P && P.near && Math.hypot(e.x - P.p.x, e.y - P.p.y - 1, e.z - P.p.z) < 1.8) P.scare = Math.min(1, (P.scare || 0) + 0.5);
+      if (foe) Fx.emit({ x: e.x + n[0] * 0.03, y: e.y + n[1] * 0.03, z: e.z + n[2] * 0.03 }, { x: 0, y: 0, z: 0 }, { c: '#ff6a1a', s: 0.075, l: 0.9, g: 0 }); // l'impact adverse rougeoie un instant
+      Fx.puff(e, n);
       Fx.decal(e, n, s.wid === 'sniper' ? 1.9 : s.wid === 'pompe' ? 0.7 : 1);
       Fx.burst(e, 4, '#e0d6c2', 1.7, { nx: n[0], ny: n[1], nz: n[2] });
       if (Math.random() < 0.5) Fx.burst(e, 2, '#ffcf85', 3.5, { nx: n[0], ny: n[1], nz: n[2], s: 0.016 });
@@ -2566,7 +2579,17 @@ function hurt(d, by, dir, part) {
   Ph.step(1e-3, { x: 0, y: -40, z: 0 }, 1);
   Ph.ragdoll(pm, { x: P.v.x, y: P.v.y, z: P.v.z }, dir || { x: 0, y: 0, z: 0 }, part || 'body');
   if (NET.on) NET.died(by?.id, part);
-  toast('À terre', by ? by.name + (part === 'head' ? ' t’a eu d’une balle en tête' : ' t’a eu') : '');
+  // d'où c'est venu : le trait de la balle reste affiché, la vue se tourne vers le tireur, et le message donne l'arme et la distance
+  const k = by?.bot || by;
+  P.killY = null;
+  if (k?.m && k.p) {
+    const from = k.m.muzzle[0].clone(),
+      d = Math.hypot(k.p.x - P.p.x, k.p.z - P.p.z);
+    if (d > 0.5) P.killY = Math.atan2(-(k.p.x - P.p.x), -(k.p.z - P.p.z));
+    Fx.clearBeams();
+    if (d > 2.2) Fx.beam(from, V(P.p.x, P.p.y + 1.15, P.p.z), '#ff4a08', 0.035, { l: 2.6, al: 1, px: 3, tb: 0.85 });
+    toast('À terre', [by.name, WEAPONS[k.wi]?.name, Math.max(1, Math.round(d)) + ' m', part === 'head' && 'balle en tête'].filter(Boolean).join(' · '));
+  } else toast('À terre', by?.name || '');
   if (run.on) run.on = false;
   if (arena.on) arena.lost++;
 }
@@ -3531,6 +3554,7 @@ function botShot(b, d, precise) {
   Fx.shell(mz.clone().addScaledVector(q, -0.3), rgt(b.yaw), 'fusil');
   b.m.rec = 1;
   Fx.muzzle(mz, q);
+  Fx.star(mz, mz.distanceTo(cam.position), '#ffb060');
   b.burst++;
   b.cd = precise ? 1.1 : b.burst % 4 ? 0.13 : rnd(1.0, 0.55);
 }
@@ -3972,6 +3996,11 @@ export function tick(dt) {
   }
   if (P.st === 'dead') {
     P.t += dt;
+    if (P.killY != null && P.t > 0.12 && P.t < 1.3) {
+      const k = 1 - Math.exp(-6 * dt);
+      yaw += wrap(P.killY - yaw) * k;
+      pitch += (0 - pitch) * k;
+    }
     if (map && !visit) {
       if (NET.mayRespawn(P.t)) netSpawn();
     } else if (P.t > 2.4) respawn();
@@ -4401,8 +4430,10 @@ const pal = (b) => b.net && (!NET.live || b.team === NET.team); // au hub, perso
 const heard = (p, fn) => {
   const dx = p.x - P.p.x,
     dz = p.z - P.p.z,
-    r = rgt(yaw);
-  A.from((dx * r.x + dz * r.z) / Math.max(2, Math.hypot(dx, dz)), fn);
+    l = Math.max(2, Math.hypot(dx, dz)),
+    r = rgt(yaw),
+    f = fwd(yaw);
+  A.from((dx * r.x + dz * r.z) / l, fn, cl(-(dx * f.x + dz * f.z) / l, 0, 1)); // derrière, le son est étouffé
 };
 const watching = () => (NET.live && P.st === 'dead' && (P.out || (NET.M.mode === 'elim' && P.t > 1.8)) ? NET.spectate() : null);
 function netSpawn() {
@@ -4444,32 +4475,8 @@ function world(m) {
   if (!m) resetRun();
 }
 // reflet de lunette : qui te vise au fusil à verrou se trahit
-const glintM = new THREE.SpriteMaterial({ blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false, color: '#dff4ff' }); // prettier-ignore
-{
-  const c = document.createElement('canvas');
-  c.width = c.height = 64;
-  const x = c.getContext('2d'),
-    g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
-  g.addColorStop(0, '#fff');
-  g.addColorStop(0.18, '#fffc');
-  g.addColorStop(0.4, '#fff2');
-  g.addColorStop(1, '#fff0');
-  x.fillStyle = g;
-  x.fillRect(0, 0, 64, 64);
-  // étoile à quatre branches : se repère même sur un ciel clair
-  for (const [w, h] of [
-    [64, 3],
-    [3, 64],
-  ]) {
-    const s = x.createRadialGradient(32, 32, 0, 32, 32, 32);
-    s.addColorStop(0, '#fff');
-    s.addColorStop(0.5, '#fff9');
-    s.addColorStop(1, '#fff0');
-    x.fillStyle = s;
-    x.fillRect(32 - w / 2, 32 - h / 2, w, h);
-  }
-  glintM.map = new THREE.CanvasTexture(c);
-}
+const glintM = new THREE.SpriteMaterial({ map: Fx.starTex(), depthWrite: false, transparent: true, toneMapped: false, fog: false });
+glintM.color.setRGB(1.5, 1.7, 1.9);
 function glint(b) {
   const on = b.alive && b.scoped && !pal(b) && b.s;
   if (!on) {
@@ -4485,7 +4492,7 @@ function glint(b) {
   b.glint.visible = k > 0;
   b.glint.position.copy(m).addScaledVector(d, -0.72);
   b.glint.position.y += 0.06;
-  b.glint.scale.setScalar((0.35 + l * 0.034) * k * (0.85 + Math.sin(now * 23) * 0.15));
+  b.glint.scale.setScalar((0.3 + l * 0.085) * k * (0.85 + Math.sin(now * 23) * 0.15));
 }
 const tagE = new Map();
 function tags() {
@@ -4702,6 +4709,7 @@ const NET = createNet({
     b.m.rec = 1;
     b.boltT = 0;
     Fx.muzzle(mz, n);
+    Fx.star(mz, mz.distanceTo(cam.position), pal(b) ? '#c8fff4' : '#ffb060', W_.scope ? 0.12 : 0.07);
   },
   damaged(d, part, r, dir) {
     if (P.st === 'dead' || P.inv > 0) return;

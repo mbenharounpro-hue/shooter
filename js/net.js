@@ -469,6 +469,7 @@ export function createNet(g) {
     push(ev, 10, ['d', by || '', Math.max(0, PARTS.indexOf(part))]);
     onDeath(me, by || '', part || 'body');
   };
+  if (window.__TEST) N.g = g;
   N.fight = () => N.on && N.M.ph === 'play';
 
   // ---------- réception ----------

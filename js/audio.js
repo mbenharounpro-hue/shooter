@@ -34,14 +34,33 @@ export const volume = (v) => {
 export function slow(on) {
   if (ac) lp.frequency.setTargetAtTime(on ? 900 : 18000, ac.currentTime, 0.08);
 }
-let pan = 0;
+let pan = 0,
+  behind = 0;
 // joue un son à gauche ou à droite selon sa position à l'écran
-export function from(side, fn) {
+export function from(side, fn, back = 0) {
   pan = Math.max(-0.85, Math.min(0.85, side));
+  behind = back;
   fn();
-  pan = 0;
+  pan = behind = 0;
 }
+// suite d'un son : elle garde le côté et le volume du début
+const later = (ms, fn) => {
+  const o = [pan, behind, part];
+  setTimeout(() => {
+    const q = [pan, behind, part];
+    [pan, behind, part] = o;
+    fn();
+    [pan, behind, part] = q;
+  }, ms);
+};
 const plug = (a) => {
+  if (behind > 0.15) {
+    const f = ac.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.value = 9000 * Math.pow(0.17, behind);
+    a.connect(f);
+    a = f;
+  }
   if (!pan || !ac.createStereoPanner) return a.connect(lp);
   const p = ac.createStereoPanner();
   p.pan.value = pan;
@@ -115,8 +134,8 @@ export const S = {
   },
   bolt() {
     noise(0.035, 3000, 2.4, 0.26);
-    setTimeout(() => noise(0.04, 2100, 2.4, 0.3), 150);
-    setTimeout(() => noise(0.04, 2700, 2.4, 0.3), 330);
+    later(150, () => noise(0.04, 2100, 2.4, 0.3));
+    later(330, () => noise(0.04, 2700, 2.4, 0.3));
   },
   // tir adverse : chaque arme a sa signature, et la distance l'assourdit
   enemy(d, id) {
@@ -138,8 +157,8 @@ export const S = {
   boltAt(d) {
     const g = 0.42 / (1 + d * 0.05);
     noise(0.035, 3000, 2.4, g);
-    setTimeout(() => noise(0.045, 2000, 2.4, g * 1.1), 150);
-    setTimeout(() => noise(0.045, 2700, 2.4, g * 1.1), 330);
+    later(150, () => noise(0.045, 2000, 2.4, g * 1.1));
+    later(330, () => noise(0.045, 2700, 2.4, g * 1.1));
   },
   // balle qui frôle
   whiz(d, big) {
@@ -199,13 +218,13 @@ export const S = {
   },
   reload() {
     noise(0.04, 2600, 2, 0.3);
-    setTimeout(() => noise(0.05, 1800, 2, 0.35), 420);
+    later(420, () => noise(0.05, 1800, 2, 0.35));
   },
   dry() {
     noise(0.03, 3500, 3, 0.2);
   },
   glass() {
-    for (let i = 0; i < 7; i++) setTimeout(() => tone(0.18, 2600 + Math.random() * 3200, 2200, 0.07, 'triangle'), i * 28);
+    for (let i = 0; i < 7; i++) later(i * 28, () => tone(0.18, 2600 + Math.random() * 3200, 2200, 0.07, 'triangle'));
     noise(0.35, 5200, 0.6, 0.4, 'highpass');
   },
   gate() {

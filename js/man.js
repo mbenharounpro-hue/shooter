@@ -1747,6 +1747,7 @@ export function poseMan(m, s, dt) {
     const kf = D.clone().addScaledVector(UP, 0.15).applyQuaternion(q);
     kL = kf.clone().addScaledVector(r, -0.2);
     kR = kf.clone().addScaledVector(r, 0.2);
+    m.rbk = fw < -0.5; // roulade arrière
     if (!s.combat) {
       // main libre : posée devant pour guider l'épaule, ramenée au genou, puis elle repousse le sol au relevé
       const back = fw < -0.5,
@@ -2243,6 +2244,13 @@ export function poseMan(m, s, dt) {
       look = look.clone().addScaledVector(UP, -0.7 * m.sc);
     }
     const w = I ? (s.combat && !s.blind ? 0 : 1) * (1 - sm((I.d - 0.42) / 0.3)) * (1 - sm((sp - 3.2) / 2.6)) : 0;
+    // la main, elle, accompagne aussi la course : elle glisse le long du mur tant qu'on le longe
+    const along = I ? I.n.x * Ri.x + I.n.z * Ri.z : 0,
+      wh0 = I && !s.combat ? (1 - sm((I.d - 0.6) / 0.14)) * (1 - sm((sp - 6.4) / 1)) * (sp > 2.6 ? sm((along - 0.62) / 0.2) : 1) : 0;
+    // en courant, un contact d'une seconde de temps en temps : la main revient ensuite sur l'arme
+    m.hwt = wh0 > 0.3 && sp > 2.6 ? (m.hwt || 0) + dt : Math.max(0, Math.min(m.hwt || 0, 2.9) - dt * 2);
+    const wh = sp > 2.6 && m.hwt % 2.9 > 1.15 ? 0 : wh0;
+    m.hw = mix(m.hw || 0, wh, 1 - Math.exp(-(wh > (m.hw || 0) ? 7 : 9) * dt));
     if (I) m.nr = I;
     m.nw = mix(m.nw || 0, w, 1 - Math.exp(-(w > (m.nw || 0) ? 7 : 11) * dt));
     if (m.nw > 0.01 && m.nr && ok) {
@@ -2614,18 +2622,21 @@ export function poseMan(m, s, dt) {
     if (mode === 'slide' || mode === 'wallrun') lp = null;
   }
   // main libre sur la paroi : à plat contre un mur, sur le haut d'un muret. L'arme reste dans l'autre main.
-  if (m.nw > 0.05 && m.nr && !lg && !busy && !cv && !(s.reload > 0) && mode === 'ground') {
+  const hw = Math.max(m.nw, mode === 'ground' ? m.hw || 0 : 0);
+  if (hw > 0.05 && m.nr && !lg && !busy && !cv && !(s.reload > 0) && mode === 'ground') {
     const q = m.nr,
       N = V(q.n.x, 0, q.n.z),
       side = N.dot(Ri), // positif : la paroi est à gauche
-      k = sm((m.nw - 0.35) / 0.4) * sm((side + 0.45) / 0.35);
+      k = sm((hw - 0.3) / 0.45) * sm((side + 0.45) / 0.35),
+      run = cl((sp - 2.6) / 3, 0, 1); // en courant : bras plus tendu, paume qui traîne et rebondit au rythme des pas
     if (k > 0.01) {
       const tg = V(-N.z, 0, N.x);
       if (tg.dot(F) < 0) tg.negate();
       const y = q.low ? Math.min(q.top - 0.05, 1.02) : (pel.y < 0.75 ? 0.95 : 1.3),
-        h = V(0, y + Math.sin(m.t * 1.7) * 0.004, 0)
-          .addScaledVector(N, -(q.d - (q.low && q.top < 1.02 ? -0.03 : 0.035)))
-          .addScaledVector(tg, 0.2 - Math.cos(m.ph * 2 * Math.PI) * 0.09 * m.amp);
+        cy = Math.cos(m.ph * 2 * Math.PI),
+        h = V(0, y + Math.sin(m.t * 1.7) * 0.004 + (0.04 + 0.05 * cy) * run, 0)
+          .addScaledVector(N, -(q.d - (q.low && q.top < 1.02 ? -0.03 : 0.035)) + Math.max(0, cy) * 0.05 * run)
+          .addScaledVector(tg, 0.2 + 0.12 * run - cy * (0.09 + 0.07 * run) * m.amp);
       const from = lp ? lp.clone() : m.lf || h;
       lf = from.clone().lerp(h, k);
       if (k > 0.5) {
@@ -2949,6 +2960,12 @@ export function poseMan(m, s, dt) {
       uu = V().crossVectors(x, D);
     qUF(uu, D, g.quaternion);
     qLim(m, 'g' + S, qCh, g.quaternion, 30 * dt);
+    if (mode === 'roll' && m.rbk) {
+      // roulade arrière : le buste bascule, l'arme ne se dresse pas avec lui
+      const d = V(0, 0, -1).applyQuaternion(g.quaternion),
+        e = Math.asin(cl(d.y, -1, 1)) - 0.24;
+      if (e > 0) g.quaternion.premultiply(_q1.setFromAxisAngle(V().crossVectors(d, UP).normalize(), -e));
+    }
     g.position.copy(G);
     const wr = V(0, -0.045, 0.075).applyQuaternion(g.quaternion).add(G),
       pole = dn
@@ -3000,6 +3017,15 @@ export function poseMan(m, s, dt) {
         back = m.short ? 0.33 : -0.1;
       u.mag.position.set(0, u.mag0[0] - d * 0.94, u.mag0[1] + d * back);
       u.mag.visible = r < 0.3 || r > 0.42;
+    }
+  }
+  if (mode === 'roll') {
+    // l'arme en main se redresse autour du poignet si un bout allait passer sous le sol
+    const g = m.gun[0],
+      at = GRIP.clone().applyQuaternion(g.quaternion).add(g.position);
+    for (let i = 0; i < 3; i++) {
+      floorGun(g, p.y);
+      g.position.copy(at).sub(_lv.copy(GRIP).applyQuaternion(g.quaternion));
     }
   }
   if (m.kit) carry(m, s, dt, { p, W, B, sR, sL, cR, cB, dn, F, swing, dR });
