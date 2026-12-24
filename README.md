@@ -36,6 +36,8 @@ Dans **Settings → Pages**, choisis **Deploy from a branch**, branche `main`, d
 | `js/guns.js` | modèles et finitions des armes |
 | `js/stash.js` | pièces, caisses et inventaire |
 | `js/body.js` | forme du personnage et zones touchées, dans une seule table |
+| `js/audio.js` | moteur sonore : son 3D, distance, murs, écho |
+| `js/sons.js`, `son/` | banque de sons enregistrés et ses sources, toutes en CC0 |
 | `js/prefs.js` | options du joueur : touches, viseur, tenue |
 | `js/world.js` | décor et lumière |
 | `js/physics.js` | corps désarticulés et caisses (Jolt) |

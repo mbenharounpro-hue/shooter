@@ -1,9 +1,57 @@
-// Tous les sons sont synthétisés : aucun fichier à charger, à remplacer plus tard par de vrais enregistrements.
+/* Son du jeu. De vrais enregistrements, rangés dans une seule banque, joués avec :
+   - une place dans l'espace autour du joueur (rendu au casque, ou simple gauche / droite) ;
+   - la distance : le claquement s'efface, il reste le grondement lointain ;
+   - les murs : ce qui est caché derrière est étouffé ;
+   - le lieu : écho court et dense à l'intérieur, claque qui revient des façades dehors. */
+import { IX, V } from './sons.js';
+import * as SY from './synth.js';
 let ac,
   out,
   lp,
-  nb,
-  vol = 0.6;
+  bank = null,
+  raw = null,
+  rIn,
+  rOut,
+  gIn,
+  gOut,
+  duck,
+  vol = 0.6,
+  hrtf = true,
+  indoor = 0,
+  rate = 1,
+  slowed = false;
+const live = new Set(),
+  last = {},
+  mixv = (a, b, k) => a + (b - a) * k,
+  clv = (v, a, b) => Math.max(a, Math.min(b, v));
+// la banque arrive pendant que le menu s'affiche
+const got =
+  typeof fetch === 'function'
+    ? fetch(new URL('../son/banque.flac?v=' + V, import.meta.url))
+        .then((r) => (r.ok ? r.arrayBuffer() : null))
+        .then((b) => (raw = b))
+        .catch(() => null)
+    : Promise.resolve(null);
+export const ready = got;
+// écho fabriqué : dehors, quelques claques espacées puis une queue légère ; dedans, dense, clair et court
+function echo(d, dec, slaps, hi) {
+  const n = Math.floor(d * ac.sampleRate),
+    b = ac.createBuffer(2, n, ac.sampleRate);
+  for (let c = 0; c < 2; c++) {
+    const x = b.getChannelData(c);
+    let y = 0;
+    for (let i = 0; i < n; i++) {
+      const t = i / ac.sampleRate;
+      y += (Math.random() * 2 - 1 - y) * hi;
+      x[i] = y * Math.exp(-t / dec) * Math.min(1, t / 0.012) * (slaps ? 0.35 : 1);
+    }
+    for (const [t, g] of slaps || []) {
+      const i0 = Math.floor((t + c * 0.0037) * ac.sampleRate);
+      for (let i = 0; i < 700 && i0 + i < n; i++) x[i0 + i] += (Math.random() * 2 - 1) * g * Math.exp(-i / 160);
+    }
+  }
+  return b;
+}
 export function start() {
   if (ac) {
     ac.resume();
@@ -16,247 +64,263 @@ export function start() {
   }
   lp = ac.createBiquadFilter();
   lp.type = 'lowpass';
-  lp.frequency.value = 18000;
-  const c = ac.createDynamicsCompressor();
+  lp.frequency.value = 20000;
+  lp.Q.value = 0.4;
+  duck = ac.createGain();
+  duck.connect(lp);
+  // un seul garde-fou contre la saturation : au-delà, un compresseur effacerait la différence entre un tir proche et un tir lointain
+  const lim = ac.createDynamicsCompressor();
+  Object.entries({ threshold: -4, knee: 2, ratio: 18, attack: 0.001, release: 0.08 }).forEach(([k, v]) => (lim[k].value = v));
   out = ac.createGain();
-  out.gain.value = vol;
-  lp.connect(c);
-  c.connect(out);
+  out.gain.value = vol * 0.85;
+  lp.connect(lim);
+  lim.connect(out);
   out.connect(ac.destination);
-  nb = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
-  const d = nb.getChannelData(0);
-  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  rIn = ac.createConvolver();
+  rOut = ac.createConvolver();
+  rIn.buffer = echo(0.6, 0.13, null, 0.7);
+  rOut.buffer = echo(1.3, 0.3, [[0.052, 0.9], [0.094, 0.6], [0.151, 0.45], [0.236, 0.28]], 0.4); // prettier-ignore
+  gIn = ac.createGain();
+  gOut = ac.createGain();
+  gIn.connect(rIn);
+  gOut.connect(rOut);
+  rIn.connect(lp);
+  rOut.connect(lp);
+  room(indoor);
+  SY.bind(ac, lp);
+  got.then(async () => {
+    if (!raw) return;
+    try {
+      bank = await ac.decodeAudioData(raw.slice(0));
+    } catch {
+      bank = null; // navigateur qui ne lit pas ce format : sons de secours
+    }
+  });
 }
 export const volume = (v) => {
   vol = v;
-  if (out) out.gain.value = v;
+  if (out) out.gain.value = v * 0.85;
 };
+export const headphones = (on) => (hrtf = !!on);
+// 0 : dehors, 1 : pièce fermée
+export function room(k) {
+  indoor = k;
+  if (!gIn) return;
+  gIn.gain.setTargetAtTime(k * 0.9, ac.currentTime, 0.15);
+  gOut.gain.setTargetAtTime((1 - k) * 0.75 + 0.1, ac.currentTime, 0.15);
+}
+let beat = 0;
 export function slow(on) {
-  if (ac) lp.frequency.setTargetAtTime(on ? 900 : 18000, ac.currentTime, 0.08);
+  slowed = on;
+  if (!ac) return;
+  lp.frequency.setTargetAtTime(on ? 2100 : 20000, ac.currentTime, on ? 0.1 : 0.05);
+  clearInterval(beat);
+  if (on) beat = setInterval(() => ((part = parts.vMov), play('coeur', { g: 0.9, r: 1 / rate, dry: 1 }), (part = 1)), 820);
 }
-let pan = 0,
-  behind = 0;
-// joue un son à gauche ou à droite selon sa position à l'écran
-export function from(side, fn, back = 0) {
-  pan = Math.max(-0.85, Math.min(0.85, side));
-  behind = back;
-  fn();
-  pan = behind = 0;
-}
-// suite d'un son : elle garde le côté et le volume du début
-const later = (ms, fn) => {
-  const o = [pan, behind, part];
-  setTimeout(() => {
-    const q = [pan, behind, part];
-    [pan, behind, part] = o;
-    fn();
-    [pan, behind, part] = q;
-  }, ms);
-};
-const plug = (a) => {
-  if (behind > 0.15) {
-    const f = ac.createBiquadFilter();
-    f.type = 'lowpass';
-    f.frequency.value = 9000 * Math.pow(0.17, behind);
-    a.connect(f);
-    a = f;
-  }
-  if (!pan || !ac.createStereoPanner) return a.connect(lp);
-  const p = ac.createStereoPanner();
-  p.pan.value = pan;
-  a.connect(p);
-  p.connect(lp);
+export const setRate = (r) => {
+  rate = r;
+  if (ac) for (const v of live) if (!v.fix) v.s.playbackRate.setTargetAtTime(v.r * r, ac.currentTime, 0.04);
 };
 // volume propre à chaque famille de sons
 export const parts = { vArm: 1, vMov: 1, vImp: 1, vUi: 1 };
-let part = 1;
-let rate = 1;
-export const setRate = (r) => (rate = r);
-function noise(t, f, q, g, type = 'bandpass', f2) {
-  if (!ac || !(g *= part)) return;
-  const n = ac.currentTime,
-    s = ac.createBufferSource(),
-    b = ac.createBiquadFilter(),
-    a = ac.createGain();
-  s.buffer = nb;
-  s.playbackRate.value = rate;
-  b.type = type;
-  b.frequency.value = f * rate;
-  if (f2) b.frequency.exponentialRampToValueAtTime(f2 * rate, n + t);
-  b.Q.value = q;
-  a.gain.setValueAtTime(g, n);
-  a.gain.exponentialRampToValueAtTime(0.0008, n + t / Math.sqrt(rate));
-  s.connect(b);
-  b.connect(a);
-  plug(a);
-  s.start(n, Math.random() * 0.6, t / Math.sqrt(rate) + 0.05);
+let part = 1,
+  fix = false,
+  src = null;
+// joue des sons depuis un endroit : x droite, y haut, z derrière (vecteur unité), d mètres, occ 1 si un mur est entre les deux
+export function from(o, fn) {
+  src = o;
+  fn();
+  src = null;
 }
-function tone(t, f, f2, g, type = 'sine') {
-  if (!ac || !(g *= part)) return;
-  const n = ac.currentTime,
-    o = ac.createOscillator(),
-    a = ac.createGain();
-  o.type = type;
-  o.frequency.setValueAtTime(f * rate, n);
-  o.frequency.exponentialRampToValueAtTime(Math.max(20, f2 * rate), n + t);
-  a.gain.setValueAtTime(g, n);
-  a.gain.exponentialRampToValueAtTime(0.0008, n + t);
-  o.connect(a);
-  plug(a);
-  o.start(n);
-  o.stop(n + t + 0.02);
-}
-export const S = {
-  pistolet() {
-    noise(0.17, 2100, 0.7, 0.62, 'bandpass', 560);
-    tone(0.11, 190, 52, 0.62);
-    noise(0.03, 5200, 2, 0.1, 'bandpass', 3800);
-  },
-  fusil() {
-    noise(0.13, 1900, 0.6, 0.5, 'bandpass', 500);
-    tone(0.11, 160, 48, 0.6);
-  },
-  pompe() {
-    noise(0.38, 1200, 0.5, 0.9, 'lowpass', 220);
-    tone(0.22, 120, 36, 0.9);
-  },
-  swing() {
-    noise(0.13, 900, 0.9, 0.32, 'bandpass', 2400);
-  },
-  butt() {
-    noise(0.08, 700, 1.2, 0.85, 'lowpass', 180);
-    tone(0.14, 130, 45, 0.7);
-  },
-  sniper() {
-    noise(0.5, 1500, 0.5, 0.95, 'lowpass', 260);
-    noise(0.07, 4200, 0.8, 0.5);
-    tone(0.26, 150, 34, 0.9);
-  },
-  bolt() {
-    noise(0.035, 3000, 2.4, 0.26);
-    later(150, () => noise(0.04, 2100, 2.4, 0.3));
-    later(330, () => noise(0.04, 2700, 2.4, 0.3));
-  },
-  // tir adverse : chaque arme a sa signature, et la distance l'assourdit
-  enemy(d, id) {
-    const g = 0.42 / (1 + d * 0.09),
-      m = 1 / (1 + d * 0.018); // de loin, il ne reste que les graves
-    if (id === 'pompe') {
-      noise(0.36, 1100 * m, 0.5, g * 1.5, 'lowpass', 200);
-      tone(0.2, 115, 38, g * 1.4);
-    } else if (id === 'sniper') {
-      noise(0.05, 4600 * m, 0.8, g * 1.3); // claquement
-      noise(0.75, 1300 * m, 0.4, g * 1.5, 'lowpass', 180); // longue traîne
-      tone(0.24, 140, 36, g * 1.3);
-    } else if (id === 'pistolet') {
-      noise(0.13, 2300 * m, 0.8, g, 'bandpass', 700);
-      tone(0.07, 210, 70, g * 0.7);
-    } else noise(0.14, 1500 * m, 0.65, g, 'bandpass', 420), tone(0.09, 150, 52, g * 0.7);
-  },
-  // le verrou qu'on réarme : la fenêtre pour sortir
-  boltAt(d) {
-    const g = 0.42 / (1 + d * 0.05);
-    noise(0.035, 3000, 2.4, g);
-    later(150, () => noise(0.045, 2000, 2.4, g * 1.1));
-    later(330, () => noise(0.045, 2700, 2.4, g * 1.1));
-  },
-  // balle qui frôle
-  whiz(d, big) {
-    const g = (big ? 0.55 : 0.34) * (1 - d / 2);
-    noise(big ? 0.2 : 0.11, big ? 5200 : 4300, 1.6, g, 'bandpass', big ? 700 : 1100);
-  },
-  tink(g, big) {
-    tone(0.07, (big ? 2300 : 3900) + Math.random() * 500, big ? 1700 : 3100, g, 'triangle');
-  },
-  hit() {
-    tone(0.05, 1500, 900, 0.14, 'triangle');
-  },
-  head() {
-    tone(0.22, 2500, 1250, 0.3, 'triangle');
-    noise(0.09, 3600, 1.2, 0.35);
-    tone(0.12, 190, 70, 0.5);
-  },
-  kill() {
-    tone(0.16, 700, 1300, 0.16, 'triangle');
-  },
-  steel() {
-    tone(0.5, 1850 + Math.random() * 300, 1700, 0.16, 'triangle');
-    tone(0.35, 2900, 2800, 0.07);
-  },
-  wall(d) {
-    noise(0.06, 3200, 1, 0.18 / (1 + d * 0.12));
-  },
-  hurt() {
-    tone(0.16, 130, 55, 0.6);
-    noise(0.1, 500, 0.8, 0.25);
-  },
-  step(g) {
-    noise(0.05, 260, 0.9, g, 'lowpass');
-  },
-  land() {
-    noise(0.14, 320, 0.6, 0.5, 'lowpass');
-    tone(0.1, 90, 45, 0.4);
-  },
-  woosh() {
-    noise(0.32, 600, 0.9, 0.3, 'bandpass', 1700);
-  },
-  slide() {
-    noise(0.45, 900, 0.5, 0.22, 'bandpass', 300);
-  },
-  cloth() {
-    noise(0.12, 1400, 0.6, 0.1);
-  },
-  lock() {
-    tone(0.5, 900, 1900, 0.13, 'sawtooth');
-  },
-  bt() {
-    tone(0.7, 420, 60, 0.35);
-    noise(0.6, 1500, 0.5, 0.18, 'bandpass', 120);
-  },
-  btOff() {
-    tone(0.35, 80, 360, 0.22);
-  },
-  reload() {
-    noise(0.04, 2600, 2, 0.3);
-    later(420, () => noise(0.05, 1800, 2, 0.35));
-  },
-  dry() {
-    noise(0.03, 3500, 3, 0.2);
-  },
-  glass() {
-    for (let i = 0; i < 7; i++) later(i * 28, () => tone(0.18, 2600 + Math.random() * 3200, 2200, 0.07, 'triangle'));
-    noise(0.35, 5200, 0.6, 0.4, 'highpass');
-  },
-  gate() {
-    tone(0.12, 740, 740, 0.16, 'triangle');
-    setTimeout(() => tone(0.18, 1110, 1110, 0.16, 'triangle'), 90);
-  },
-  win() {
-    [660, 880, 1100, 1320].forEach((f, i) => setTimeout(() => tone(0.25, f, f, 0.16, 'triangle'), i * 95));
-  },
-  fail() {
-    tone(0.3, 300, 130, 0.2, 'triangle');
-  },
-  tick() {
-    noise(0.018, 3400, 2.5, 0.16);
-  },
-  pop() {
-    tone(0.08, 500, 900, 0.1, 'triangle');
-  },
-};
-
-const FAM = {
-  vArm: ['pistolet', 'fusil', 'pompe', 'sniper', 'bolt', 'enemy', 'boltAt', 'reload', 'dry'],
-  vMov: ['step', 'land', 'woosh', 'slide', 'cloth', 'swing'],
-  vImp: ['butt', 'hit', 'head', 'kill', 'steel', 'wall', 'hurt', 'glass', 'pop', 'whiz', 'tink'],
-  vUi: ['lock', 'bt', 'btOff', 'gate', 'win', 'fail', 'tick'],
-};
-for (const k in FAM)
-  for (const n of FAM[k]) {
-    const f = S[n];
-    S[n] = (...a) => {
-      part = parts[k];
-      f.apply(S, a);
-      part = 1;
-    };
+/* g : force, r : vitesse, at : retard en s, lp : coupe les aigus, send : part envoyée dans l'écho, i : variante */
+function play(name, { g = 1, r = 1, at = 0, f = 20000, send = 0.12, i, dry = 0, tag } = {}) {
+  const L = IX[name];
+  if (!ac || !bank || !L || !(g *= part) || g < 0.004) return null;
+  if (live.size > 44) {
+    let w = null;
+    for (const v of live) if (!w || v.g < w.g) w = v;
+    if (w.g > g) return null;
+    w.s.stop();
   }
+  if (i == null && L.length > 1) {
+    do i = Math.floor(Math.random() * L.length);
+    while (i === last[name]);
+    last[name] = i;
+  }
+  const [t0, d] = L[i || 0],
+    now = ac.currentTime + at,
+    s = ac.createBufferSource(),
+    a = ac.createGain(),
+    v = { s, a, g, r, fix, tag, end: now + d / (r * (fix ? 1 : rate)) };
+  s.buffer = bank;
+  s.playbackRate.value = r * (fix ? 1 : rate);
+  a.gain.value = g;
+  s.connect(a);
+  let n = a;
+  if (src?.occ) {
+    f = Math.min(f, 850);
+    a.gain.value *= 0.5;
+    send += 0.08;
+  }
+  if (f < 19000) {
+    const q = ac.createBiquadFilter();
+    q.type = 'lowpass';
+    q.frequency.value = f;
+    q.Q.value = 0.3;
+    n.connect(q);
+    n = q;
+  }
+  if (src) {
+    if (hrtf && ac.createPanner) {
+      const p = ac.createPanner();
+      p.panningModel = 'HRTF';
+      p.rolloffFactor = 0;
+      if (p.positionX) {
+        p.positionX.value = src.x;
+        p.positionY.value = src.y;
+        p.positionZ.value = src.z;
+      } else p.setPosition(src.x, src.y, src.z);
+      n.connect(p);
+      n = p;
+      if (ac.createStereoPanner && Math.abs(src.x) > 0.05) {
+        // un peu plus de gauche / droite que nature : en plein combat, il faut le lire tout de suite
+        const e = ac.createStereoPanner();
+        e.pan.value = src.x * 0.45;
+        n.connect(e);
+        n = e;
+      }
+    } else if (ac.createStereoPanner) {
+      const p = ac.createStereoPanner();
+      p.pan.value = clv(src.x, -0.85, 0.85);
+      n.connect(p);
+      n = p;
+    }
+  }
+  n.connect(fix || tag === 'tir' || name === 'coeur' ? lp : duck);
+  if (!dry && send > 0.01) {
+    const e = ac.createGain();
+    e.gain.value = send * (slowed ? 1.6 : 1);
+    n.connect(e);
+    e.connect(gIn);
+    e.connect(gOut);
+  }
+  live.add(v);
+  s.onended = () => {
+    live.delete(v);
+    a.disconnect();
+    n.disconnect();
+  };
+  s.start(now, t0, d);
+  return v;
+}
+const vary = (k) => 1 + (Math.random() * 2 - 1) * k;
+// son qu'on interrompt : rechargement coupé par un changement d'arme
+const cut = (tag, k = 0.03) => {
+  for (const v of live)
+    if (v.tag === tag) {
+      v.a.gain.setTargetAtTime(0, ac.currentTime, k);
+      v.s.stop(ac.currentTime + k * 5);
+    }
+};
+// mon tir : le reste du monde s'efface un instant, et la queue du tir d'avant laisse la place
+function shot(name, g, send) {
+  for (const v of live) if (v.tag === 'tir') v.a.gain.setTargetAtTime(v.g * 0.35, ac.currentTime, 0.02);
+  if (duck) {
+    const t = ac.currentTime;
+    duck.gain.cancelScheduledValues(t);
+    duck.gain.setValueAtTime(0.6, t);
+    duck.gain.setTargetAtTime(1, t + 0.05, 0.12);
+  }
+  return play(name, { g, r: vary(0.025), send, tag: 'tir' });
+}
+// étapes du rechargement, en part de sa durée : elles tombent sur les gestes de l'animation
+const REL = {
+  pistolet: [['pist_out', 0.05], ['pist_in', 0.58], ['pist_culasse', 0.79]],
+  fusil: [['fus_out', 0.05], ['fus_in', 0.42], ['fus_culasse', 0.79]],
+  pompe: [['cartouche', 0.1], ['cartouche', 0.33], ['cartouche', 0.55], ['pompe_arme', 0.77]],
+  sniper: [['verrou', 0.3]],
+}; // prettier-ignore
+const VIDE = { pistolet: 'pist_vide', fusil: 'fus_vide', pompe: 'pompe_vide', sniper: 'snip_vide' };
+const far = (d) => 1 / (1 + d * 0.11);
+const S0 = {
+  pistolet: () => shot('pistolet', 0.78, 0.2),
+  fusil: () => shot('fusil', 0.74, 0.16),
+  pompe() {
+    shot('pompe', 0.95, 0.26);
+    play('pompe_arme', { g: 0.75, at: 0.17 / rate, r: vary(0.03) });
+  },
+  sniper: () => shot('sniper', 1, 0.34),
+  bolt: () => play('verrou', { g: 0.8, r: 1.12 }),
+  /* Tir adverse : de près le claquement, de loin l'autre prise de son, faite à distance. Chaque arme garde sa signature. */
+  enemy(d, id) {
+    const k = clv((d - 5) / 26, 0, 1),
+      g = far(d),
+      f = 19000 * Math.exp(-d / 34);
+    if (k < 0.97) play(id, { g: g * 0.95 * (1 - k) ** 0.7, r: vary(0.03), f, send: 0.2 });
+    if (k > 0.05) play(id + '_loin', { g: g * 1.5 * k ** 0.6, r: vary(0.03), f: f + 1500, send: 0.32 });
+    if (id === 'pompe' && d < 16) play('pompe_arme', { g: 0.5 * far(d * 2), at: 0.17 / rate });
+  },
+  boltAt: (d) => play('verrou', { g: 1.05 * far(d * 0.8), r: 1.12, f: 16000 * Math.exp(-d / 60) }),
+  reload(id = 'fusil', T = 1.4) {
+    cut('rel');
+    for (const [n, u] of REL[id] || REL.fusil) play(n, { g: 0.72, at: u * T, r: vary(0.02), tag: 'rel' });
+  },
+  reloadAt(id, T, d) {
+    for (const [n, u] of REL[id] || REL.fusil) play(n, { g: 0.8 * far(d * 2.2), at: u * T, r: vary(0.02) });
+  },
+  draw() {
+    cut('rel');
+    play('degaine', { g: 0.8, r: vary(0.05) });
+  },
+  dry: (id) => play(VIDE[id] || 'fus_vide', { g: 0.9 }),
+  swing: () => play('coup_vent', { g: 1, r: vary(0.06) }),
+  butt: () => play('crosse', { g: 0.9, r: vary(0.05) }),
+  // d en mètres entre la balle et la tête
+  whiz: (d, big) => play('frole', { g: (big ? 1.1 : 0.8) * (1 - d / 2.4), r: big ? 0.8 : vary(0.1), send: 0.08 }),
+  tink: (g, big) => play('douille', { g: g * 9, r: (big ? 0.62 : 1) * vary(0.12), send: 0.06 }),
+  hit() {
+    play('corps', { g: 0.55, r: vary(0.06), send: 0.04 });
+    play('marque', { g: 0.75, r: vary(0.02), dry: 1 });
+  },
+  head: () => play('tete', { g: 0.85, r: vary(0.02), send: 0.08 }),
+  kill: () => play('elim', { g: 0.75, dry: 1 }),
+  steel: () => play('cible', { g: 0.8, r: vary(0.05) }),
+  wall: (d) => play('mur', { g: 0.95 * far(d * 1.5), r: vary(0.1), f: 18000 * Math.exp(-d / 40), send: 0.16 }),
+  hurt: () => play('touche', { g: 0.95, r: vary(0.05), send: 0.03 }),
+  // les pas des autres comptent plus que les miens
+  step: (g) => play('pas', { g: g * (src ? 5.2 : 3.2), r: vary(0.07), send: src ? 0.2 : 0.09 }),
+  land: () => play('chute', { g: 0.62, r: vary(0.06) }),
+  woosh: () => play('souffle', { g: 0.9, r: vary(0.08), send: 0.03 }),
+  slide() {
+    play('glisse', { g: 0.95, r: vary(0.05), send: 0.05 });
+    play('tissu', { g: 0.8, r: vary(0.08) });
+  },
+  cloth: () => play('tissu', { g: 0.75, r: vary(0.1), send: 0.03 }),
+  lock: () => play('laser', { g: 0.9 }),
+  bt: () => play('ralenti', { g: 0.85, dry: 1 }),
+  btOff: () => play('reprise', { g: 0.8, dry: 1 }),
+  glass: (d = 0) => play('verre', { g: 0.85 * far(d), r: vary(0.05), f: 20000 * Math.exp(-d / 50), send: 0.2 }),
+  gate: () => play('porte', { g: 0.8, dry: 1 }),
+  win: () => play('gagne', { g: 0.8, dry: 1 }),
+  fail: () => play('perdu', { g: 0.8, dry: 1 }),
+  tick: () => play('tic', { g: 0.9, dry: 1 }),
+  pop: () => play('clic_ui', { g: 0.9, dry: 1 }),
+};
+const FAM = {
+  vArm: ['pistolet', 'fusil', 'pompe', 'sniper', 'bolt', 'enemy', 'boltAt', 'reload', 'reloadAt', 'draw', 'dry'],
+  vMov: ['step', 'land', 'woosh', 'slide', 'cloth', 'swing'],
+  vImp: ['butt', 'hit', 'head', 'kill', 'steel', 'wall', 'hurt', 'glass', 'whiz', 'tink'],
+  vUi: ['lock', 'bt', 'btOff', 'gate', 'win', 'fail', 'tick', 'pop'],
+};
+export const S = {};
+for (const k in FAM)
+  for (const n of FAM[k])
+    S[n] = (...a) => {
+      if (!ac || !parts[k]) return;
+      if (!bank) return SY.S[n]?.(...a);
+      part = parts[k];
+      fix = k === 'vUi'; // le ralenti ne ralentit pas l'interface
+      S0[n](...a);
+      part = 1;
+      fix = false;
+    };

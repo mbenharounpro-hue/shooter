@@ -268,6 +268,7 @@ function applyOpt(k) {
   if (k === 'hud') hudScale();
   if (k === 'calme') document.body.classList.toggle('calme', X.calme);
   if (k === 'fps') $('#fps').hidden = !X.fps;
+  if (k === 'casque') A.headphones(X.casque);
   if (k in A.parts) A.parts[k] = X[k];
 }
 /* Vignettes d'armes : rendues à la demande sur le bord de l'écran de jeu, juste avant l'image suivante, puis gardées. */
@@ -2258,6 +2259,10 @@ const stName = () => (P.st === 'move' && !P.g && P.coy < 0.02 ? 'air' : P.st);
 // ---------- armes et balles ----------
 const shots = [];
 const wpn = () => WEAPONS[P.w];
+let roomT = 0,
+  wallN = 0;
+// une décharge de pompe dans un mur : trois impacts suffisent à l'oreille
+const wallSnd = (e, d) => wallN++ < 3 && heard(e, () => S.wall(d));
 function swap(i) {
   if (i === P.w) return;
   if (P.st === 'hang' && !WEAPONS[i].short) return feed('Suspendu : pistolet seulement');
@@ -2271,14 +2276,14 @@ function swap(i) {
   P.cd = T + (P.wait[i] || 0);
   P.chT = P.wait[i] ? P.cd : 0;
   setGun(pm, WEAPONS[i], undefined, T);
-  S.reload();
+  S.draw();
 }
 function reload() {
   const w = wpn();
   if (w.single || P.rel > 0 || P.ammo[P.w] >= w.mag) return;
   if (P.st === 'hang') return feed('Suspendu : impossible de recharger');
   P.rel = 1;
-  S.reload();
+  S.reload(w.id, w.reload);
 }
 function aimPoint() {
   const d = V(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)),
@@ -2394,7 +2399,7 @@ function fire() {
     return;
   }
   if (P.ammo[P.w] <= 0) {
-    S.dry();
+    S.dry(wpn().id);
     reload();
     P.cd = 0.25;
     return;
@@ -2541,7 +2546,7 @@ function bullets(dt, mine) {
     else if (h.prop) {
       Ph.push(h.prop, s.d, e, s.dmg * 0.32);
       Fx.burst(e, 5, '#d9a05c', 2);
-      S.wall(dist);
+      wallSnd(e, dist);
     } else if (h.box) {
       const n = boxNormal(e, h.box);
       if (s.from !== P && P.near && Math.hypot(e.x - P.p.x, e.y - P.p.y - 1, e.z - P.p.z) < 1.8) P.scare = Math.min(1, (P.scare || 0) + 0.5);
@@ -2550,7 +2555,7 @@ function bullets(dt, mine) {
       Fx.decal(e, n, s.wid === 'sniper' ? 1.9 : s.wid === 'pompe' ? 0.7 : 1);
       Fx.burst(e, 4, '#e0d6c2', 1.7, { nx: n[0], ny: n[1], nz: n[2] });
       if (Math.random() < 0.5) Fx.burst(e, 2, '#ffcf85', 3.5, { nx: n[0], ny: n[1], nz: n[2], s: 0.016 });
-      S.wall(dist);
+      wallSnd(e, dist);
     }
   }
 }
@@ -2662,7 +2667,7 @@ function hitTarget(q, pts, e, s) {
   q.swv += pts === 10 ? 9 : 6;
   q.flash = 0.12;
   stats.hit++;
-  S.steel();
+  heard(e, () => S.steel());
   mark(pts === 10 ? 'head' : 'hit');
   Fx.burst(e, 8, '#ffd08a', 3, { nx: -1, s: 0.018 });
   P.adr = Math.min(100, P.adr + 2);
@@ -2912,7 +2917,7 @@ function breakGlass(q, way = 1, mine = false) {
   const p = q.m.position,
     d = Math.hypot(p.x - P.p.x, p.z - P.p.z);
   if (mine) S.glass();
-  else if (d < 45) heard(p, () => S.glass());
+  else if (d < 45) heard(p, () => S.glass(d));
   if (d < 4) shake = Math.max(shake, 0.25);
 }
 // un corps qui traverse : le mien, ou celui d'un autre joueur
@@ -3557,7 +3562,7 @@ function botShot(b, d, precise) {
     dmg: 10,
     from: b,
   });
-  heard(b.p, () => S.enemy(d, WEAPONS[b.wi]?.id));
+  heard(b.p, () => S.enemy(d, WEAPONS[b.wi]?.id), 1.3);
   Fx.shell(mz.clone().addScaledVector(q, -0.3), rgt(b.yaw), 'fusil');
   b.m.rec = 1;
   Fx.muzzle(mz, q);
@@ -4002,6 +4007,16 @@ export function tick(dt) {
     lastBt = slow;
   }
   P.fireT = Math.max(0, (P.fireT || 0) - dt);
+  wallN = 0;
+  if ((roomT -= dt) < 0) {
+    // quatre fois par seconde : un toit au-dessus et des murs proches font une pièce
+    roomT = 0.25;
+    const o = { x: P.p.x, y: P.p.y + 1.5, z: P.p.z },
+      top = ray(o, { x: 0, y: 1, z: 0 }, 9).t < 8.9 ? 1 : 0;
+    let n = 0;
+    for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (ray(o, { x, y: 0, z }, 9).t < 8.9) n++; // prettier-ignore
+    A.room(top ? 0.4 + 0.15 * n : n > 3 ? 0.25 : 0);
+  }
   if (P.st === 'dead') {
     P.t += dt;
     if (P.killY != null && P.t > 0.12 && P.t < 1.3) {
@@ -4087,12 +4102,18 @@ export function tick(dt) {
         if (WEAPONS[b.wi]?.bolt && b.alive) {
           if (o < 0.14 && b.boltT >= 0.14 && !pal(b)) {
             const d = Math.hypot(b.p.x - P.p.x, b.p.z - P.p.z);
-            if (d < 60) heard(b.p, () => S.boltAt(d));
+            if (d < 60) heard(b.p, () => S.boltAt(d), 1.3);
           }
           if (o < 0.3 && b.boltT >= 0.3) Fx.shell(b.m.muzzle[0].clone().addScaledVector(fwd(b.yaw), -0.75), rgt(b.yaw), 'sniper');
         }
       }
       if (b.s && WEAPONS[b.wi]?.bolt) b.s.bolt = b.boltT / BOLT;
+      const rl = b.alive && b.s?.reload > 0;
+      if (rl && !b.rl0 && !pal(b)) {
+        const d = Math.hypot(b.p.x - P.p.x, b.p.z - P.p.z); // il recharge : c'est le moment
+        if (d < 16) heard(b.p, () => S.reloadAt(WEAPONS[b.wi].id, WEAPONS[b.wi].reload, d), 1.3);
+      }
+      b.rl0 = rl;
       b.melT += b.pdt / MEL;
       if (b.alive && b.s && panes.length) crashGlass(b, b.h || 1.8, false);
       if (b.s) b.s.mel = b.melT;
@@ -4434,14 +4455,23 @@ setInterval(() => {
 
 // ---------- multijoueur ----------
 const pal = (b) => b.net && (!NET.live || b.team === NET.team); // au hub, personne ne se blesse
-// côté d'où vient un son, vu de la caméra
-const heard = (p, fn) => {
-  const dx = p.x - P.p.x,
-    dz = p.z - P.p.z,
-    l = Math.max(2, Math.hypot(dx, dz)),
-    r = rgt(yaw),
-    f = fwd(yaw);
-  A.from((dx * r.x + dz * r.z) / l, fn, cl(-(dx * f.x + dz * f.z) / l, 0, 1)); // derrière, le son est étouffé
+// d'où vient un son, vu de la caméra, et s'il y a un mur entre les deux
+const _he = V(),
+  _hv = V(),
+  _hw = V(),
+  _up1 = V(0, 1.1, 0),
+  _hq = new THREE.Quaternion();
+const heard = (p, fn, up = 0) => {
+  // l'oreille est sur la tête du joueur, tournée comme la caméra : un ennemi dans son dos s'entend derrière
+  const c = P.st === 'dead' ? cam.position : _he.set(P.p.x, P.p.y + (P.h || 1.8) * 0.88, P.p.z),
+    q = _hv.set(p.x - c.x, (p.y || 0) + up - c.y, p.z - c.z),
+    l = q.length();
+  if (l < 0.6) return A.from({ x: 0, y: 0, z: -1, d: l, occ: 0 }, fn);
+  q.divideScalar(l);
+  // un mur entre la caméra et la source : on tire deux rayons, un vers elle, un un peu plus haut
+  const occ = l > 2 && ray(c, q, l - 0.5).t < l - 0.6 && ray(c, _hw.copy(q).multiplyScalar(l).add(_up1).divideScalar(l).normalize(), l - 0.5).t < l - 0.6;
+  q.applyQuaternion(_hq.copy(cam.quaternion).invert());
+  A.from({ x: q.x, y: q.y, z: q.z, d: l, occ: occ ? 1 : 0 }, fn);
 };
 const watching = () => (NET.live && P.st === 'dead' && (P.out || (NET.M.mode === 'elim' && P.t > 1.8)) ? NET.spectate() : null);
 function netSpawn() {
@@ -4546,7 +4576,7 @@ const NET = createNet({
   scoped: () => scoped,
   swung(b) {
     b.melT = 0.001;
-    heard(b.p, S.swing);
+    heard(b.p, S.swing, 1.2);
   },
   world(m, bt, live) {
     world(m);
@@ -4712,7 +4742,7 @@ const NET = createNet({
         ghost: true, // l'impact sur moi est décidé par le tireur
       });
     }
-    heard(b.p, () => S.enemy(Math.hypot(b.p.x - P.p.x, b.p.z - P.p.z) * (W_.id === 'pompe' ? 0.5 : W_.scope ? 0.35 : 0.8), W_.id));
+    heard(b.p, () => S.enemy(Math.hypot(b.p.x - P.p.x, b.p.z - P.p.z) * (W_.id === 'pompe' ? 0.5 : W_.scope ? 0.35 : 0.8), W_.id), 1.3);
     if (!W_.bolt) Fx.shell(mz.clone().addScaledVector(n, -0.3), rgt(b.yaw), W_.id);
     b.m.rec = 1;
     b.boltT = 0;
@@ -4867,7 +4897,7 @@ async function boot() {
   };
   setVol(store.get('vol', 0.6));
   $('#vol').oninput = (e) => setVol(+e.target.value);
-  for (const k of ['shadow', 'hud', 'fps', 'vArm', 'vMov', 'vImp', 'vUi']) applyOpt(k);
+  for (const k of ['shadow', 'hud', 'fps', 'vArm', 'vMov', 'vImp', 'vUi', 'casque']) applyOpt(k);
   MENU.go('jouer');
   document.querySelectorAll('[data-q]').forEach((b) => {
     b.onclick = () => setQ(+b.dataset.q);

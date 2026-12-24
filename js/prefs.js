@@ -94,6 +94,7 @@ const SLIDE = {
     invY: [false, 'souris'],
     shadow: [true, 'image'],
     bloom: [true, 'image'],
+    casque: [true, 'son'],
     autoQ: [true, 'image'],
     fps: [false, 'image'],
     calme: [false, 'image'],
