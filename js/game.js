@@ -2400,6 +2400,7 @@ function fire() {
     return;
   }
   P.ammo[P.w]--;
+  P.fireT = 0.3; // un tir s'entend : les bots proches savent d'où il vient
   P.cd = (1 / w.rate) * (P.caught ? 1 / P.slowK : 1);
   P.chT = w.chamber && (w.single || P.ammo[P.w] > 0) ? P.cd : 0;
   if (w.bolt) P.boltT = 0;
@@ -3333,6 +3334,8 @@ function bot(b, rdt) {
         hp: 100,
         dived: false,
         lock: 0,
+        see: 0,
+        lk: null,
         expo: 0,
         bt: 0,
         st: 'move',
@@ -3357,8 +3360,11 @@ function bot(b, rdt) {
     d = Math.hypot(dx, dz),
     act = P.st !== 'dead' && (b.zone === 'couvert' ? gal.run : zoneAt(P.p).id === 'arene'),
     vis = act && d < 45 && los(head(b), head(P));
-  if (vis) b.see += dt;
-  else b.see = Math.max(0, b.see - dt * 0.45);
+  /* Il ne sait que ce qu'il a vu ou entendu : caché, on disparaît vraiment. Il garde en joue le dernier endroit connu,
+     et il lui faut de nouveau un temps de réaction quand on ressort. */
+  if (vis) b.see = Math.min(1, b.see + dt);
+  else b.see = Math.max(0, b.see - dt * 1.3);
+  if (vis || !b.lk || (act && P.fireT > 0 && d < 32)) b.lk = { x: P.p.x, y: P.p.y + P.h * 0.62, z: P.p.z };
   let cov = null,
     want = { x: 0, z: 0 },
     aim = false;
@@ -3462,9 +3468,10 @@ function bot(b, rdt) {
   }
   b.slowT = (b.slowT || 0) - dt;
   b.shakeT = (b.shakeT || 0) - dt;
-  const ty = P.p.y + P.h * 0.62,
-    ay = Math.atan2(-dx, -dz),
-    ap = Math.atan2(ty - (b.p.y + b.h * 0.8), d);
+  const kx = b.lk.x - b.p.x,
+    kz = b.lk.z - b.p.z,
+    ay = Math.atan2(-kx, -kz),
+    ap = Math.atan2(b.lk.y - (b.p.y + b.h * 0.8), Math.max(0.5, Math.hypot(kx, kz)));
   if (aim && act) {
     b.yaw += wrap(ay - b.yaw) * (1 - Math.exp(-9 * dt));
     b.pitch += (ap - b.pitch) * (1 - Math.exp(-9 * dt));
@@ -3488,7 +3495,7 @@ function bot(b, rdt) {
   } else if (
     aim &&
     vis &&
-    b.see > mix(0.45, 0.14, C.botSkill) &&
+    b.see > mix(0.5, 0.2, C.botSkill) &&
     b.cd <= 0 &&
     Math.abs(wrap(ay - b.yaw)) < 0.3 &&
     (!b.m.cv || b.m.cv.aw > 0.85)
@@ -3994,6 +4001,7 @@ export function tick(dt) {
     if (!slow) S.btOff();
     lastBt = slow;
   }
+  P.fireT = Math.max(0, (P.fireT || 0) - dt);
   if (P.st === 'dead') {
     P.t += dt;
     if (P.killY != null && P.t > 0.12 && P.t < 1.3) {
