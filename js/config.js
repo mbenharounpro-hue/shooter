@@ -181,7 +181,8 @@ export const WEAPONS = [
     role: 'Contact, 0 à 7 m',
     mag: 7,
     rate: 1.45,
-    dmg: 14.5, // au torse, 7 plombs sur 9 suffisent de près
+    dmg: 14.5, // au torse, 7 plombs sur 9 suffisent
+    close: 1.28, // de tout près, 6 plombs suffisent, même au bas du torse
     near: 7,
     far: 18,
     min: 0.35,
@@ -234,7 +235,9 @@ export const kitOk = (k) => {
     b = LONGS.includes(k?.[2]) && k[2] !== a ? k[2] : LONGS.find((i) => i !== a);
   return [0, a, b];
 };
-export const falloff = (w, d) => (d <= w.near ? 1 : d >= w.far ? w.min : 1 + ((w.min - 1) * (d - w.near)) / (w.far - w.near));
+// close : dégâts en plus à bout portant, pleins jusqu'à 4 m, disparus à la distance `near`
+export const falloff = (w, d) =>
+  d <= w.near ? (w.close ? 1 + (w.close - 1) * Math.max(0, Math.min(1, (w.near - d) / (w.near - 4))) : 1) : d >= w.far ? w.min : 1 + ((w.min - 1) * (d - w.near)) / (w.far - w.near);
 // Dégâts par zone : 3 balles au torse ou au ventre, 4 dans un bras ou une jambe (pistolet et fusil, à portée pleine).
 // slow : ralentit la cible, shake : dérègle sa visée (durées en secondes).
 export const ZONE = {

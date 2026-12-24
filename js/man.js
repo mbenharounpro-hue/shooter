@@ -2727,8 +2727,10 @@ export function poseMan(m, s, dt) {
   m.jSp ||= {};
   m.jCh ||= {};
   m.jHd ||= {};
-  const qSp = soft ? qSpring(m.jSp, tSp, 34, 0.72, dt, 0.25) : tSp,
-    qCh = soft ? qSpring(m.jCh, tCh, aimHard ? 42 : 26, aimHard ? 0.85 : 0.62, dt, 0.3) : tCh;
+  // coup à la tête : la nuque ne tient plus la visée un court instant
+  const kn = (m.kn = Math.max(0, (m.kn || 0) - Math.max(0, dt))) > 0;
+  const qSp = soft ? qSpring(m.jSp, tSp, kn ? 22 : 34, 0.72, dt, 0.25) : tSp,
+    qCh = soft ? qSpring(m.jCh, tCh, kn ? 19 : aimHard ? 42 : 26, kn ? 0.62 : aimHard ? 0.85 : 0.62, dt, kn ? 0.5 : 0.3) : tCh;
   const waist = V(0, 0.1, 0).applyQuaternion(m.qout.hip).add(PW),
     cb = V(0, LEN.spine, 0).applyQuaternion(qSp).add(waist);
   B.spine.position.copy(waist);
@@ -2838,7 +2840,7 @@ export function poseMan(m, s, dt) {
       const k = sm((rlu - 0.04) / 0.2) * (1 - sm((rlu - 0.62) / 0.22));
       if (k > 0) tH.slerp(qCh.clone().multiply(_q1.setFromEuler(new THREE.Euler(-0.95, 0, m.rl?.L ? 0.4 : -0.4))), k);
     }
-    B.head.quaternion.copy(soft ? qSpring(m.jHd, tH, aimHard ? 40 : 20, aimHard ? 0.85 : 0.58, dt, 0.35) : tH);
+    B.head.quaternion.copy(soft ? qSpring(m.jHd, tH, kn ? 17 : aimHard ? 40 : 20, kn ? 0.5 : aimHard ? 0.85 : 0.58, dt, kn ? 0.95 : 0.35) : tH);
     // cou : il prend la moitié de la rotation de la tête, qui se pose au bout
     B.neck.quaternion.copy(qCh).slerp(B.head.quaternion, 0.45);
     B.head.position.copy(nk).add(V(0, 0.07, 0).applyQuaternion(B.neck.quaternion));
@@ -3308,7 +3310,7 @@ export function flinch(m, d, k = 1, part = 'body') {
   const ax = V(d.z, 0, -d.x); // axe qui fait basculer le haut du corps dans le sens de la balle
   if (ax.lengthSq() < 1e-6) return;
   ax.normalize();
-  const kick = (o, w) => o?.v && o.v.addScaledVector(ax, -w * k);
+  const kick = (o, w) => o?.v && o.v.addScaledVector(ax, w * k);
   if (part === 'head') {
     kick(m.jHd, 9);
     kick(m.jCh, 2.5);
@@ -3326,5 +3328,20 @@ export function flinch(m, d, k = 1, part = 'body') {
     kick(m.jCh, 4.5);
     kick(m.jHd, 2.5);
   }
+}
+// plomb dans la tête sans tuer : la tête part en arrière, le buste suit
+export function knock(m, d) {
+  flinch(m, d, 1.3, 'head');
+  m.kn = 0.5;
+  m.hs = 0.035;
+  m.fvx += d.x * 5;
+  m.fvz += d.z * 5;
+  const ax = V(d.z, 0, -d.x);
+  if (ax.lengthSq() < 1e-6) return;
+  ax.normalize();
+  m.jHd?.v?.addScaledVector(ax, 13);
+  m.jCh?.v?.addScaledVector(ax, 8);
+  m.jSp?.v?.addScaledVector(ax, 4);
+  m.armK = { s: Math.random() < 0.5 ? 'R' : 'L', v: 9, x: 0 }; // l'arme décroche
 }
 export { V, qUF, wrap, cl, mix, sm, fwd, rgt, yawOf };

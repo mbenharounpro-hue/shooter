@@ -32,6 +32,7 @@ import {
   hitSpheres,
   raySpheres,
   flinch,
+  knock,
   V,
   wrap,
   cl,
@@ -1099,6 +1100,7 @@ function player(dt, pd) {
   P.hurtT += dt;
   P.slowT = (P.slowT || 0) - pd;
   P.shakeT = (P.shakeT || 0) - pd;
+  headKnockTick(pd);
   P.cover = null;
   P.blind = false;
   if (P.st !== 'move' || !P.g) {
@@ -2611,6 +2613,34 @@ function hurt(d, by, dir, part) {
   if (arena.on) arena.lost++;
 }
 let hurtA = 0;
+// un plomb dans la tête qui ne tue pas : la vue saute, la visée part de quelques degrés puis revient toute seule
+const kno = { y: 0, p: 0, vy: 0, vp: 0 };
+function headKnock(dir) {
+  knock(pm, dir);
+  const sd = Math.random() < 0.5 ? -1 : 1;
+  kno.vp = 3.1;
+  kno.vy = 1.7 * sd;
+  camRollV += sd * 1.1;
+  shake = Math.max(shake, 0.4);
+  P.shakeT = 0.45;
+  P.slowT = Math.max(P.slowT || 0, 0.35);
+}
+function headKnockTick(dt) {
+  if (!kno.vy && !kno.vp && !kno.y && !kno.p) return;
+  const y0 = kno.y,
+    p0 = kno.p,
+    n = Math.max(1, Math.ceil(dt * 240)),
+    h = dt / n;
+  for (let i = 0; i < n; i++) {
+    kno.vy += (-256 * kno.y - 27 * kno.vy) * h;
+    kno.vp += (-256 * kno.p - 27 * kno.vp) * h;
+    kno.y += kno.vy * h;
+    kno.p += kno.vp * h;
+  }
+  if (Math.abs(kno.y) + Math.abs(kno.p) + (Math.abs(kno.vy) + Math.abs(kno.vp)) / 16 < 2e-4) kno.y = kno.p = kno.vy = kno.vp = 0;
+  yaw = wrap(yaw + kno.y - y0);
+  pitch = cl(pitch + kno.p - p0, -1.25, 1.15);
+}
 function respawn() {
   if (visit) {
     visitSpot();
@@ -3172,7 +3202,8 @@ function hitNet(b, s, part, e) {
   const z = ZONE[part],
     oneTap = s.melee || s.wp.one || (part === 'head' && headTap(s, b)),
     d = oneTap ? 200 : s.dmg * falloff(s.wp, s.gone) * z.k;
-  flinch(b.m, s.d, part === 'head' ? 1.3 : 0.8, part);
+  if (part === 'head' && !oneTap) knock(b.m, s.d);
+  else flinch(b.m, s.d, part === 'head' ? 1.3 : 0.8, part);
   b.flash = 0.07;
   b.hitD = s.d.clone();
   b.hitP = part;
@@ -3222,8 +3253,16 @@ function hitBot(b, s, part, e) {
     b.lock = 0; // toucher le bras casse la visée au laser
     b.expo = 0;
   }
+  if (part === 'head' && !oneTap) {
+    // sonné : il perd sa visée et met un temps à la reprendre
+    b.shakeT = 0.6;
+    b.slowT = 0.4;
+    b.lock = b.expo = 0;
+    b.cd = Math.max(b.cd || 0, 0.45);
+  }
   b.hp -= d;
-  flinch(b.m, s.d, part === 'head' ? 1.3 : 0.8, part);
+  if (part === 'head' && !oneTap) knock(b.m, s.d);
+  else flinch(b.m, s.d, part === 'head' ? 1.3 : 0.8, part);
   b.flash = 0.07;
   stats.hit++;
   P.adr = Math.min(100, P.adr + C.adrHit);
@@ -4800,6 +4839,7 @@ const NET = createNet({
     if (z.slow) P.slowT = z.slow * 0.7;
     if (z.shake) P.shakeT = z.shake;
     hurt(d, r, V(dir.x, 0, dir.z), part);
+    if (part === 'head' && P.st !== 'dead') headKnock(dir);
   },
   killed(b, head) {
     mark('kill');
