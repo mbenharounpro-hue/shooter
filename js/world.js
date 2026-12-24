@@ -1,6 +1,6 @@
 // Décor : boîtes fusionnées par matière, quadrillage au mètre, panneaux, ciel, cibles.
 import * as THREE from 'three';
-import { B, COL } from './level.js';
+import { B, BARS0, COL } from './level.js';
 // ---- Frutiger Aero ----
 // carreaux de verre laqué : joints clairs, grain à peine visible
 const grid = (() => {
@@ -296,6 +296,26 @@ function ivy(parent, list) {
 }
 // Décor d'une carte de match ; l'ancien est libéré
 let cur = null;
+// barres de balancier : tube orange vif, collerettes contre les murs
+function tubes(group, L) {
+  const m = new THREE.MeshStandardMaterial({ color: '#ff8a1f', roughness: 0.28, metalness: 0.15, emissive: '#ff6a00', emissiveIntensity: 0.22 }),
+    k = new THREE.MeshStandardMaterial({ color: '#f4fbff', roughness: 0.35 });
+  for (const b of L) {
+    const g = new THREE.Group(),
+      t = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, b.h * 2, 14), m);
+    g.add(t);
+    for (const s of [1, -1]) {
+      const c = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.05, 18), k);
+      c.position.y = s * (b.h - 0.025);
+      g.add(c);
+    }
+    g.position.set(b.x, b.y, b.z);
+    if (b.ax === 'x') g.rotation.z = Math.PI / 2;
+    else g.rotation.x = Math.PI / 2;
+    g.traverse((o) => (o.castShadow = o.isMesh));
+    group.add(g);
+  }
+}
 export function showMap(scene, map) {
   if (cur) {
     scene.remove(cur);
@@ -312,6 +332,7 @@ export function showMap(scene, map) {
   cur = new THREE.Group();
   blocks(cur, [...map.boxes, ...grass(map.boxes)], map.col);
   ivy(cur, map.boxes);
+  if (map.bars?.length) tubes(cur, map.bars);
   for (const k of [1, -1]) {
     const m = sign(map.n.toUpperCase(), { w: 7, h: 1.8 });
     m.position.set(0, 4.4, k * (map.lim.z2 - 0.03));
@@ -323,6 +344,7 @@ export function showMap(scene, map) {
 export function build(scene, base) {
   blocks(base, [...B, ...grass(B)]);
   ivy(base, B);
+  if (BARS0.length) tubes(base, BARS0);
   scene.add(makeSky());
   scene.fog = new THREE.Fog('#bfe6fa', 110, 380);
   let sd = 7;

@@ -42,6 +42,9 @@ for (const [x, z] of [
   bx(x, x + 0.5, z, z + 0.5, 0, 4, 'block');
 bx(-3, -1.5, 3, 3.6, 0, 1.2, 'low');
 bx(1.5, 3, 3, 3.6, 0, 1.2, 'low');
+// portique du hub, pour essayer le balancier
+bx(-2, -1.6, -8.7, -8.3, 0, 3.2, 'high');
+bx(1.6, 2, -8.7, -8.3, 0, 3.2, 'high');
 
 // --- parcours (ouest puis nord, retour vers le hub)
 bx(-38, -12, 4, 4.6, 0, 3.4, 'wall');
@@ -137,7 +140,12 @@ prep(B);
 export const BASE = B.slice();
 const BLIM = { x1: -53.6, x2: 77.6, z1: -51.6, z2: 53.6 };
 export const LIM = { ...BLIM };
+// barres où se balancer : axe 'x' ou 'z', milieu (x, z), hauteur y, demi-longueur h
+export const BARS0 = [{ ax: 'x', x: 0, z: -8.5, y: 2.95, h: 1.6 }]; // celle du hub
+export const BARS = [...BARS0];
 export function setWorld(map) {
+  BARS.length = 0;
+  BARS.push(...(map ? map.bars || [] : BARS0));
   B.length = 0;
   B.push(...(map ? map.boxes : BASE));
   Object.assign(LIM, map ? { x1: map.lim.x1 + 0.4, x2: map.lim.x2 - 0.4, z1: map.lim.z1 + 0.4, z2: map.lim.z2 - 0.4 } : BLIM);
@@ -501,3 +509,57 @@ export function lowAhead(p, dir, reach) {
   return best;
 }
 export const inside = (p, b) => p.x - R < b.x2 && p.x + R > b.x1 && p.z - R < b.z2 && p.z + R > b.z1;
+/* Angle sortant d'un mur à portée de main, dans le sens de la course (v), quand on veut tourner autour (w).
+   n1, t1 : face longée et sens de la course ; n2, t2 : l'autre face. lat : distance à la face, al : chemin jusqu'à l'angle. */
+export function cornerAt(p, v, w, { lat = 1.1, al = 1.2, turn = 0.2, y = 1.35 } = {}) {
+  let best = null;
+  for (const b of B) {
+    if (b.t === 'floor' || b.t === 'stair' || b.y1 > p.y + 0.9 || b.y2 < p.y + y + 0.25) continue;
+    for (const sx of [1, -1])
+      for (const sz of [1, -1]) {
+        const x = sx > 0 ? b.x2 : b.x1,
+          z = sz > 0 ? b.z2 : b.z1,
+          dx = p.x - x,
+          dz = p.z - z;
+        if (Math.abs(dx) > 1.6 || Math.abs(dz) > 1.6) continue;
+        for (const [n1, t1] of [
+          [{ x: sx, z: 0 }, { x: 0, z: sz }],
+          [{ x: 0, z: sz }, { x: sx, z: 0 }],
+        ]) {
+          const l = dx * n1.x + dz * n1.z,
+            a = -(dx * t1.x + dz * t1.z);
+          if (l < R - 0.04 || l > lat || a < -0.35 || a > al) continue;
+          if (v.x * t1.x + v.z * t1.z < 0.68) continue;
+          const t2 = { x: -n1.x, z: -n1.z };
+          if (w.x * t2.x + w.z * t2.z < turn) continue;
+          if (best && Math.abs(a) + l >= best.al + best.lat) continue;
+          // le tour doit être libre : l'arc autour de l'angle, puis un pas sur l'autre face
+          let ok = true;
+          for (const k of [0, 0.5, 1, 1.5708]) {
+            const c = Math.cos(k) * 0.66,
+              s = Math.sin(k) * 0.66;
+            if (!free(x + n1.x * c + t1.x * s, p.y + 0.12, z + n1.z * c + t1.z * s, 1.6)) ok = false;
+          }
+          if (ok && !free(x + t1.x * 0.66 + t2.x * 0.35, p.y + 0.12, z + t1.z * 0.66 + t2.z * 0.35, 1.6)) ok = false;
+          if (ok && !free(x + t1.x * 0.7 + t2.x * 1.1, p.y + 0.5, z + t1.z * 0.7 + t2.z * 1.1, 1.2)) ok = false; // de quoi repartir
+          if (ok) best = { x, z, b, n1, t1, n2: t1, t2, lat: l, al: a };
+        }
+      }
+  }
+  return best;
+}
+// barre à portée des mains pour qui la traverse en l'air
+export function barAt(p, v) {
+  for (const b of BARS) {
+    const X = b.ax === 'x',
+      side = X ? p.z - b.z : p.x - b.x,
+      along = X ? p.x - b.x : p.z - b.z,
+      s = X ? v.z : v.x,
+      up = b.y - p.y;
+    if (Math.abs(along) > b.h - 0.1 || Math.abs(s) < 2.4 || up < 1.45 || up > 2.5) continue;
+    const d = -side * Math.sign(s); // positif : la barre est devant
+    if (d < -0.15 || d > 0.85) continue;
+    return { b, d: X ? { x: 0, z: Math.sign(s) } : { x: Math.sign(s), z: 0 }, x: X ? p.x : b.x, z: X ? b.z : p.z, s: Math.abs(s), back: d };
+  }
+  return null;
+}

@@ -41,8 +41,10 @@ const MD = [
     'flip',
     'hang',
     'wallclimb',
+    'corner',
+    'barre',
   ],
-  FIG = new Set(['dive', 'wallrun', 'slide', 'vault', 'wheel', 'lroll', 'flip', 'hang', 'wallclimb']), // figures qui comptent en Voltige
+  FIG = new Set(['dive', 'wallrun', 'slide', 'vault', 'wheel', 'lroll', 'flip', 'hang', 'wallclimb', 'corner', 'barre']), // figures qui comptent en Voltige
   PARTS = ['arm', 'leg', 'belly', 'body', 'head'],
   DELAY = 110,
   STALE = 6000,

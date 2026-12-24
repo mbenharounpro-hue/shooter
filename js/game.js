@@ -21,6 +21,9 @@ import {
   inside,
   sideNormal,
   setWorld,
+  cornerAt,
+  barAt,
+  BARS,
 } from './level.js';
 import { MAPS, FORMATS, buildMap } from './maps.js';
 import {
@@ -683,6 +686,8 @@ const SEG = {
   wallrun: ['Wallrun', '#8fe04a'],
   wallclimb: ['Course verticale', '#8fe04a'],
   flip: ['Salto', '#ff9ed0'],
+  corner: ['Corner swing', '#8fe04a'],
+  barre: ['Balancier', '#8fe04a'],
   hang: ['Suspendu', '#c9b3ff'],
   air: ['Saut', '#9fdcf2'],
 };
@@ -811,7 +816,7 @@ const flow = (g) => {
 };
 /* Figures : varier paie, répéter ne rapporte presque rien. La mémoire couvre les six dernières secondes.
    Seul, la première réussite de chaque figure est notée dans un carnet. */
-const FIGS = ['speed vault', 'montée rapide', 'roue', 'walljump', 'roulade de réception', 'impulsion', 'vault 360', 'salto', 'salto mural', 'rebond plongé', 'coup de pied sauté', 'suspension', 'plongeon de fenêtre', 'course verticale']; // prettier-ignore
+const FIGS = ['speed vault', 'montée rapide', 'roue', 'walljump', 'roulade de réception', 'impulsion', 'vault 360', 'salto', 'salto mural', 'rebond plongé', 'coup de pied sauté', 'suspension', 'plongeon de fenêtre', 'course verticale', 'corner swing', 'angle grimpé', 'balancier']; // prettier-ignore
 const figs = [];
 function fig(n, g) {
   while (figs.length && now - figs[0].t > 6) figs.shift();
@@ -1011,6 +1016,74 @@ function flip(d, T, n, g) {
   S.cloth();
   S.woosh();
 }
+/* Corner swing : la main attrape l'angle d'un mur et le corps pivote autour sans perdre sa vitesse.
+   from : 'sol' en courant, 'mur' en course murale ou en l'air, 'grimpe' depuis la course verticale. */
+const CR = 0.6; // rayon du pivot
+function pivote(q, from) {
+  const a0 = q.al < 0 ? Math.atan2(-q.al, q.lat) : 0,
+    lead = Math.max(0, q.al),
+    v = from === 'grimpe' ? 5 : cl(hsp(), 7.8, 10.5);
+  P.cn = { ...q, from, a0, lead, v, s: 0, T: lead + (Math.PI / 2 - a0) * CR, view: !M2 && P.combat <= 0.2, g: { x: q.x, y: Math.min(P.p.y + (from === 'sol' ? 1.25 : 1.45), q.b.y2 - 0.06), z: q.z } };
+  P.cnN = (P.cnN || 0) + 1;
+  P.wn = q.n1;
+  P.dd = { ...q.t1 };
+  P.crouch = P.inCov = false;
+  P.tuck = P.lrT = 0;
+  P.leapT = P.skip = P.over = null;
+  if (from !== 'sol') P.v.y = from === 'grimpe' ? 3.1 : cl(P.v.y, 0.8, 3.2);
+  P.style = 1;
+  P.styleN = 'corner swing';
+  setH(STAND);
+  go('corner');
+  S.cloth();
+  S.woosh();
+  Fx.dust({ x: q.x, y: P.cn.g.y, z: q.z }, 4, 0.6);
+}
+const cornerDone = () => {
+  const q = P.cn,
+    k = Math.min(q.v * 1.1, C.sprint * 1.25);
+  P.cnCd = 0.18;
+  P.v.x = q.t2.x * k;
+  P.v.z = q.t2.z * k;
+  P.wn = q.n2;
+  P.dd = { ...q.t2 };
+  fig(q.from === 'grimpe' ? 'angle grimpé' : 'corner swing', 0.45);
+  P.cn = null;
+  if (q.from === 'grimpe') {
+    // la course verticale repart sur l'autre face
+    P.vc = { n: q.n2, b: q.b, y0: P.p.y, H: Math.min(1.7, Math.max(0.3, q.b.y2 - P.p.y)), T: 0.46, s: 4 };
+    P.dd = { x: -q.n2.x, z: -q.n2.z };
+    P.v.x = P.v.z = 0;
+    P.style = 0.8;
+    P.styleN = 'course verticale';
+    return go('wallclimb');
+  }
+  if (q.from === 'mur' && !P.g && wallAt(P.p, -q.n2.x, -q.n2.z, 0.55, true)) {
+    P.v.y = Math.max(P.v.y, 1.6);
+    P.topT = 0;
+    P.canTop = false;
+    return go('wallrun');
+  }
+  go('move');
+};
+/* Balancier : attrapée en l'air, la barre renvoie le corps devant et plus haut.
+   an : angle du corps sous la barre, négatif derrière, positif devant. */
+const BL = 1.02; // de la barre au bassin
+function barre(q) {
+  P.br = { ...q, w: cl(q.s / 1.8, 3.9, 5.2), an: -cl(Math.asin(cl(q.back / BL, 0, 0.75)), 0.05, 0.85), g: { x: q.x, y: q.b.y, z: q.z }, f: { x: P.p.x, y: P.p.y, z: P.p.z } };
+  P.dd = { ...q.d };
+  P.crouch = false;
+  P.tuck = P.lrT = 0;
+  P.leapT = P.skip = P.over = null;
+  P.wj = 0;
+  P.flU = false;
+  P.style = 1;
+  P.styleN = 'balancier';
+  setH(STAND);
+  go('barre');
+  S.cloth();
+  S.land();
+}
 // grand mur devant soi, même fin et même collé contre : on sonde de tout près jusqu'à `max`
 const bigWall = (dx, dz, max) => {
   for (let d = 0.1; d < max + 0.1; d += 0.15) {
@@ -1089,6 +1162,8 @@ function player(dt, pd) {
   P.t += pd;
   P.wrCd -= pd;
   P.hgCd = (P.hgCd || 0) - pd;
+  P.cnCd = Math.max(0, (P.cnCd || 0) - pd);
+  P.brCd = Math.max(0, (P.brCd || 0) - pd);
   P.style -= pd;
   // de retour au sol, l'arme longue rangée pour s'accrocher revient en main
   if (P.hgW && P.st !== 'hang' && P.g && P.st === 'move' && P.combat <= 0 && P.rel <= 0) {
@@ -1174,7 +1249,7 @@ function player(dt, pd) {
   if (
     (wq ||
       (dive &&
-        (['move', 'air', 'wallrun', 'slide', 'cover', 'hang'].includes(P.st) || (P.st === 'flip' && P.t > P.fl.T * 0.45)))) &&
+        (['move', 'air', 'wallrun', 'slide', 'cover', 'hang', 'corner', 'barre'].includes(P.st) || (P.st === 'flip' && P.t > P.fl.T * 0.45)))) &&
     P.diveCd !== now
   ) {
     if (wq) dir = wq;
@@ -1446,6 +1521,13 @@ function player(dt, pd) {
         if (M2 && o.rel > 1.1 && grab(o)) return;
         return lift(o, axis({ x: -n.x, z: -n.z }, o.b));
       }
+      if (jump && P.t > 0.06 && ix && (P.cnN || 0) < 2) {
+        // gauche ou droite + saut près d'un angle : il passe sur l'autre face et continue de monter
+        const s = Math.sign(ix * (r.x * -n.z + r.z * n.x)) || 1,
+          t = { x: -n.z * s, z: n.x * s },
+          q = cornerAt(P.p, t, { x: -n.x, z: -n.z }, { al: 1.5, y: 0.7 });
+        if (q) return pivote(q, 'grimpe');
+      }
       if (jump && P.t > 0.1) {
         // repousse le mur : salto arrière
         P.v.x = n.x * 6.2;
@@ -1465,6 +1547,133 @@ function player(dt, pd) {
         P.v.z = n.z * 1.4;
         P.v.y = 0;
         P.g = false;
+        go('move');
+      }
+      return;
+    }
+    case 'corner': {
+      const q = P.cn,
+        rr = mix(q.lat, CR, sm(q.s / 0.45)),
+        a = q.a0 + Math.max(0, q.s - q.lead) / CR,
+        tg = { x: q.t1.x * Math.cos(a) - q.n1.x * Math.sin(a), z: q.t1.z * Math.cos(a) - q.n1.z * Math.sin(a) };
+      if (jump && P.t > 0.05) {
+        // lâcher en sautant : il part dans la direction du moment
+        P.cn = null;
+        P.cnCd = 0.35;
+        P.v.x = tg.x * q.v;
+        P.v.z = tg.z * q.v;
+        P.v.y = C.jump * 1.02;
+        P.g = false;
+        P.coy = 0;
+        P.wrCd = 0.15;
+        fig('corner swing', 0.3);
+        go('move');
+        return;
+      }
+      if (crouch) {
+        P.cn = null;
+        P.cnCd = 0.35;
+        P.v.x = tg.x * q.v;
+        P.v.z = tg.z * q.v;
+        go('move');
+        return;
+      }
+      q.s += q.v * pd;
+      const b = Math.min(Math.PI / 2, q.a0 + Math.max(0, q.s - q.lead) / CR),
+        x = q.x + (q.n1.x * Math.cos(b) + q.t1.x * Math.sin(b)) * rr - q.t1.x * Math.max(0, q.lead - q.s),
+        z = q.z + (q.n1.z * Math.cos(b) + q.t1.z * Math.sin(b)) * rr - q.t1.z * Math.max(0, q.lead - q.s);
+      if (pd > 0) {
+        const vx = (x - P.p.x) / pd,
+          vz = (z - P.p.z) / pd,
+          h = Math.hypot(vx, vz),
+          m = Math.min(1, 15 / (h || 1));
+        P.v.x = vx * m;
+        P.v.z = vz * m;
+      }
+      if (q.from === 'sol') grav();
+      else P.v.y -= C.gravity * (q.from === 'grimpe' ? 0.02 : 0.14) * pd;
+      setH(STAND);
+      move(P, pd);
+      P.dd = tg;
+      // la vue accompagne le tour, sauf en visant ; elle ne résiste jamais à la souris
+      if (q.view && !M2) {
+        const to = q.from === 'grimpe' ? { x: -q.n2.x, z: -q.n2.z } : q.t2,
+          rest = wrap(Math.atan2(-to.x, -to.z) - yaw),
+          way = Math.sign(wrap(Math.atan2(-q.t2.x, -q.t2.z) - Math.atan2(-q.t1.x, -q.t1.z)));
+        if (rest * way > 0.12) yaw = wrap(yaw + rest * (1 - Math.exp(-8.5 * pd)));
+      }
+      const off = pd > 0 ? Math.hypot(P.p.x - x, P.p.z - z) : 0;
+      q.bad = off > 0.22 ? (q.bad || 0) + pd : 0;
+      if (q.bad > 0.05) {
+        // quelque chose bloque le tour : il lâche
+        P.cn = null;
+        P.cnCd = 0.5;
+        go('move');
+        return;
+      }
+      P.v.x = tg.x * q.v;
+      P.v.z = tg.z * q.v;
+      if (q.s >= q.T) cornerDone();
+      return;
+    }
+    case 'barre': {
+      const q = P.br;
+      let out = 0;
+      if (jump && P.t > 0.08) {
+        if (iz < 0) {
+          // en arrière : lâché dos à l'élan, en salto
+          P.brCd = 0.6;
+          P.v.x = -q.d.x * 5.8;
+          P.v.z = -q.d.z * 5.8;
+          P.v.y = C.jump * 1.05;
+          P.g = false;
+          P.coy = 0;
+          flip({ x: -q.d.x, z: -q.d.z }, WFLIP, 'salto', 0.3);
+          return;
+        }
+        if (q.an > -0.1) out = 2;
+      }
+      if (crouch) {
+        P.brCd = 0.6;
+        P.v.x = q.d.x * 3;
+        P.v.z = q.d.z * 3;
+        go('move');
+        return;
+      }
+      q.w -= 9 * Math.sin(q.an) * pd;
+      q.an += q.w * pd;
+      if (q.w < 1.6 || q.an > 0.95) out ||= 1;
+      const k = sm(P.t / 0.09),
+        x = mix(q.f.x, q.g.x + q.d.x * Math.sin(q.an) * BL, k),
+        z = mix(q.f.z, q.g.z + q.d.z * Math.sin(q.an) * BL, k),
+        y = mix(q.f.y, q.g.y - Math.cos(q.an) * BL - 0.95, k);
+      if (pd > 0) {
+        P.v.x = cl((x - P.p.x) / pd, -14, 14);
+        P.v.z = cl((z - P.p.z) / pd, -14, 14);
+        P.v.y = cl((y - P.p.y) / pd, -14, 14);
+      }
+      setH(1.5);
+      move(P, pd);
+      if (pd > 0 && P.t > 0.12 && Math.hypot(P.p.x - x, P.p.z - z) > 0.35) {
+        P.brCd = 0.5;
+        P.v.x = P.v.z = 0;
+        setH(STAND);
+        go('move');
+        return;
+      }
+      if (out) {
+        // lâché tôt : plus loin et plus bas ; en haut du balancier : plus haut
+        const s = cl(q.s * 1.12, 8, 10.5) * (out > 1 ? 1.08 : 0.94);
+        P.brCd = 0.45;
+        P.v.x = q.d.x * s;
+        P.v.z = q.d.z * s;
+        P.v.y = C.jump * mix(0.55, 0.98, cl(q.an / 0.95, 0, 1));
+        P.g = false;
+        P.coy = 0;
+        P.wrCd = 0;
+        setH(STAND);
+        fig('balancier', 0.45);
+        S.woosh();
         go('move');
       }
       return;
@@ -1749,6 +1958,11 @@ function player(dt, pd) {
       tx /= tl;
       tz /= tl;
       if (Math.random() < 0.12) Fx.dust({ x: P.p.x - n.x * 0.3, y: P.p.y + 0.2, z: P.p.z - n.z * 0.3 }, 1);
+      // bout du mur : en tournant vers l'angle, la main l'attrape et la course continue sur l'autre face
+      if (wl && (P.cnN || 0) < 3 && !(P.cnCd > 0)) {
+        const q = cornerAt(P.p, { x: tx, z: tz }, w, { al: 0.3, turn: 0.3, y: 0.65 });
+        if (q) return pivote(q, 'mur');
+      }
       // haut du mur à portée : pousser vers lui, ou sauter sans viser le vide, fait monter dessus
       const top = ledge(P.p, { x: -n.x, z: -n.z }, 2.25, 0.2, true),
         into = -(w.x * n.x + w.z * n.z);
@@ -1803,6 +2017,7 @@ function player(dt, pd) {
     P.coy = 0.12;
     P.wj = 0;
     P.vcU = false;
+    if (!(P.cnCd > 0)) P.cnN = 0;
   } else P.coy -= pd;
   P.stick = Math.max(0, (P.stick || 0) - dt);
   // salto mural : reculer + sauter face à un mur. La face n'a pas besoin d'être bien droite devant soi.
@@ -1821,6 +2036,18 @@ function player(dt, pd) {
     Fx.dust({ x: P.p.x - n.x * 0.3, y: P.p.y + 0.7, z: P.p.z - n.z * 0.3 }, 6);
     flip({ x: n.x, z: n.z }, WFLIP, 'salto mural', 0.35);
     return;
+  }
+  // angle à portée en courant : E et tourner vers lui, la main l'attrape
+  P.canCn = null;
+  if (hs > 4.6 && wl && !P.heavy && !(P.cnCd > 0) && (P.g || (P.cnN || 0) < 3)) {
+    const q = cornerAt(P.p, { x: P.v.x / hs, z: P.v.z / hs }, w, { al: 0.5 + hs * 0.08, y: P.g ? 1.35 : 0.65 });
+    P.canCn = q;
+    if (q && jump) return pivote(q, P.g || P.coy > 0 ? 'sol' : 'mur');
+  }
+  // barre : attrapée au vol, sauf jambes repliées
+  if (!P.g && wl && !P.tuck && !(P.brCd > 0) && P.v.y > -9) {
+    const q = barAt(P.p, P.v);
+    if (q && w.x * q.d.x + w.z * q.d.z > 0.2 && free(q.x, q.b.y - BL - 0.95, q.z, 1.5)) return barre(q);
   }
   if (jump) {
     // en courant vers un muret, l'appui un peu en avance franchit au lieu de sauter dessus
@@ -2398,7 +2625,7 @@ const armed = () => {
 function spread(w) {
   const hs = hsp(),
     still = w.scope && scoped && ['dive', 'land', 'lroll'].includes(P.st), // shootdodge à la lunette : la balle va où l'on vise
-    tricky = ['dive', 'land', 'wallrun', 'slide', 'vault', 'wheel', 'flip'].includes(P.st) && !still,
+    tricky = ['dive', 'land', 'corner', 'barre', 'wallrun', 'slide', 'vault', 'wheel', 'flip'].includes(P.st) && !still,
     ads = M2 && (!w.scope || scoped);
   let sp = tricky ? w.stunt : (ads ? w.ads : w.hip) + Math.min(0.03, hs * w.move * (ads ? 0.6 : 1)) + (P.g ? 0 : 0.015);
   if (still) sp = 0.0025;
@@ -3593,7 +3820,7 @@ function botShot(b, d, precise) {
       : pm.b.chest.position.clone().add(V(0, P.cover?.low ? 0.12 : 0, 0)),
     /* Bouger protège, rester planté expose. Le bot anticipe bien un pas tranquille ; en sprint ou en pleine figure,
        il vise en retard et large : les balles passent tout près au lieu de toucher. */
-    fig = ['dive', 'wallrun', 'wallclimb', 'vault', 'slide', 'roll', 'lroll', 'flip', 'wheel', 'mantle'].includes(P.st),
+    fig = ['dive', 'corner', 'barre', 'wallrun', 'wallclimb', 'vault', 'slide', 'roll', 'lroll', 'flip', 'wheel', 'mantle'].includes(P.st),
     ev = cl((hsp() - 4.2) / 3.4, 0, 1) * 0.7 + (fig ? 0.45 : P.g ? 0 : 0.2),
     s = precise
       ? mix(0.02, 0.002, C.botSkill) + hsp() * 0.0035
@@ -3899,7 +4126,7 @@ const wsg = () => (P.wn ? Math.sign(P.wn.x * Math.cos(yaw) - P.wn.z * Math.sin(y
 let lastS = { mode: 'ground' },
   zone = null,
   lastBt = false;
-const SWIFT = new Set(['dive', 'wallrun', 'vault', 'slide', 'wheel', 'flip']);
+const SWIFT = new Set(['dive', 'corner', 'barre', 'wallrun', 'vault', 'slide', 'wheel', 'flip']);
 // vault 360 : le tour se fait une fois la main posée, l'arme ne tire qu'à la sortie
 const spinning = () => !!P.lift?.spin && (P.st === 'vault' || P.leapT != null) && leapU(P.leapT ?? P.t) < 0.85;
 let myTrail = null;
@@ -3979,6 +4206,8 @@ function pose(pd) {
           : P.t / P.lift.T
         : P.st === 'wallclimb'
           ? Math.min(1, P.t / P.vc.T)
+          : P.st === 'corner'
+          ? Math.min(1, P.cn.s / P.cn.T)
           : P.st === 'wheel'
           ? P.t / P.lift.T
           : P.st === 'flip'
@@ -3990,7 +4219,7 @@ function pose(pd) {
                 : mode === 'getup'
                   ? P.t / (P.upT || C.getup)
                   : 0,
-    plant: P.st === 'hang' ? hold(P.hg) : P.lift?.plant,
+    plant: P.st === 'hang' ? hold(P.hg) : P.st === 'corner' ? P.cn.g : P.st === 'barre' ? P.br.g : P.lift?.plant,
     // distance à la paroi pendant la course verticale : le premier pied va la chercher
     wl: P.st === 'wallclimb' && P.vc.b ? Math.abs(P.vc.n.x ? P.p.x - (P.vc.n.x > 0 ? P.vc.b.x2 : P.vc.b.x1) : P.p.z - (P.vc.n.z > 0 ? P.vc.b.z2 : P.vc.b.z1)) : null,
     rel: P.lift?.rel,
@@ -4417,7 +4646,9 @@ function hud(dt) {
                 ? T('KeyV', 'roulade avant le sol')
                 : P.st === 'hang'
                   ? T('KeyE', 'monter') + ' ' + T('KeyC', 'lâcher')
-                  : P.canFlip && P.st === 'move'
+                    : P.canCn && P.st === 'move' && P.g
+                    ? T('KeyE', 'corner swing')
+                    : P.canFlip && P.st === 'move'
                     ? T('KeyE', 'salto mural')
                     : P.st === 'wallrun' && P.canTop
                       ? T('KeyE', 'par-dessus') + ' ' + T('KeyC', 'à plat ventre')
@@ -4554,7 +4785,7 @@ function moveSnd(b) {
   const d = Math.hypot(b.p.x - P.p.x, (b.p.y - P.p.y) * 1.5, b.p.z - P.p.z);
   if (d > 30) return;
   const v = Math.hypot(b.v.x, b.v.z),
-    wall = b.st === 'wallrun' || b.st === 'wallclimb',
+    wall = b.st === 'wallrun' || b.st === 'wallclimb' || b.st === 'corner',
     foe = !pal(b);
   if (slid) heard(b.p, () => S.slideAt(d, foe));
   else if (fell) heard(b.p, () => S.landAt(d, foe));

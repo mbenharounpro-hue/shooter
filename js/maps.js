@@ -980,6 +980,30 @@ export const PLUS = {
   },
 };
 // perce un mur plein sur sa longueur
+/* Barres où se balancer, tendues entre deux murs : [axe, x, z, hauteur]. Leur jumelle est de l'autre côté.
+   Chacune sert à quelque chose : passer d'une ruelle à un toit d'un seul élan, ou relancer une longue ligne. */
+export const BARRES = {
+  marche: [['z', 8.15, -6.8, 2.95], ['x', 22.6, -3.5, 2.95]],
+  depot: [['x', 11.05, -6.4, 2.95], ['z', 7.6, -9.3, 2.95]],
+  villa: [['x', 11.05, -4.45, 2.95], ['x', -12.25, -11.05, 2.95], ['x', -22.75, -8.35, 2.95]],
+  chantier: [['x', 12.15, -1.9, 2.95], ['x', -22.2, -11.5, 2.95]],
+  observatoire: [['x', 10.45, 12.05, 2.95], ['x', 23.25, -8.35, 2.95]],
+}; // prettier-ignore
+/* Garde une barre seulement si deux murs la tiennent vraiment dans ce format, et que le passage est libre. */
+function tendre(boxes, [ax, x, z, y]) {
+  const at = (k) => (ax === 'x' ? [x + k, z] : [x, z + k]),
+    dans = (px, pz, a, b) => boxes.some((q) => q.t !== 'floor' && px > q.x1 && px < q.x2 && pz > q.z1 && pz < q.z2 && q.y1 < b && q.y2 > a);
+  const bout = (s) => {
+    for (let k = 0; k < 3.2; k += 0.02) if (dans(...at(k * s), y - 0.05, y + 0.05)) return k;
+    return null;
+  };
+  if (dans(x, z, 0.5, y + 0.6)) return null;
+  const a = bout(-1),
+    b = bout(1);
+  if (a == null || b == null || a + b < 1.3) return null;
+  const c = at((b - a) / 2);
+  return { ax, x: c[0], z: c[1], y, h: (a + b) / 2 };
+}
 function perce(b, k, u, v) {
   const x = b.x2 - b.x1 > b.z2 - b.z1,
     part = (p, q, y1, y2, t) => ({
@@ -1155,6 +1179,11 @@ export function buildMap(i, f, plus) {
     ...L,
   ];
   prep(boxes);
+  const bars = (BARRES[M.id] || [])
+    .flatMap(([ax, x, z, y]) => [[ax, x, z, y], [ax, -x, -z, y]])
+    .filter(([, x, z]) => Math.abs(x) < hx && Math.abs(z) < inz)
+    .map((q) => tendre(boxes, q))
+    .filter(Boolean); // prettier-ignore
   const clear = (x, z) =>
     !boxes.some(
       (b) => b.t !== 'floor' && x > b.x1 - 0.55 && x < b.x2 + 0.55 && z > b.z1 - 0.55 && z < b.z2 + 0.55 && b.y1 < 1.9,
@@ -1186,6 +1215,7 @@ export function buildMap(i, f, plus) {
     lim: { x1: -hx, x2: hx, z1: -hz, z2: hz },
     spawns: [A, R],
     extra,
+    bars,
     col: M.col,
     n: M.n,
     zones,

@@ -1332,6 +1332,90 @@ export function poseMan(m, s, dt) {
     }
     kL = kR = dir.clone().addScaledVector(UP, 0.45).addScaledVector(n, 0.15);
     rate = 20;
+  } else if (mode === 'corner') {
+    /* Corner swing : le bras gauche tendu tient l'angle, l'épaule tirée vers lui, le corps couché vers l'extérieur du virage.
+       Au sol, les foulées continuent en tournant ; en l'air, les jambes partent groupées et balaient large. */
+    const c = V(s.plant.x - p.x, 0, s.plant.z - p.z),
+      rd = c.length() || 1,
+      I = c.divideScalar(rd),
+      dir = sp > 0.3 ? v.clone().divideScalar(sp) : F.clone(),
+      u = cl(s.prog || 0, 0, 1),
+      sd = I.dot(V(-dir.z, 0, dir.x)) > 0 ? 1 : -1, // 1 : angle à droite
+      k = sm(m.lt / 0.08) * (1 - 0.7 * sm((u - 0.8) / 0.2)),
+      sw = Math.sin(Math.PI * cl(u, 0, 1));
+    m.wsd = sd;
+    m.wn = I.clone().negate();
+    if (s.g !== false) {
+      gait(0.12);
+      pel.y -= 0.1 * k;
+      pel.addScaledVector(I, (sd > 0 ? 0.12 : 0.04) * k);
+      // appuis serrés vers l'angle, bassin puis buste jetés vers l'extérieur
+      for (const f of [ftL, ftR]) f?.[0].addScaledVector(I, 0.22 * k);
+      pelUp.addScaledVector(I, (sd > 0 ? -0.08 : -0.26) * k).addScaledVector(dir, 0.1);
+      chU.addScaledVector(I, (sd > 0 ? 0.12 : -0.3) * k).addScaledVector(dir, 0.2 * k);
+    } else {
+      pel = V(0, 0.98, 0).addScaledVector(I, (sd > 0 ? -0.02 : -0.1) * k);
+      pelUp = UP.clone().addScaledVector(I, 0.62 * k).addScaledVector(dir, 0.3 * k);
+      chU = UP.clone().addScaledVector(I, 0.38 * k).addScaledVector(dir, 0.22 * k);
+      // les jambes balaient : l'extérieure longue derrière, l'intérieure repliée, puis elles repassent devant pour la réception
+      const leg = (x, long) => [
+        V(0, mix(0.2, 0.42, long ? sw : 0.6 * sw), 0)
+          .addScaledVector(I, -0.42 * sw - (long ? 0.16 : 0))
+          .addScaledVector(dir, mix(-0.42, 0.34, sm((u - 0.35) / 0.6)) * (long ? 1.15 : 0.6) - (long ? 0.1 : 0))
+          .addScaledVector(V(-dir.z, 0, dir.x), x),
+        dir.clone().addScaledVector(UP, mix(-0.9, 0.1, sm((u - 0.4) / 0.5))),
+        UP.clone().addScaledVector(I, 0.5).addScaledVector(dir, 0.3),
+      ];
+      ftL = leg(-0.1, sd > 0);
+      ftR = leg(0.1, sd < 0);
+      kL = kR = dir.clone().addScaledVector(I, -0.3).addScaledVector(UP, 0.35);
+      rate = 24;
+    }
+    if (!s.combat) {
+      // la poitrine s'ouvre vers l'angle : à droite, le bras gauche passe devant le corps
+      chF = dir.clone().addScaledVector(I, sd > 0 ? 2.2 * k : 0.35 * k).normalize();
+      hipF = dir.clone().addScaledVector(I, sd > 0 ? 0.8 * k : 0.15 * k).normalize();
+      look = dir.clone().addScaledVector(I, 1.1);
+    }
+    lp = V(s.plant.x - p.x, s.plant.y - p.y, s.plant.z - p.z).addScaledVector(I, -0.03);
+    // la main tend vers l'angle, le tient tout le tour, et le lâche quand il sort de portée
+    const rs = V(0, 1.38, 0).addScaledVector(I, 0.12).distanceTo(lp);
+    lpk = sm(m.lt / 0.05) * (1 - sm((u - 0.9) / 0.1)) * (1 - sm((rs - 0.78) / 0.25));
+    rate = Math.max(rate, 24);
+  } else if (mode === 'barre') {
+    /* Balancier : pendu à la barre, cambré derrière, puis les jambes fouettent vers l'avant et tirent le corps. */
+    const D = V(s.dd.x, 0, s.dd.z).normalize(),
+      H = V(s.plant.x - p.x, s.plant.y - p.y, s.plant.z - p.z),
+      r = V(-D.z, 0, D.x);
+    pel = V(0, 0.95, 0);
+    const U = H.clone().sub(pel).normalize(),
+      a = Math.atan2(-U.dot(D), U.y), // négatif : derrière la barre
+      W = D.clone().multiplyScalar(U.y).addScaledVector(UP, -U.dot(D)), // devant du corps
+      whip = sm((a + 0.35) / 0.9); // 0 cambré, 1 jambes lancées
+    pelUp = U.clone().addScaledVector(W, mix(0.3, -0.32, whip));
+    chU = U.clone().addScaledVector(W, mix(-0.12, 0.2, whip));
+    hipF = D.clone();
+    if (!s.combat) chF = D.clone().addScaledVector(r, 0.35);
+    look = D.clone().addScaledVector(UP, 0.15);
+    const leg = (x, j) => [
+      pel
+        .clone()
+        .addScaledVector(U, -mix(0.74, 0.66, whip) + 0.05 * j)
+        .addScaledVector(W, mix(-0.42 - 0.08 * j, 0.52 - 0.1 * j, whip))
+        .addScaledVector(r, x),
+      W.clone().addScaledVector(U, mix(-1.3, 0.25, whip)),
+      U.clone().addScaledVector(W, mix(-0.6, 0.6, whip)),
+    ];
+    ftL = leg(-0.09, 0);
+    ftR = leg(0.09, 1);
+    kL = kR = W.clone().addScaledVector(U, 0.3);
+    lp = H.clone().addScaledVector(r, -0.14).addScaledVector(UP, 0.03);
+    lpk = sm(m.lt / 0.05);
+    gp = pel.clone().addScaledVector(U, 0.34).addScaledVector(r, 0.36).addScaledVector(D, 0.12);
+    if (!s.combat) gd = W.clone().multiplyScalar(0.8).addScaledVector(U, m.short ? 0.3 : 0.7).normalize();
+    else gp = null;
+    gu = U.clone();
+    rate = 26;
   } else if (mode === 'air') {
     /* Saut : appel (jambe arrière tendue, genou avant haut), suspension groupée, puis les pieds cherchent le sol. */
     const dir = sp > 0.5 ? v.clone().divideScalar(sp) : F,
@@ -2602,7 +2686,7 @@ export function poseMan(m, s, dt) {
     m.tucked || 0,
     lg &&
       (s.reload > 0 ||
-        ['mantle', 'wheel', 'lroll', 'roll', 'flip', 'hang', 'wallclimb'].includes(mode) ||
+        ['mantle', 'wheel', 'lroll', 'roll', 'flip', 'hang', 'wallclimb', 'corner', 'barre'].includes(mode) ||
         s.wd > 0.5 ||
         s.spin ||
         (mode === 'vault' && !s.fast && !m.om))
@@ -2746,7 +2830,7 @@ export function poseMan(m, s, dt) {
     // regard vivant : la tête se tourne vers l'adversaire repéré, sans dépasser ce que permet le cou
     /* Où regarder, par ordre de priorité : ses mains pendant un rechargement, l'adversaire repéré,
        et de temps en temps, à l'arrêt, un coup d'œil à son arme. */
-    const busy = ['dive', 'roll', 'lroll', 'flip', 'wheel', 'mantle', 'hang', 'wallclimb', 'land', 'getup'].includes(mode),
+    const busy = ['dive', 'roll', 'lroll', 'flip', 'wheel', 'mantle', 'hang', 'wallclimb', 'corner', 'barre', 'land', 'getup'].includes(mode),
       gunP = m.gun[0]?.position;
     m.idT = still > 0.9 && !s.combat && !busy ? (m.idT || 0) + dt : 0;
     if (m.idT > (m.idN ||= 7 + Math.random() * 7)) {
