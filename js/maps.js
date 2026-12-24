@@ -983,11 +983,21 @@ export const PLUS = {
 /* Barres où se balancer, tendues entre deux murs : [axe, x, z, hauteur]. Leur jumelle est de l'autre côté.
    Chacune sert à quelque chose : passer d'une ruelle à un toit d'un seul élan, ou relancer une longue ligne. */
 export const BARRES = {
-  marche: [['z', 8.15, -6.8, 2.95], ['x', 22.6, -3.5, 2.95]],
-  depot: [['x', 11.05, -6.4, 2.95], ['z', 7.6, -9.3, 2.95]],
-  villa: [['x', 11.05, -4.45, 2.95], ['x', -12.25, -11.05, 2.95], ['x', -22.75, -8.35, 2.95]],
-  chantier: [['x', 12.15, -1.9, 2.95], ['x', -22.2, -11.5, 2.95]],
-  observatoire: [['x', 10.45, 12.05, 2.95], ['x', 23.25, -8.35, 2.95]],
+  marche: [['z', 8.15, -6.8, 2.95]],
+  depot: [['x', 11.05, -6.4, 2.95]],
+  villa: [['x', 11.05, -4.45, 2.95]],
+  chantier: [['x', 12.15, -1.9, 2.95]],
+  observatoire: [['x', 10.45, 12.05, 2.95]],
+};
+/* Barres d'angle, pour le corner swing : [x, z de l'angle, côté du vide]. Une seule par moitié de carte, exprès :
+   un lieu à connaître et à surveiller, pas un geste possible à chaque coin de rue.
+   Le premier emplacement qui existe dans le format joué est retenu, les suivants ne servent que de secours. */
+export const COINS = {
+  marche: [[17.4, -1.8, -1, 1], [7.5, -8.4, -1, 1], [1.7, 1.7, 1, 1]],
+  depot: [[7, -2.2, -1, 1]],
+  villa: [[14.5, 5.5, -1, -1], [10, 7, 1, -1], [9.5, -4.8, -1, -1]],
+  chantier: [[22, -2.2, 1, 1], [9.4, -13, 1, 1], [3, 3.6, -1, 1]],
+  observatoire: [[12.5, -2, -1, 1], [9, 11.4, 1, -1], [5.6, 6, 1, 1]],
 }; // prettier-ignore
 /* Garde une barre seulement si deux murs la tiennent vraiment dans ce format, et que le passage est libre. */
 function tendre(boxes, [ax, x, z, y]) {
@@ -1184,6 +1194,19 @@ export function buildMap(i, f, plus) {
     .filter(([, x, z]) => Math.abs(x) < hx && Math.abs(z) < inz)
     .map((q) => tendre(boxes, q))
     .filter(Boolean); // prettier-ignore
+  // une barre d'angle ne reste que si son mur existe dans ce format et que le tour est libre
+  const plein = (x, z, y) => boxes.some((q) => q.t !== 'floor' && x > q.x1 && x < q.x2 && z > q.z1 && z < q.z2 && q.y1 < y && q.y2 > y),
+    libre = ({ x, z, sx, sz }) =>
+      [0.15, 2.2, 2.7].every((y) => plein(x - sx * 0.1, z - sz * 0.1, y)) &&
+      [0.25, 0.7, 1.2].every((r) =>
+        [0.5, 1.5, 2.8].every((y) => !plein(x + sx * r, z + sz * r, y) && !plein(x + sx * r, z - sz * 0.1, y) && !plein(x - sx * 0.1, z + sz * r, y)),
+      ) &&
+      [1, 2, 3].every((d) => !plein(x + sx * 0.9, z - sz * d, 0.5) && !plein(x - sx * d, z + sz * 0.9, 0.5)) &&
+      Math.abs(x + sx) < hx && Math.abs(z + sz) < inz, // prettier-ignore
+    angles =
+      (COINS[M.id] || [])
+        .map(([x, z, sx, sz]) => [{ x, z, sx, sz, y: 2.6 }, { x: -x, z: -z, sx: -sx, sz: -sz, y: 2.6 }])
+        .find((q) => q.every(libre)) || [];
   const clear = (x, z) =>
     !boxes.some(
       (b) => b.t !== 'floor' && x > b.x1 - 0.55 && x < b.x2 + 0.55 && z > b.z1 - 0.55 && z < b.z2 + 0.55 && b.y1 < 1.9,
@@ -1216,6 +1239,7 @@ export function buildMap(i, f, plus) {
     spawns: [A, R],
     extra,
     bars,
+    angles,
     col: M.col,
     n: M.n,
     zones,

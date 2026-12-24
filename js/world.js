@@ -1,6 +1,6 @@
 // Décor : boîtes fusionnées par matière, quadrillage au mètre, panneaux, ciel, cibles.
 import * as THREE from 'three';
-import { B, BARS0, COL } from './level.js';
+import { ANG0, AO, B, BARS0, COL, FACADES } from './level.js';
 // ---- Frutiger Aero ----
 // carreaux de verre laqué : joints clairs, grain à peine visible
 const grid = (() => {
@@ -316,6 +316,38 @@ function tubes(group, L) {
     group.add(g);
   }
 }
+// barre d'angle : tube rouge en biais devant l'angle, tenu par deux pattes
+function coins(group, L) {
+  const m = new THREE.MeshStandardMaterial({ color: '#f0203a', roughness: 0.25, metalness: 0.15, emissive: '#ff0a2a', emissiveIntensity: 0.3 }),
+    k = new THREE.MeshStandardMaterial({ color: '#f4fbff', roughness: 0.35 }),
+    tube = (a, b, r, mt) => {
+      const d = b.clone().sub(a),
+        q = new THREE.Mesh(new THREE.CylinderGeometry(r, r, d.length(), 14), mt);
+      q.position.copy(a).addScaledVector(d, 0.5);
+      q.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
+      q.castShadow = true;
+      group.add(q);
+    };
+  for (const b of L) {
+    const P = (x, z) => new THREE.Vector3(b.x + b.sx * x, b.y, b.z + b.sz * z),
+      a = P(AO, 0.02),
+      c = P(0.02, AO);
+    tube(a, c, 0.06, m);
+    tube(a, P(0, -0.34), 0.045, m);
+    tube(c, P(-0.34, 0), 0.045, m);
+    for (const q of [a, c]) {
+      const s = new THREE.Mesh(new THREE.SphereGeometry(0.075, 14, 10), m);
+      s.position.copy(q);
+      group.add(s);
+    }
+    for (const [x, z, r] of [[0.02, -0.34, 'z'], [-0.34, 0.02, 'x']]) {
+      const s = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.05, 18), k);
+      s.position.copy(P(x, z));
+      s.rotation[r] = Math.PI / 2;
+      group.add(s);
+    }
+  } // prettier-ignore
+}
 export function showMap(scene, map) {
   if (cur) {
     scene.remove(cur);
@@ -333,6 +365,7 @@ export function showMap(scene, map) {
   blocks(cur, [...map.boxes, ...grass(map.boxes)], map.col);
   ivy(cur, map.boxes);
   if (map.bars?.length) tubes(cur, map.bars);
+  if (map.angles?.length) coins(cur, map.angles);
   for (const k of [1, -1]) {
     const m = sign(map.n.toUpperCase(), { w: 7, h: 1.8 });
     m.position.set(0, 4.4, k * (map.lim.z2 - 0.03));
@@ -341,10 +374,41 @@ export function showMap(scene, map) {
   }
   scene.add(cur);
 }
+/* Fenêtres des immeubles : une rangée par étage de 3 m, cadre blanc et vitre turquoise. */
+function fenetres(parent, L) {
+  const cad = [],
+    vit = [];
+  for (const b of L)
+    for (const ax of ['x', 'z']) {
+      const lo = b[ax + '1'],
+        hi = b[ax + '2'],
+        n = Math.floor((hi - lo - 0.8) / 2.1),
+        o = ax === 'x' ? 'z' : 'x';
+      if (n < 1) continue;
+      const g = (hi - lo) / n;
+      for (let y = b.y1 + 1; y + 1.3 < b.y2 - 0.25; y += 2.9)
+        for (let i = 0; i < n; i++) {
+          const c = lo + g * (i + 0.5);
+          for (const s of [-1, 1]) {
+            const f = s < 0 ? b[o + '1'] : b[o + '2'],
+              q = (r, e) => ({ [ax + '1']: c - r, [ax + '2']: c + r, [o + '1']: Math.min(f, f + s * e), [o + '2']: Math.max(f, f + s * e) });
+            cad.push({ ...q(0.68, 0.02), y1: y - 0.08, y2: y + 1.38 });
+            vit.push({ ...q(0.6, 0.032), y1: y, y2: y + 1.3 });
+          }
+        }
+    }
+  for (const [l, col, r] of [[cad, '#ffffff', 0.4], [vit, '#38bfe2', 0.08]]) {
+    const m = new THREE.Mesh(merged(l), gel({ color: col, vertexColors: true, roughness: r, metalness: r < 0.2 ? 0.15 : 0 }));
+    m.receiveShadow = true;
+    parent.add(m);
+  } // prettier-ignore
+}
 export function build(scene, base) {
   blocks(base, [...B, ...grass(B)]);
   ivy(base, B);
   if (BARS0.length) tubes(base, BARS0);
+  coins(base, ANG0);
+  fenetres(base, FACADES);
   scene.add(makeSky());
   scene.fog = new THREE.Fog('#bfe6fa', 110, 380);
   let sd = 7;
@@ -532,21 +596,22 @@ export function build(scene, base) {
   const A = '#1f7fe0',
     T = '#17a9c9';
   put(sign('PARCOURS', { w: 5, h: 1.3 }), -8.6, 0.02, 0, Math.PI / 2, true);
-  put(sign('STAND DE TIR', { w: 5, h: 1.3 }), 8.6, 0.02, 0, -Math.PI / 2, true);
-  put(sign('COUVERTS', { w: 5, h: 1.3 }), 6.5, 0.02, -9.5, 0, true);
+  put(sign('STAND DE TIR', { w: 5, h: 1.3 }), 9.6, 0.02, -1.6, -Math.PI / 2, true);
+  put(sign('ARRIVÉE', { w: 5, h: 1.3 }), 0, 0.02, -13.4, 0, true);
+  put(sign('ATELIER', { w: 5, h: 1.3 }), 31.4, 0.02, -15.6, -Math.PI / 2, true);
   put(sign('ARÈNE', { w: 5, h: 1.3 }), 0, 0.02, 10.5, Math.PI, true);
-  put(sign('Parcours', { w: 5, h: 1.5, bg: T, sub: 'Huit étapes contre la montre' }), -11.95, 2.2, -6.9, Math.PI / 2);
+  put(sign('Parcours', { w: 4.4, h: 1.3, bg: T, sub: 'Dix étapes, par les toits' }), -13.92, 2.4, -6, Math.PI / 2);
   put(sign('Stand de tir', { w: 5, h: 1.5, bg: A, sub: 'Cibles à 10, 20, 35 et 50 m' }), 12.95, 2.2, -10, -Math.PI / 2);
-  put(sign('Arène', { w: 4, h: 1.2, bg: '#4fae1e', sub: 'Bots et ralenti par ligne de vue' }), 5.4, 3.2, 14.35, Math.PI);
-  put(sign('Couvert', { w: 4, h: 1.2, bg: '#0f9ad6', sub: 'Avance de muret en muret' }), 2.2, 2.3, -14.9, 0);
-  // étapes du parcours
-  const st = (t, s, x, y, z, ry) => put(sign(t, { w: 2.4, h: 0.8, bg: T, sub: s, size: 130 }), x, y, z, ry);
-  st('Saute le muret', 'en sprintant', -18, 2.4, -3.97, 0);
-  st('Glisse', 'sprint puis accroupi', -28.5, 2.4, -3.97, 0);
-  st('Grimpe', 'saute face au mur', -36.2, 2.6, -3.97, 0);
-  st('Cours sur le mur', 'saut, garde la direction', -45.97, 3.6, 1.4, Math.PI / 2);
-  st('D’un mur à l’autre', 'saute, puis saute encore', -38.02, 4.4, -24, -Math.PI / 2).position.set(-37.96, 5, -20.95);
-  st('Plonge', 'shootdodge dans la vitre', -23.6, 6.6, -23.97, 0);
+  put(sign('Arène', { w: 4, h: 1.2, bg: '#4fae1e', sub: 'Trois hauteurs, bots' }), 5.4, 3.2, 14.35, Math.PI);
+  // atelier : nom de chaque module
+  const at = (t, s, x, y, z, ry = 0) => put(sign(t, { w: 3, h: 0.95, bg: '#e8a400', sub: s, size: 130 }), x, y, z, ry);
+  at('Speed vault', 'sprint vers le muret', 38.2, 0.03, -14.9).rotation.set(-Math.PI / 2, 0, 0);
+  at('Glissade', 'sprint puis accroupi', 46.5, 0.03, -14.7).rotation.set(-Math.PI / 2, 0, 0);
+  at('Wallrun', 'saute, garde la direction', 42, 3.6, -30.96);
+  at('Barres', 'orange devant, rouge à l’angle', 56, 1.7, -24.97);
+  at('Grimper', '2, 4,6 et 8,6 m', 40, 3.4, -39.97);
+  at('Salto mural', 'recule en sautant contre', 50.4, 2.6, -44.17);
+  at('Vitre', 'sprinte dedans, ou plonge', 54.17, 2.8, -39.4, -Math.PI / 2);
   for (const d of [10, 20, 35, 50]) put(sign(d + ' m', { w: 2.4, h: 0.9, size: 220 }), 18 + d, 0.02, -12, -Math.PI / 2, true);
   const line = new THREE.Mesh(new THREE.PlaneGeometry(0.15, 24), new THREE.MeshBasicMaterial({ color: A }));
   line.rotation.x = -Math.PI / 2;
