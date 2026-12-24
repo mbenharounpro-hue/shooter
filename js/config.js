@@ -178,17 +178,18 @@ export const WEAPONS = [
     chamber: true, // une cartouche à remonter entre deux tirs
     name: 'Fusil à pompe',
     tag: 'Pompe',
-    role: 'Contact, 0 à 8 m',
+    role: 'Contact, 0 à 7 m',
     mag: 7,
     rate: 1.45,
     dmg: 14.5, // au torse, 7 plombs sur 9 suffisent de près
-    near: 6,
-    far: 16,
-    min: 0.25,
-    ads: 0.042,
-    hip: 0.052,
-    move: 0.001,
-    stunt: 0.05,
+    near: 7,
+    far: 18,
+    min: 0.35,
+    // rayon de la gerbe : elle tient sur un torse jusqu'à 5 m en visant, 4 m sans viser
+    ads: 0.035,
+    hip: 0.047,
+    move: 0.0009,
+    stunt: 0.045,
     walk: 3.8,
     draw: 0.3,
     kick: 0.035,
@@ -243,8 +244,31 @@ export const ZONE = {
   arm: { n: 'Bras', k: 0.7, shake: 0.45 },
   leg: { n: 'Jambe', k: 0.72, slow: 0.7 },
 };
-// Portée (m) où un seul plomb de pompe dans la tête suffit. Au-delà, il faut en grouper plusieurs.
-export const POMPE_HEAD = 12;
+/* Pompe. La gerbe est régulière : un plomb au centre, trois autour, cinq au bord, le tout tourné au hasard à chaque tir.
+   Même visée, même résultat : la distance et la précision décident, pas la chance.
+   Tête : il faut y loger ce nombre de plombs du même tir, donc la viser vraiment. */
+export const POMPE_HEAD = 2;
+const RONDS = [[1, 0], [3, 0.46], [5, 0.95]]; // prettier-ignore
+export function gerbe(d, sp, n = 9) {
+  const r = Math.hypot(d.x, d.z) || 1e-6,
+    ax = { x: d.z / r, y: 0, z: -d.x / r },
+    ay = { x: ax.z * d.y - ax.y * d.z, y: ax.x * d.z - ax.z * d.x, z: ax.y * d.x - ax.x * d.y },
+    t0 = Math.random() * Math.PI * 2,
+    out = [];
+  for (const [k, q] of RONDS)
+    for (let i = 0; i < k && out.length < n; i++) {
+      const a = t0 + (i / k + q * 0.23) * Math.PI * 2 + (Math.random() - 0.5) * 0.3,
+        m = sp * (q + (Math.random() - 0.5) * 0.14),
+        u = Math.cos(a) * m,
+        v = Math.sin(a) * m,
+        e = d.clone();
+      e.x += ax.x * u + ay.x * v;
+      e.y += ay.y * v;
+      e.z += ax.z * u + ay.z * v;
+      out.push(e.normalize());
+    }
+  return out;
+}
 export const PRESETS = {
   Souple: { headKill: 0, regenMax: 100, killHeal: 40, lockTime: 3, botSkill: 0.35, botDamage: 8 },
   Exigeant: { headKill: 1, regenMax: 50, killHeal: 25, lockTime: 1.3, botSkill: 0.6, botDamage: 14 },

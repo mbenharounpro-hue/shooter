@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { C, COVER, DEF, NETDEF, TUNE, WEAPONS, PRESETS, POMPE_HEAD, ZONE, falloff, kitOk } from './config.js';
+import { C, COVER, DEF, NETDEF, TUNE, WEAPONS, PRESETS, POMPE_HEAD, ZONE, falloff, gerbe, kitOk } from './config.js';
 import {
   B,
   R,
@@ -2259,7 +2259,8 @@ const stName = () => (P.st === 'move' && !P.g && P.coy < 0.02 ? 'air' : P.st);
 // ---------- armes et balles ----------
 const shots = [];
 const wpn = () => WEAPONS[P.w];
-let roomT = 0,
+let gerR = 60,
+  roomT = 0,
   wallN = 0;
 // une décharge de pompe dans un mur : trois impacts suffisent à l'oreille
 const wallSnd = (e, d) => wallN++ < 3 && heard(e, () => S.wall(d));
@@ -2391,6 +2392,22 @@ const armed = () => {
   if (!c || !P.cover) return true;
   return P.blind ? c.bw > 0.82 : c.aw > 0.86 && Math.abs(c.ln - P.lean) < 0.09;
 };
+// dispersion du prochain tir, en radians : sert au tir et au cercle du viseur
+function spread(w) {
+  const hs = hsp(),
+    still = w.scope && scoped && ['dive', 'land', 'lroll'].includes(P.st), // shootdodge à la lunette : la balle va où l'on vise
+    tricky = ['dive', 'land', 'wallrun', 'slide', 'vault', 'wheel', 'flip'].includes(P.st) && !still,
+    ads = M2 && (!w.scope || scoped);
+  let sp = tricky ? w.stunt : (ads ? w.ads : w.hip) + Math.min(0.03, hs * w.move * (ads ? 0.6 : 1)) + (P.g ? 0 : 0.015);
+  if (still) sp = 0.0025;
+  if (w.scope && scoped && P.scT < 0.3) sp = Math.min(sp, 0.0015); // quick scope : juste à l'ouverture, même en mouvement ou en l'air
+  if (P.blind) sp = Math.max(sp, w.hip) + 0.045;
+  if (P.st === 'hang') sp += 0.008; // une seule main
+  if (P.shakeT > 0) sp += 0.022;
+  if (P.heavy > 0) sp += 0.03;
+  if (P.ducking) sp += 0.02; // tirer pendant qu'on s'accroupit coûte en précision
+  return sp;
+}
 function fire() {
   const w = wpn();
   if (!armed()) {
@@ -2432,24 +2449,17 @@ function fire() {
     if (q) mz.copy(sh).addScaledVector(v, Math.max(0, q.t - 0.05)); // canon dans l'ennemi : le tir part de plus près
   }
   stats.shot++;
-  const hs = hsp(),
-    still = w.scope && scoped && ['dive', 'land', 'lroll'].includes(P.st), // shootdodge à la lunette : la balle va où l'on vise
-    tricky = ['dive', 'land', 'wallrun', 'slide', 'vault', 'wheel', 'flip'].includes(P.st) && !still,
-    ads = M2 && (!w.scope || scoped);
-  let sp = tricky ? w.stunt : (ads ? w.ads : w.hip) + Math.min(0.03, hs * w.move * (ads ? 0.6 : 1)) + (P.g ? 0 : 0.015);
-  if (still) sp = 0.0025;
-  if (w.scope && scoped && P.scT < 0.3) sp = Math.min(sp, 0.0015); // quick scope : juste à l'ouverture, même en mouvement ou en l'air
-  if (P.blind) sp = Math.max(sp, w.hip) + 0.045;
-  if (P.st === 'hang') sp += 0.008; // une seule main
-  if (P.shakeT > 0) sp += 0.022;
+  const sp = spread(w);
   P.flow = 0;
-  if (P.heavy > 0) sp += 0.03;
-  if (P.ducking) sp += 0.02; // tirer pendant qu'on s'accroupit coûte en précision
+  const fan = w.pellets > 1 ? gerbe(d, sp, w.pellets) : null,
+    grp = fan && new Map(); // plombs de ce tir déjà logés dans la tête de chacun
   for (let i = 0; i < w.pellets; i++) {
-    const e = d
-      .clone()
-      .add(V(rnd(sp, -sp), rnd(sp, -sp), rnd(sp, -sp)))
-      .normalize();
+    const e = fan
+      ? fan[i]
+      : d
+          .clone()
+          .add(V(rnd(sp, -sp), rnd(sp, -sp), rnd(sp, -sp)))
+          .normalize();
     if (P.blind) {
       // la dispersion ne renvoie pas la balle dans son propre abri
       const r = P.bo ? rgt(yaw).multiplyScalar(Math.sign(P.bo)) : V(0, 1, 0),
@@ -2470,6 +2480,7 @@ function fire() {
       head: w.head,
       from: P,
       wid: w.id,
+      grp,
     });
   }
   if (NET.on) {
@@ -3145,6 +3156,13 @@ function reward(name, head, st, net) {
   HUD.style(name, { head, fig: st });
 }
 // Joueur distant : je décide de l'impact, il applique les dégâts
+// une balle en tête suffit ; au pompe, il faut deux plombs du même tir : la tête se vise, elle ne se gagne pas à la loterie
+function headTap(s, b) {
+  if (!s.grp) return s.wid !== 'pompe';
+  const n = (s.grp.get(b) || 0) + 1;
+  s.grp.set(b, n);
+  return n >= POMPE_HEAD;
+}
 function hitNet(b, s, part, e) {
   if (b.alive && b.prot && NET.fight()) {
     Fx.burst(e, 5, '#9fe8df', 2);
@@ -3152,7 +3170,7 @@ function hitNet(b, s, part, e) {
   }
   if (!b.alive || !NET.fight() || b.away) return Fx.burst(e, 4, '#f0a070', 2);
   const z = ZONE[part],
-    oneTap = s.melee || s.wp.one || (part === 'head' && (s.wid !== 'pompe' || s.gone < POMPE_HEAD)),
+    oneTap = s.melee || s.wp.one || (part === 'head' && headTap(s, b)),
     d = oneTap ? 200 : s.dmg * falloff(s.wp, s.gone) * z.k;
   flinch(b.m, s.d, part === 'head' ? 1.3 : 0.8, part);
   b.flash = 0.07;
@@ -3190,7 +3208,7 @@ function feelKill(head) {
 function hitBot(b, s, part, e) {
   if (!b.alive) return;
   const z = ZONE[part],
-    oneTap = s.melee || s.wp.one || (part === 'head' && (s.wid !== 'pompe' || s.gone < POMPE_HEAD)),
+    oneTap = s.melee || s.wp.one || (part === 'head' && headTap(s, b)),
     d = oneTap ? Math.max(100, b.hp) : s.dmg * falloff(s.wp, s.gone) * z.k;
   if (b.hp >= 100) {
     b.t0 = now;
@@ -4275,6 +4293,19 @@ function hud(dt) {
       (X.cross.dyn ? pm.rec * 7 : 0);
   cr.style.setProperty('--g', gap + 'px');
   cr.hidden = P.st === 'dead' || !started || scoped;
+  {
+    // pompe : le cercle montre où iront les plombs sur ce qui est visé
+    const on = w.pellets > 1 && !cr.hidden,
+      e = $('#gerbe');
+    e.hidden = !on;
+    if (on) {
+      const { pt } = aimPoint(),
+        D = cl(pt.distanceTo(pm.muzzle[0]), 1, 25),
+        r = (((spread(w) * D) / Math.max(1.5, pt.distanceTo(cam.position))) * innerHeight) / 2 / Math.tan((cam.fov * Math.PI) / 360);
+      gerR += (r - gerR) * (1 - Math.exp(-18 * dt));
+      e.style.setProperty('--r', gerR.toFixed(1) + 'px');
+    }
+  }
   hm -= dt;
   $('#hm').className = hm > 0 ? 'v ' + hmK : '';
   hurtA = Math.max(0, hurtA - dt * 1.3);
@@ -4720,14 +4751,11 @@ const NET = createNet({
       n = V(d.x, d.y, d.z);
     if (n.lengthSq() < 0.5 || !b.s) return;
     n.normalize();
-    for (let i = 0; i < Math.min(8, W_.pellets); i++) {
-      const s = W_.pellets > 1 ? W_.ads : 0;
+    const fan = W_.pellets > 1 ? gerbe(n, W_.hip, W_.pellets) : null;
+    for (let i = 0; i < W_.pellets; i++) {
       shots.push({
         p: mz.clone(),
-        d: n
-          .clone()
-          .add(V(rnd(s, -s), rnd(s, -s), rnd(s, -s)))
-          .normalize(),
+        d: fan ? fan[i] : n.clone(),
         v: W_.speed,
         life: 1.4,
         gone: 0,
