@@ -364,11 +364,12 @@ export function showMap(scene, map) {
   cur = new THREE.Group();
   blocks(cur, [...map.boxes, ...grass(map.boxes)], map.col);
   ivy(cur, map.boxes);
+  if (map.fen) fenetres(cur, map.boxes.filter((b) => map.fen.includes(b.c || b.t)).map((b) => (b.t === 'wall' ? { ...b, y1: 3.2 } : b)));
   if (map.bars?.length) tubes(cur, map.bars);
   if (map.angles?.length) coins(cur, map.angles);
   for (const k of [1, -1]) {
-    const m = sign(map.n.toUpperCase(), { w: 7, h: 1.8 });
-    m.position.set(0, 4.4, k * (map.lim.z2 - 0.03));
+    const m = sign(map.n.toUpperCase(), map.fen ? { w: 7.6, h: 1.9, bg: '#17a9c9' } : { w: 7, h: 1.8 });
+    m.position.set(0, 4.7, k * (map.lim.z2 - 0.06));
     m.rotation.y = k > 0 ? Math.PI : 0;
     cur.add(m);
   }

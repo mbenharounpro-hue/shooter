@@ -87,8 +87,10 @@ dalle(-1.9, 1.9, -1.9, 1.9, 6);
 for (const [x, z] of [[-2.8, -2.8], [2.8, -2.8], [-2.8, 2.8], [2.8, 2.8]]) bx(x - 0.2, x + 0.2, z - 0.2, z + 0.2, 0, 2.7, 'high'); // prettier-ignore
 for (let i = 0; i < 9; i++) bx(3 + i * 0.42, 3 + (i + 1) * 0.42, 0.9, 3, 0, 3 - (i + 1) * 0.31, 'stair');
 // portique de la porte nord : barre orange entre les deux pavillons
-potence(0, -11, 5.4);
-potence(0, -7, 5.4);
+potence(0, -11, 6.1);
+potence(0, -7, 6.1);
+dalle(-6, -3.8, -10.4, -7.6, 3); // plongeoirs : on saute de là vers la barre
+dalle(3.8, 6, -10.4, -7.6, 3);
 
 // --- parcours : la rue des murets, puis une boucle sur les toits, retour par la porte nord
 immeuble(-35, -14, -8, -4, 3.4, 'toitB');
@@ -101,8 +103,9 @@ immeuble(-48, -37, -8, 8, 3, 'toitA');
 bx(-48.6, -48, -26, 8, 0, 8.4, 'run');
 immeuble(-48, -38, -32, -20, 3, 'toitC');
 bx(-42, -39.5, -31.6, -31.2, 3, 4.2, 'low');
-potence(-33, -28.4, 5.4);
-potence(-33, -23.6, 5.4);
+potence(-33, -28.4, 6.1);
+potence(-33, -23.6, 6.1);
+dalle(-38, -36.6, -28, -24, 3);
 immeuble(-28, -17, -32, -20, 4.5, 'toitB');
 immeuble(-17, -8, -33, -23, 8.4, 'toitC');
 immeuble(-5, 2, -34, -27, 6, 'toitA');
@@ -193,8 +196,8 @@ sy(8.4, 9, -3.4, -0.6, 0, 1.2, 'low');
 sy(16, 19, -3.4, -2.8, 0, 1.2, 'low');
 sy(8, 9.2, 8.6, 10, 0, 2.3, 'high');
 // portiques des barres orange, entre le balcon et l'immeuble
-sy(9, 9.4, -9.1, -8.7, 0, 5.6, 'high');
-sy(9, 9.4, -5.6, -5.2, 0, 5.6, 'high');
+sy(9, 9.4, -9.1, -8.7, 0, 6.5, 'high');
+sy(9, 9.4, -5.6, -5.2, 0, 6.5, 'high');
 
 /* Calcule ce qui dépend des voisins : murs où l'on peut courir, sens de montée des marches. */
 export function prep(L) {
@@ -221,11 +224,11 @@ const BLIM = { x1: -53.6, x2: 77.6, z1: -51.6, z2: 53.6 };
 export const LIM = { ...BLIM };
 // barres où se balancer : axe 'x' ou 'z', milieu (x, z), hauteur y, demi-longueur h
 export const BARS0 = [
-  { ax: 'z', x: 0, z: -9, y: 5.05, h: 1.85 }, // hub, porte nord
-  { ax: 'z', x: -33, z: -26, y: 5.05, h: 2.25 }, // parcours
+  { ax: 'z', x: 0, z: -9, y: 5.8, h: 1.85 }, // hub, porte nord
+  { ax: 'z', x: -33, z: -26, y: 5.9, h: 2.25 }, // parcours
   { ax: 'x', x: 56, z: -22.6, y: 2.95, h: 1.95 }, // atelier
-  { ax: 'z', x: 9.2, z: 33 - 7.15, y: 5.25, h: 1.6 }, // arène
-  { ax: 'z', x: -9.2, z: 33 + 7.15, y: 5.25, h: 1.6 },
+  { ax: 'z', x: 9.2, z: 33 - 7.15, y: 6.1, h: 1.6 }, // arène
+  { ax: 'z', x: -9.2, z: 33 + 7.15, y: 6.1, h: 1.6 },
 ];
 export const BARS = [...BARS0];
 export function setWorld(map) {

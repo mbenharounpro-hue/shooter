@@ -545,7 +545,7 @@ export function poseMan(m, s, dt) {
   const hW = mode === 'hang' || mode === 'wallclimb' ? yawOf(V(-s.n.x, 0, -s.n.z)) : 0,
     hA = mode === 'hang' && s.combat ? wrap(s.aimYaw - hW) : 0;
   if (mode === 'hang' || mode === 'wallclimb') want = hW + hA * 0.55;
-  if (['dive', 'land', 'lroll', 'roll', 'slide', 'vault', 'mantle', 'wheel', 'getup'].includes(mode) && s.dd && !face)
+  if (['dive', 'land', 'lroll', 'roll', 'slide', 'vault', 'mantle', 'over', 'wheel', 'getup'].includes(mode) && s.dd && !face)
     want = yawOf(V(s.dd.x, 0, s.dd.z));
   // roulade : de côté et en arrière, ou dès qu'on vise, le corps reste face à l'avant, comme en course
   if (mode === 'roll') {
@@ -572,7 +572,7 @@ export function poseMan(m, s, dt) {
       jolt(m.jCh, back, 3);
       jolt(m.jHd, back, 3.5);
     } else if (mode === 'roll' || mode === 'lroll') jolt(m.jHd, D, 6);
-    else if (mode === 'vault' || mode === 'mantle' || mode === 'wheel') {
+    else if (mode === 'vault' || mode === 'mantle' || mode === 'over' || mode === 'wheel') {
       jolt(m.jCh, D, 2.5);
       jolt(m.jHd, D, 2);
     } else if (mode === 'land' && m.was === 'dive') {
@@ -2138,6 +2138,85 @@ export function poseMan(m, s, dt) {
     kL = kR = C.clone().addScaledVector(UP, 0.25);
     lp = V(s.plant.x - p.x, s.plant.y - p.y + 0.04, s.plant.z - p.z);
     lpk = sm((u - 0.03) / 0.15) * (1 - sm((u - 0.5) / 0.2));
+  } else if (mode === 'over') {
+    /* Par-dessus un mur fin : les deux mains prennent l'arête, le corps se hisse et se couche sur la main gauche pendant que
+       les jambes passent à droite, au ras du mur. La gauche plonge la première de l'autre côté, la droite suit, buste redressé.
+       Le bassin est réglé sur l'arête réelle : il passe à une main au-dessus, jamais plus haut. */
+    const D = V(s.dd.x, 0, s.dd.z).normalize(),
+      r = V(-D.z, 0, D.x),
+      u = cl(s.prog, 0, 1),
+      edge = V(s.plant.x - p.x, s.plant.y - p.y, s.plant.z - p.z),
+      eD = edge.dot(D) - 0.05, // face avant
+      at = (x, y, z) => V(0, y, 0).addScaledVector(r, x).addScaledVector(D, z),
+      crv = (K) => {
+        // passe par chaque repère sans s'y arrêter
+        let k = 0;
+        while (k < K.length - 2 && u > K[k + 1][0]) k++;
+        const a = K[Math.max(0, k - 1)],
+          b = K[k],
+          c = K[k + 1],
+          d = K[Math.min(K.length - 1, k + 2)],
+          h = c[0] - b[0],
+          t = cl((u - b[0]) / h, 0, 1);
+        return b.slice(1).map((_, j) => {
+          const n = j + 1,
+            m1 = ((c[n] - a[n]) / (c[0] - a[0] || 1)) * h,
+            m2 = ((d[n] - b[n]) / (d[0] - b[0] || 1)) * h;
+          return (2 * t ** 3 - 3 * t * t + 1) * b[n] + (t ** 3 - 2 * t * t + t) * m1 + (3 * t * t - 2 * t ** 3) * c[n] + (t ** 3 - t * t) * m2;
+        });
+      };
+    if (m.lt === 0) {
+      // épaisseur du mur, lue sur le décor
+      let w = 0.1;
+      while (w < 1.3 && groundAt(s.plant.x + D.x * w, s.plant.z + D.z * w, s.plant.y + 0.1) > s.plant.y - 0.1) w += 0.1;
+      m.ovw = w + 0.05;
+    }
+    const w = m.ovw || 0.5,
+      lie = sm((u - 0.14) / 0.3) * (1 - sm((u - 0.62) / 0.26)),
+      fold = sm((u - 0.06) / 0.2) * (1 - sm((u - 0.4) / 0.3)), // le buste plonge par-dessus l'arête avant les jambes
+      [py] = crv([[0, -0.62], [0.12, -0.5], [0.3, -0.14], [0.46, 0.2], [0.58, 0.28], [0.74, 0.24], [0.88, 0.26], [1, 0.34]]); // prettier-ignore
+    rate = 30;
+    m.qk = 0;
+    // au départ le corps pend sous l'arête, à la fin il est déjà presque déplié
+    pel = at(-0.05 * lie, Math.max(mix(0.6, 0.1, sm(u / 0.18)), edge.y + py), mix(-0.15, 0.04, sm((u - 0.2) / 0.3)));
+    pelUp = UP.clone().multiplyScalar(1 - 0.55 * lie).addScaledVector(D, 0.1 + 0.18 * lie).addScaledVector(r, -0.95 * lie); // prettier-ignore
+    chU = UP.clone().multiplyScalar(1 - 0.22 * lie).addScaledVector(D, 0.12 + 0.36 * lie + 0.62 * fold).addScaledVector(r, -0.66 * lie); // prettier-ignore
+    hipF = D.clone().addScaledVector(r, -0.25 * lie).addScaledVector(UP, -0.1 * lie);
+    chF = D.clone().addScaledVector(r, 0.14 * lie);
+    look = s.combat ? aim.clone() : D.clone().add(V(0, 0.4 * (1 - sm(u / 0.35)) - 0.35 * sm((u - 0.4) / 0.3), 0));
+    // un pied sous l'arête reste devant la face ; entre les deux faces, il passe au-dessus
+    const clear = ([x, y, z]) => {
+      const q = at(x, y, z).add(pel),
+        d = q.dot(D),
+        up = cl((q.y - edge.y) / 0.16, 0, 1);
+      if (u < 0.45) return d > eD - 0.13 ? q.addScaledVector(D, (eD - 0.13 - d) * (1 - up)) : q;
+      const inn = cl((d - eD + 0.12) / 0.1, 0, 1) * cl((eD + w + 0.14 - d) / 0.14, 0, 1);
+      if (q.y < edge.y + 0.1) q.y = mix(q.y, edge.y + 0.1, inn);
+      return q;
+    };
+    ftL = [
+      clear(crv([[0, -0.1, -0.86, 0.1], [0.14, 0.02, -0.7, 0.06], [0.28, 0.5, -0.5, 0.02], [0.42, 0.72, -0.12, 0.26], [0.54, 0.54, 0.08, 0.58], [0.68, 0.1, -0.1, 0.78], [0.82, -0.08, -0.55, 0.6], [1, -0.1, -0.78, 0.34]])), // prettier-ignore
+      D.clone().multiplyScalar(1 - 0.5 * lie).addScaledVector(UP, 0.15 - 0.1 * lie).addScaledVector(r, 0.6 * lie), // prettier-ignore
+    ];
+    ftR = [
+      clear(crv([[0, 0.1, -0.88, -0.08], [0.14, 0.14, -0.8, -0.2], [0.28, 0.42, -0.6, -0.16], [0.42, 0.7, -0.16, -0.12], [0.56, 0.8, 0.12, -0.08], [0.7, 0.6, 0.08, 0.26], [0.82, 0.24, -0.06, 0.6], [1, 0.1, -0.5, 0.5]])), // prettier-ignore
+      D.clone().multiplyScalar(1 - 0.75 * lie).addScaledVector(UP, 0.05 - 0.2 * lie).addScaledVector(r, 0.75 * lie), // prettier-ignore
+    ];
+    const op = sm((u - 0.06) / 0.18);
+    kL = D.clone().multiplyScalar(mix(0.9, 0.55, op * (1 - sm((u - 0.5) / 0.2)))).addScaledVector(r, 0.7 * lie).addScaledVector(UP, 0.45); // prettier-ignore
+    kR = D.clone().multiplyScalar(mix(0.7, 0.35, lie)).addScaledVector(r, 0.25 + 0.6 * lie).addScaledVector(UP, 0.4 + 0.35 * lie); // prettier-ignore
+    // main gauche : elle tire sur l'arête, se retourne à plat au milieu du mur et pousse jusqu'à ce que la hanche soit passée
+    lp = edge
+      .clone()
+      .addScaledVector(r, -0.22)
+      .addScaledVector(D, mix(0, Math.min(w * 0.6, 0.42), sm((u - 0.3) / 0.16)))
+      .add(V(0, 0.035 + 0.06 * Math.sin(Math.PI * cl((u - 0.3) / 0.16, 0, 1)), 0));
+    lpk = sm(u / 0.05) * (1 - sm((u - 0.68) / 0.18));
+    // main droite et arme : l'avant-bras croche l'arête, passe le premier, puis s'écarte pour l'équilibre
+    const [gx, gy, gz] = crv([[0, 0.2, 0.08, 0.06], [0.2, 0.2, 0.16, 0.12], [0.4, 0.26, 0.42, 0.4], [0.6, 0.3, 0.66, 0.46], [0.8, 0.4, 0.62, 0.42], [1, 0.34, 0.9, 0.36]]); // prettier-ignore
+    gp = at(gx, edge.y + gy, mix(eD, 0, sm((u - 0.3) / 0.3)) + gz);
+    gd = D.clone().addScaledVector(UP, 0.45 * (1 - sm(u / 0.4)) + 0.05).addScaledVector(r, 0.18 * lie).normalize(); // prettier-ignore
+    gu = UP.clone();
   } else if (mode === 'mantle' && s.fast) {
     /* Montée rapide, en quatre appuis : la main gauche accroche, le buste se plie par-dessus l'arête, le pied droit passe
        par le côté et se pose sur le toit, puis il pousse et la jambe gauche passe devant : on ressort en courant. */
@@ -2380,7 +2459,7 @@ export function poseMan(m, s, dt) {
   T.v.fL = ftL[0];
   T.v.fR = ftR[0];
   // recul : chaque tir chasse l'épaule et le buste en arrière, plus fort au pompe et au verrou, puis tout revient
-  if (m.rec > 0.01 && !['dive', 'land', 'lroll', 'roll', 'flip', 'wheel', 'mantle'].includes(mode)) {
+  if (m.rec > 0.01 && !['dive', 'land', 'lroll', 'roll', 'flip', 'wheel', 'mantle', 'over'].includes(mode)) {
     const A = V(aim.x, 0, aim.z).normalize(),
       kick = m.rec * (m.short ? 0.09 : m.wid === 'pompe' || m.wid === 'sniper' ? 0.24 : 0.12);
     chU = chU.clone().addScaledVector(A, -kick);
@@ -2728,7 +2807,7 @@ export function poseMan(m, s, dt) {
     m.tucked || 0,
     lg &&
       (s.reload > 0 ||
-        ['mantle', 'wheel', 'lroll', 'roll', 'flip', 'hang', 'wallclimb', 'corner', 'barre'].includes(mode) ||
+        ['mantle', 'over', 'wheel', 'lroll', 'roll', 'flip', 'hang', 'wallclimb', 'corner', 'barre'].includes(mode) ||
         s.wd > 0.5 ||
         s.spin ||
         (mode === 'vault' && !s.fast && !m.om))
@@ -2872,7 +2951,7 @@ export function poseMan(m, s, dt) {
     // regard vivant : la tête se tourne vers l'adversaire repéré, sans dépasser ce que permet le cou
     /* Où regarder, par ordre de priorité : ses mains pendant un rechargement, l'adversaire repéré,
        et de temps en temps, à l'arrêt, un coup d'œil à son arme. */
-    const busy = ['dive', 'roll', 'lroll', 'flip', 'wheel', 'mantle', 'hang', 'wallclimb', 'corner', 'barre', 'land', 'getup'].includes(mode),
+    const busy = ['dive', 'roll', 'lroll', 'flip', 'wheel', 'mantle', 'over', 'hang', 'wallclimb', 'corner', 'barre', 'land', 'getup'].includes(mode),
       gunP = m.gun[0]?.position;
     m.idT = still > 0.9 && !s.combat && !busy ? (m.idT || 0) + dt : 0;
     if (m.idT > (m.idN ||= 7 + Math.random() * 7)) {
@@ -2889,7 +2968,7 @@ export function poseMan(m, s, dt) {
       ahead = !s.combat
         ? mode === 'mantle' && s.plant && (s.prog || 0) < 0.6
           ? [s.plant, 0.75, 0.8]
-          : mode === 'vault'
+          : mode === 'vault' || mode === 'over'
             ? [{ x: p.x + dd.x * 1.7, y: p.y - 0.2, z: p.z + dd.z * 1.7 }, 0.6, 0.8]
             : mode === 'slide'
               ? [{ x: p.x + dirV.x * 5, y: p.y + 1.1, z: p.z + dirV.z * 5 }, 0.55, 0.45]

@@ -816,7 +816,7 @@ const flow = (g) => {
 };
 /* Figures : varier paie, répéter ne rapporte presque rien. La mémoire couvre les six dernières secondes.
    Seul, la première réussite de chaque figure est notée dans un carnet. */
-const FIGS = ['speed vault', 'montée rapide', 'roue', 'walljump', 'roulade de réception', 'impulsion', 'vault 360', 'salto', 'salto mural', 'rebond plongé', 'coup de pied sauté', 'suspension', 'plongeon de fenêtre', 'course verticale', 'corner swing', 'balancier']; // prettier-ignore
+const FIGS = ['speed vault', 'montée rapide', 'roue', 'walljump', 'roulade de réception', 'impulsion', 'vault 360', 'salto', 'salto mural', 'rebond plongé', 'coup de pied sauté', 'suspension', 'plongeon de fenêtre', 'course verticale', 'corner swing', 'balancier', 'par-dessus le mur']; // prettier-ignore
 const figs = [];
 function fig(n, g) {
   while (figs.length && now - figs[0].t > 6) figs.shift();
@@ -867,6 +867,7 @@ function lift(o, dir) {
     }
     return;
   }
+  if (quick && hurdle(o, dir, sp)) return;
   /* Montée rapide, Maj maintenu : une seule main, une jambe passe par-dessus l'arête et on se relève dans sa course.
      Il faut la place de se tenir debout, sinon montée normale. */
   const deep = dir.x ? b.x2 - b.x1 : b.z2 - b.z1,
@@ -917,6 +918,45 @@ function lift(o, dir) {
   P.v.x = P.v.y = P.v.z = 0;
   go('mantle');
   S.cloth();
+}
+/* Par-dessus un mur fin et haut, Maj maintenu et en avançant : on attrape l'arête, les jambes passent sur le côté au ras du mur
+   et on retombe de l'autre côté dans sa course, sans s'arrêter en équilibre dessus. Sans Maj, on monte dessus comme avant. */
+function hurdle(o, dir, sp) {
+  const b = o.b,
+    deep = dir.x ? b.x2 - b.x1 : b.z2 - b.z1,
+    f = fwd(yaw),
+    r = rgt(yaw),
+    iz = (K.KeyW ? 1 : 0) - (K.KeyS ? 1 : 0),
+    ix = (K.KeyD ? 1 : 0) - (K.KeyA ? 1 : 0);
+  if (b.t === 'stair' || deep > 1.2 || o.rel < 0.95 || (f.x * iz + r.x * ix) * dir.x + (f.z * iz + r.z * ix) * dir.z < 0.3) return false;
+  const go_ = o.d + deep + R + 0.12,
+    at = (s, y, h) => free(P.p.x + dir.x * s, y, P.p.z + dir.z * s, h);
+  for (const s of [o.d, o.d + deep / 2, o.d + deep, go_]) if (!at(s, o.y + 0.03, 1.05)) return false;
+  if (groundAt(P.p.x + dir.x * go_, P.p.z + dir.z * go_, o.y + 0.1) < -3) return false; // jamais dans le vide
+  const near = Math.max(0, o.d - R - 0.03),
+    T = 0.3 + 0.1 * o.rel + 0.1 * deep;
+  P.lift = {
+    b,
+    T,
+    near,
+    far: go_ - near,
+    out: o.d + deep + 0.04,
+    gone: 0,
+    sp: Math.max(5.4, Math.min(sp, C.sprint)),
+    y0: P.p.y,
+    y1: o.y + 0.02,
+    rel: o.rel,
+    plant: { x: P.p.x + dir.x * (o.d + 0.05), y: o.y, z: P.p.z + dir.z * (o.d + 0.05) },
+  };
+  P.style = 1;
+  P.styleN = 'par-dessus le mur';
+  P.side = 1;
+  P.v.x = P.v.y = P.v.z = 0;
+  P.g = P.crouch = P.inCov = P.canTop = false;
+  go('over');
+  S.cloth();
+  S.woosh();
+  return true;
 }
 /* Franchissement au vol : une seule courbe, sans arrêt au pied du muret.
    La vitesse au sol ne change pas, le corps monte avant la face, culmine au milieu et retombe avec la vraie gravité.
@@ -1068,6 +1108,42 @@ const bigWall = (dx, dz, max) => {
   }
   return null;
 };
+/* Course verticale : deux ou trois pas droit vers le haut d'une paroi. Une seule fois avant de retoucher le sol.
+   Venue d'une course au mur, elle garde un peu de l'élan de côté : la trajectoire s'arrondit vers le haut. */
+const GRIMPE = false; // course au mur puis grimpe : pas encore validée
+const wallUp = (n, t, f, iz) => {
+  if (!GRIMPE || P.vcU || P.heavy || iz <= 0) return null;
+  // mur fait de plusieurs morceaux empilés : on regarde aussi celui du dessus
+  const tall = (dx, dz, max) => {
+    const q = bigWall(dx, dz, max);
+    if (q) return q;
+    for (let d = 0.1; d < max; d += 0.2) {
+      const h = wallAt({ x: P.p.x, y: P.p.y + 1, z: P.p.z }, dx, dz, d);
+      if (h) return h;
+    }
+    return null;
+  };
+  if (n && -(f.x * n.x + f.z * n.z) > 0.6) {
+    const q = tall(-n.x, -n.z, 0.5);
+    if (q) return { ...q, same: true };
+  }
+  const q = tall(t.x, t.z, 0.9);
+  return q && t.x * q.n.x + t.z * q.n.z < -0.7 && f.x * q.n.x + f.z * q.n.z < -0.6 ? q : null;
+};
+function climbRun(vw, H, s, drift) {
+  P.vc = { n: vw.n, b: vw.b, y0: P.p.y, H, T: 0.55, s: Math.min(s, 8), dr: drift || null };
+  P.vcU = true;
+  P.dd = { x: -vw.n.x, z: -vw.n.z };
+  P.wn = vw.n;
+  P.g = P.canTop = P.canUp = false;
+  P.coy = P.wrT = 0;
+  P.crouch = P.inCov = false;
+  P.style = 0.8;
+  P.styleN = 'course verticale';
+  go('wallclimb');
+  S.cloth();
+  Fx.dust({ x: P.p.x - vw.n.x * 0.35, y: P.p.y + 0.3, z: P.p.z - vw.n.z * 0.35 }, 4);
+}
 /* Suspendu à un rebord : une main tient l'arête, l'autre le pistolet. Le corps reste caché derrière le bord ;
    viser le hisse juste assez pour tirer par-dessus, et découvre la tête. Une balle reçue fait lâcher. */
 const HANG = 1.95, // des pieds à l'arête, bras tendu
@@ -1478,6 +1554,11 @@ function player(dt, pd) {
       W.s = Math.max(0.6, W.s - 14 * pd); // l'élan finit de l'amener contre la paroi
       P.v.x = -n.x * W.s;
       P.v.z = -n.z * W.s;
+      if (W.dr) {
+        const e = 5 * (1 - k) ** 3;
+        P.v.x += W.dr.x * e;
+        P.v.z += W.dr.z * e;
+      }
       P.v.y = pd > 0 ? (y - P.p.y) / pd : 0;
       move(P, pd);
       P.combat = 0;
@@ -1817,6 +1898,45 @@ function player(dt, pd) {
       }
       return;
     }
+    case 'over': {
+      const L = P.lift,
+        k = Math.min(1, P.t / L.T);
+      L.aim ??= M2;
+      if (!M2) L.aim = false;
+      else if (!L.aim && k < 0.3 && L.rel > 1.1 && grab({ b: L.b, y: L.y1 - 0.02 })) return;
+      setH(1.05);
+      P.p.y = Math.max(P.p.y, mix(L.y0, L.y1, 1 - (1 - Math.min(1, k / 0.46)) ** 1.9)); // l'élan d'abord, la traction finit
+      const s = L.near * sm(k / 0.3) + L.far * Math.max(0, (k - 0.44) / 0.56) ** 1.35,
+        x = P.p.x + P.dd.x * (s - L.gone),
+        z = P.p.z + P.dd.z * (s - L.gone);
+      if (free(x, L.fall ? L.y1 : P.p.y, z, 0.95)) {
+        P.p.x = x;
+        P.p.z = z;
+        L.gone = s;
+      }
+      // le milieu du corps a passé la face arrière : il retombe déjà, au lieu de planer jusqu'au bout du geste
+      if (L.gone > L.out && P.p.y >= L.y1 - 0.6) {
+        L.fall = (L.fall || 0) + pd;
+        P.p.y = Math.max(L.y1 - 2.4 * L.fall - (C.gravity / 2) * L.fall ** 2, groundAt(P.p.x + P.dd.x * R, P.p.z + P.dd.z * R, L.y1 + 0.05));
+      }
+      // vitesse montrée à la caméra et aux balles des autres ; la position, elle, suit le trajet
+      P.v.x = P.dd.x * (k > 0.44 ? L.sp * 0.7 : 0.5);
+      P.v.z = P.dd.z * (k > 0.44 ? L.sp * 0.7 : 0.5);
+      P.v.y = 0;
+      if (k >= 1) {
+        P.v.x = P.dd.x * L.sp;
+        P.v.z = P.dd.z * L.sp;
+        P.v.y = -2.4 - C.gravity * (L.fall || 0);
+        P.g = false;
+        P.coy = 0;
+        P.wrCd = 0.25;
+        P.skip = null;
+        setH(STAND);
+        fig('par-dessus le mur', 0.4);
+        go('move');
+      }
+      return;
+    }
     case 'mantle': {
       const L = P.lift,
         k = Math.min(1, P.t / L.T);
@@ -1948,11 +2068,19 @@ function player(dt, pd) {
         P.canTop = false;
         return lift(top, { x: -n.x, z: -n.z });
       }
+      /* De la course au mur à la grimpe : on regarde la paroi (ou celle d'en face, au bout du couloir) et on saute.
+         C'est le regard qui décide : pousser vers le mur en regardant devant soi reste un walljump. */
+      P.wrT = 0.4;
+      P.wrV = { x: tx, z: tz };
+      const up = wallUp(n, { x: tx, z: tz }, f, iz);
+      P.canUp = !!up;
+      if (jump && up) return climbRun(up, 1.8, 4, up.same ? { x: tx, z: tz } : null);
       if (jump) {
         P.v.x = n.x * 6.5 + tx * C.wallrunSpeed * 0.8;
         P.v.z = n.z * 6.5 + tz * C.wallrunSpeed * 0.8;
         P.v.y = C.jump * 1.06;
         P.wrCd = 0.3;
+        P.wrT = 0;
         P.style = 1;
         P.styleN = 'walljump';
         fig('walljump', 0.3);
@@ -1983,6 +2111,10 @@ function player(dt, pd) {
     P.wj = 0;
     P.vcU = false;
   } else P.coy -= pd;
+  // le mur vient d'être lâché en se tournant vers lui : la grimpe reste possible un court instant
+  P.wrT = P.g ? 0 : Math.max(0, (P.wrT || 0) - pd);
+  const up = P.wrT > 0 && P.v.y > -5 ? wallUp(P.wn, P.wrV, f, iz) : null;
+  P.canUp = !!up;
   P.stick = Math.max(0, (P.stick || 0) - dt);
   // salto mural : reculer + sauter face à un mur. La face n'a pas besoin d'être bien droite devant soi.
   const fw = iz < 0 && P.wj < 2 && !P.heavy ? bigWall(f.x, f.z, P.g ? 0.8 : 0.55) : null;
@@ -2022,21 +2154,10 @@ function player(dt, pd) {
       const vw = bigWall(dir.x, dir.z, P.g ? 1.3 : 0.8); // pris un peu tôt, la fin de la course comble l'écart
       if (vw && dir.x * vw.n.x + dir.z * vw.n.z < -0.7) {
         const run = cl((hs - 3.5) / 5, 0, 1);
-        P.vc = { n: vw.n, b: vw.b, y0: P.p.y, H: P.g ? 2 + 0.5 * run : 1.2 + 0.3 * run, T: 0.55, s: Math.min(hs, 8) };
-        P.vcU = true;
-        P.dd = { x: -vw.n.x, z: -vw.n.z };
-        P.wn = vw.n;
-        P.g = false;
-        P.coy = 0;
-        P.crouch = P.inCov = false;
-        P.style = 0.8;
-        P.styleN = 'course verticale';
-        go('wallclimb');
-        S.cloth();
-        Fx.dust({ x: P.p.x - vw.n.x * 0.35, y: P.p.y + 0.3, z: P.p.z - vw.n.z * 0.35 }, 4);
-        return;
+        return climbRun(vw, P.g ? 2 + 0.5 * run : 1.2 + 0.3 * run, hs);
       }
     }
+    if (up) return climbRun(up, 1.8, 4, up.same ? P.wrV : null);
     if (P.g || P.coy > 0) {
       P.v.y = C.jump;
       P.g = false;
@@ -2863,7 +2984,6 @@ function tp([x, y, z, a]) {
   P.melT = 9;
   P.flow = P.heavy = P.tuck = P.lrT = 0;
   P.qs = 0;
-  swing_ = null;
   if (a != null) {
     yaw = a;
     pitch = -0.04;
@@ -3779,7 +3899,7 @@ function botShot(b, d, precise) {
       : pm.b.chest.position.clone().add(V(0, P.cover?.low ? 0.12 : 0, 0)),
     /* Bouger protège, rester planté expose. Le bot anticipe bien un pas tranquille ; en sprint ou en pleine figure,
        il vise en retard et large : les balles passent tout près au lieu de toucher. */
-    fig = ['dive', 'corner', 'barre', 'wallrun', 'wallclimb', 'vault', 'slide', 'roll', 'lroll', 'flip', 'wheel', 'mantle'].includes(P.st),
+    fig = ['dive', 'corner', 'barre', 'wallrun', 'wallclimb', 'vault', 'slide', 'roll', 'lroll', 'flip', 'wheel', 'mantle', 'over'].includes(P.st),
     ev = cl((hsp() - 4.2) / 3.4, 0, 1) * 0.7 + (fig ? 0.45 : P.g ? 0 : 0.2),
     s = precise
       ? mix(0.02, 0.002, C.botSkill) + hsp() * 0.0035
@@ -3834,8 +3954,7 @@ function result(t, rows) {
 }
 
 // ---------- caméra ----------
-let seen = null,
-  swing_ = null;
+let seen = null;
 function camera(dt) {
   const F = watching() || P,
     st = F === P ? P.st : 'move',
@@ -3872,7 +3991,9 @@ function camera(dt) {
     sd = P.lean || P.sh * 0.14; // l'œil derrière la lunette
     sk = 16;
   }
-  const open = scoped && !was;
+  /* Ouverture et fermeture sont des coupes franches. À la fermeture, la caméra reculait depuis l'œil avec le zoom encore serré :
+     la tête du personnage remplissait l'écran, toute déformée. */
+  const open = scoped !== was;
   if (open) camSh = sd;
   camSh += (sd - camSh) * (1 - Math.exp(-sk * dt));
   // au relevé, la caméra se rapproche en même temps que le corps remonte
@@ -4001,28 +4122,15 @@ function camera(dt) {
   }
   cam.position.y += dipY;
   // La vue passe de l'épaule à l'œil : on garde exactement le même point au centre, à l'ouverture comme à la fermeture
-  if (hold && open) {
-    const o = cam.position,
-      q = hold.pt.clone().sub(o),
-      near = q.length() < 4;
-    if (!near) {
-      const c = P.qs > 0 ? P.qp : null; // tir déjà demandé : le pas fait pendant l'ouverture ne décale pas la balle, un geste de souris si
-      if (c) q.copy(c.pt).sub(o);
-      const y2 = Math.atan2(-q.x, -q.z) + (c ? wrap(yaw - c.yaw) : 0),
-        p2 = Math.atan2(q.y, Math.hypot(q.x, q.z)) + (c ? pitch - c.pitch : 0);
-      swing_ = { y: wrap(yaw - y2), p: pitch - p2, k: 0 };
-      yaw = y2;
-      pitch = cl(p2, -1.25, 1.15);
+  if (hold && open && st !== 'dead') {
+    const q = hold.pt.clone().sub(cam.position);
+    if (q.length() >= 4) {
+      const c = scoped && P.qs > 0 ? P.qp : null; // tir déjà demandé : le pas fait pendant l'ouverture ne décale pas la balle, un geste de souris si
+      if (c) q.copy(c.pt).sub(cam.position);
+      yaw = Math.atan2(-q.x, -q.z) + (c ? wrap(yaw - c.yaw) : 0);
+      pitch = cl(Math.atan2(q.y, Math.hypot(q.x, q.z)) + (c ? pitch - c.pitch : 0), -1.25, 1.15);
       d.set(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
     }
-  } else if (was && !scoped && swing_) swing_.k = 1;
-  if (swing_?.k && !scoped) {
-    const u = 1 - Math.exp(-11 * dt); // retour progressif, au rythme du recul de la caméra
-    yaw = wrap(yaw + swing_.y * u);
-    pitch = cl(pitch + swing_.p * u, -1.25, 1.15);
-    swing_.y *= 1 - u;
-    swing_.p *= 1 - u;
-    if (Math.abs(swing_.y) + Math.abs(swing_.p) < 1e-4) swing_ = null;
   }
   shake = Math.max(0, shake - dt * 1.4);
   kick *= Math.exp(-11 * dt);
@@ -4139,7 +4247,7 @@ function pose(pd) {
     return;
   }
   const guard = P.st === 'dive' && P.wd ? 1 - sm((P.t - 0.24) / 0.14) : 0;
-  const combat = (P.combat > 0 || P.blind) && !['lroll', 'mantle', 'wheel', 'flip', 'wallclimb'].includes(mode) && !spinning() && guard < 0.5;
+  const combat = (P.combat > 0 || P.blind) && !['lroll', 'mantle', 'over', 'wheel', 'flip', 'wallclimb'].includes(mode) && !spinning() && guard < 0.5;
   const wr = mode === 'wallrun';
   // réception de plongeon : la physique colle le corps au sol en une image, l'image à l'écran finit la chute normalement
   if (P.stY === 'dive' && (P.st === 'roll' || P.st === 'land')) P.yo = cl((P.pyY ?? P.p.y) + (P.vyY || 0) * pd - P.p.y, 0, 0.12);
@@ -4164,7 +4272,7 @@ function pose(pd) {
     gaze: gazeAt(pd),
     side: wr ? (P.wn.x * -P.dd.z + P.wn.z * P.dd.x > 0 ? -1 : 1) : P.side,
     prog:
-      P.lift && ['vault', 'mantle'].includes(mode)
+      P.lift && ['vault', 'mantle', 'over'].includes(mode)
         ? mode === 'vault'
           ? leapU(P.leapT ?? P.t)
           : P.t / P.lift.T
@@ -4304,7 +4412,7 @@ export function tick(dt) {
       P.cd <= 0 &&
       P.rel <= 0 &&
       P.melT >= 1 &&
-      !['mantle', 'lroll', 'wallclimb'].includes(P.st) &&
+      !['mantle', 'over', 'lroll', 'wallclimb'].includes(P.st) &&
       !(P.st === 'dive' && P.wd && P.t < 0.3) && // plongeon de fenêtre : les bras protègent d'abord le visage
       !(P.st === 'roll' && P.t < ROLL * ROLLF) &&
       !(P.st === 'wheel' && P.t < P.lift.T * 0.66) &&
@@ -4613,6 +4721,8 @@ function hud(dt) {
                     ? T('KeyE', 'se propulser')
                     : P.canFlip && P.st === 'move'
                     ? T('KeyE', 'salto mural')
+                    : P.canUp && !P.canTop && (P.st === 'wallrun' || P.st === 'move')
+                      ? T('KeyE', 'grimper')
                     : P.st === 'wallrun' && P.canTop
                       ? T('KeyE', 'par-dessus') + ' ' + T('KeyC', 'montée rapide')
                       : P.st === 'mantle' && P.lift?.fast

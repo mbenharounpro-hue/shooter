@@ -43,8 +43,9 @@ const MD = [
     'wallclimb',
     'corner',
     'barre',
+    'over',
   ],
-  FIG = new Set(['dive', 'wallrun', 'slide', 'vault', 'wheel', 'lroll', 'flip', 'hang', 'wallclimb', 'corner', 'barre']), // figures qui comptent en Voltige
+  FIG = new Set(['dive', 'wallrun', 'slide', 'vault', 'wheel', 'lroll', 'flip', 'hang', 'wallclimb', 'corner', 'barre', 'over']), // figures qui comptent en Voltige
   PARTS = ['arm', 'leg', 'belly', 'body', 'head'],
   DELAY = 110,
   STALE = 6000,
@@ -84,7 +85,8 @@ export function createNet(g) {
     room = null,
     recs = new Map(),
     me = null,
-    j0 = 0,
+    j0 = 0, // rang dans le groupe : 1 pour celui qui l'a créé, puis l'ordre d'arrivée
+    maker = false,
     ev = [],
     fv = [],
     seq = 1,
@@ -210,6 +212,7 @@ export function createNet(g) {
     out.clear();
     seq = Math.floor((Date.now() - 1.7e12) / 100);
     me = null;
+    maker = !!fresh_;
     j0 = Infinity; // compte comme joueur une fois entré dans le hub
     N.ready = false;
     N.want = null;
@@ -243,7 +246,10 @@ export function createNet(g) {
   N.enter = () => {
     if (!N.on || N.ready) return;
     N.ready = true;
-    j0 = Date.now();
+    /* Le meneur est le plus petit rang. Avant, c'était l'heure de l'ordinateur : une horloge en retard de quelques secondes,
+       ou un ami entré dans le hub avant le créateur, et c'est lui qui prenait la main. */
+    read(performance.now());
+    j0 = maker ? 1 : 1 + Math.max(1, ...[...recs.values()].map((r) => r.j).filter(Number.isFinite));
     send({ j: j0 });
   };
   // ---------- groupe : choix du match, prêt ----------

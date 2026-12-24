@@ -90,82 +90,107 @@ export const MAPS = [
   {
     id: 'marche',
     n: 'Marché',
-    d: 'Trois rues, des toits reliés par des ponts coupés',
-    h: 9,
+    d: 'Une halle à étage au centre, un circuit par les toits tout autour',
+    h: 10,
+    fen: ['etage', 'etage2', 'wall'], // façades à fenêtres : les étages pleins et l'enceinte, qui devient un rang d'immeubles
     col: {
       floor: '#79c8f0',
       low: '#27bfd9',
       high: '#f6fdff',
       roof: '#ffcfa6',
       roof2: '#a6e6d3',
-      mur: '#ffd8b4',
-      mur2: '#bff0df',
+      etage: '#ff9fb0',
+      etage2: '#8fd0f0',
+      mur: '#ffe3c8',
+      mur2: '#cdf3e6',
       dalle: '#ffffff',
       stair: '#d3edf9',
       planter: '#7fcb35',
       pont: '#ffb35c',
-      kiosque: '#ff9aa8',
+      kiosque: '#ffd84a',
       beam: '#ffffff',
       wall: '#cdeaf8',
     },
-    /* Centre : la place, portée moyenne. Est et ouest : une moitié « étals » (couverts), une moitié « ruelle » (murs à courir).
-       Au-dessus : les toits, avec un pont coupé de chaque côté de la place. */
-    make({ one, s, low, high, stairs, dalle, wx, wz, grp, lieu }) {
-      // --- la place et son kiosque
-      one(-1.7, 1.7, -1.7, 1.7, 0, 3.4, 'block', { c: 'kiosque' });
-      one(-0.6, 0.6, -0.6, 0.6, 3.4, 6.2, 'high', { c: 'planter' });
-      low(-6.4, -3.6, -6.6, -6);
-      low(5.2, 5.8, -4.2, -1.4);
-      // arcades : la place est une pièce à ciel ouvert, deux portes et un angle ouvert de chaque côté
-      wz(8.25, -5.2, 6, 0, [[-3.8, -1.8, 'f'], [0.6, 2.8, 'p']], 3.4); // prettier-ignore
-      // mur de la fontaine : la rue centrale passe à l'est au nord, à l'ouest au sud. Un grand S autour du kiosque
-      s(-7.5, 1.8, -12.6, -11.6, 0, 3.4, 'block', { c: 'mur' });
-      low(2.6, 5.4, -16.6, -16);
-      // --- maison à toit plat (nord-est)
-      s(7.5, 13.5, -17, -8.4, 0, 3.4, 'roof');
-      s(7.5, 8, -15.6, -12.4, 3.4, 4.5, 'low');
-      s(10, 13.5, -8.9, -8.4, 3.4, 4.5, 'low');
-      high(10.2, 11.4, -13.4, -12.2, 2.2, { y: 1 });
-      // --- halle couverte (nord-ouest) : on la traverse, son toit prolonge la route haute
-      const h = { g: grp() };
-      wx(-16.25, -13.5, -7.5, 0, [[-10.2, -8.2, 'p']], 3.1, h);
-      wx(-6.25, -13.5, -7.5, 0, [[-12.8, -10.8, 'p']], 3.1, h);
-      wz(-7.75, -16, -6.5, 0, [[-14.6, -12.8, 'f'], [-10.4, -8.2, 'p']], 3.1, h); // prettier-ignore
-      wz(-13.25, -16, -6.5, 0, [[-12.6, -10.4, 'p']], 3.1, h);
-      dalle(-13.5, -7.5, -16.5, -6, 3.4, h);
-      s(-12, -8.6, -12, -11.2, 0, 3.1, 'block', { ...h, c: 'mur' });
-      s(-13.5, -10.6, -6.5, -6, 3.4, 4.5, 'low', h);
-      s(-11, -9.8, -12.2, -11, 3.4, 5.7, 'high', h);
-      // --- ponts coupés au-dessus de la rue transversale : 4,6 m à sauter, à découvert
-      s(10.2, 12.4, -8.4, -3.4, 3.1, 3.4, 'plat', { c: 'pont' });
-      s(10.2, 12.4, 1.2, 6, 3.1, 3.4, 'plat', { c: 'pont' });
-      // --- ruelle (nord-ouest, au bord) : immeuble plein, 5 m entre deux murs
-      s(-19, -13.5, -14.6, -6, 0, 3.4, 'roof');
-      s(-19, -18.5, -12.6, -9.4, 3.4, 4.5, 'low');
-      s(-24, -21, -8.6, -7.6, 0, 3, 'block', { c: 'mur' }); // chicane : deux pans à contourner, ou à courir
-      s(-21.4, -19, -14.6, -13.6, 0, 3, 'block', { c: 'mur' });
-      // --- étals (nord-est, au bord) : deux rangées et une allée libre au milieu, fermée au bout par l'échoppe
-      low(14.8, 17.8, -15.6, -15);
-      low(14.8, 17.8, -10.6, -10);
-      low(20.8, 23.8, -13, -12.4);
-      s(17.4, 21.2, -5.4, -1.8, 0, 3.4, 'block', { c: 'kiosque' });
-      low(12.6, 13.2, -3.4, -0.6);
-      // --- entrées : une façade, quatre portes nettes. On ne voit rien de l'autre camp avant de les passer
+    /* Centre : la halle, deux niveaux ouverts sur un puits de lumière, et un toit. Autour : quatre bâtiments où l'on entre.
+       En haut, un circuit fait le tour : maison, balcon de la halle, galerie, pont coupé, puis la même chose de l'autre côté.
+       Chaque toit a au moins deux sorties. Hauteurs : sol, 3,2 m, 6,2 m. */
+    make({ one, s, low, high, stairs, dalle, wx, wz, lieu }, f) {
+      // --- la halle
+      wx(-4.25, -6, 6, 0, [[-4.8, -2.4, 'p'], [2.2, 4.6, 'p']], 2.9); // prettier-ignore
+      wz(-5.75, -4, 4, 0, [[-1.4, 1.4, 'p']], 2.9);
+      one(-1.3, 1.3, -0.9, 0.9, 0, 1.15, 'low', { c: 'planter' });
+      const anneau = (y, c, o = {}) => {
+        s(-6, 6, -4.5, -1.7, y - 0.3, y, 'plat', { c, ...o });
+        s(-6, -2.3, -1.7, 1.7, y - 0.3, y, 'plat', { c, ...o });
+      };
+      anneau(3.2, 'dalle');
+      wx(-4.25, -6, 6, 3.2, [[-4.8, -2.4, 'p'], [0.8, 3.2, 'f']], 2.7); // prettier-ignore
+      wz(-5.75, -4, 4, 3.2, [[-3.4, -1.2, 'f'], [0.8, 3.2, 'p']], 2.7); // prettier-ignore
+      anneau(6.2, 'roof');
+      s(-5.6, -2.8, -4.5, -4.1, 6.2, 7.3, 'low');
+      // balcon au nord (et au sud), son escalier dans la rue
+      s(-5, 5, -7, -4.5, 2.9, 3.2, 'plat', { c: 'dalle' });
+      stairs(4.6, -1, -8.6, -7, 3.2);
+      // --- la maison (nord-est) : on y entre, terrasse à 3,2 m, étage plein à 6,2 m
+      if (f === 1) s(9, 18, -17, -6, 0, 3.2, 'roof');
+      else {
+        wz(9.25, -17, -6, 0, [[-15.6, -13.4, 'f'], [-9.8, -7.6, 'p']], 2.9); // prettier-ignore
+        wx(-6.25, 9.5, 17.5, 0, [[13.4, 15.6, 'p']], 2.9); // prettier-ignore
+        wx(-16.75, 9.5, 17.5, 0, [[10.6, 12.8, 'p'], [14.4, 16.4, 'f']], 2.9); // prettier-ignore
+        wz(17.75, -17, -6, 0, [[-12.6, -10.4, 'p']], 2.9); // prettier-ignore
+        s(13, 13.5, -14.4, -10.4, 0, 2.9, 'block', { c: 'mur' });
+        s(9, 18, -17, -6, 2.9, 3.2, 'plat', { c: 'roof' });
+        s(13.5, 18, -17, -11.4, 3.2, 6.2, 'roof', { c: 'etage' });
+        s(9, 9.4, -15, -12.2, 3.2, 4.3, 'low');
+        s(14.6, 17.4, -6.4, -6, 3.2, 4.3, 'low');
+      }
+      stairs(18, 1, -8, -6.4, 3.2);
+      // --- la galerie (nord-ouest) : longue, traversée de part en part, tour au coin
+      if (f === 1) s(-20, -9, -17, -8, 0, 3.2, 'roof');
+      else {
+        wz(-9.25, -17, -8, 0, [[-12.6, -10.4, 'p']], 2.9); // prettier-ignore
+        wx(-8.25, -19.5, -9.5, 0, [[-18.2, -16, 'f'], [-13, -10.8, 'p']], 2.9); // prettier-ignore
+        wx(-16.75, -19.5, -9.5, 0, [[-16.2, -14, 'p']], 2.9); // prettier-ignore
+        wz(-19.75, -17, -8, 0, [[-13, -10.8, 'p']], 2.9); // prettier-ignore
+        s(-15.6, -15.1, -14.6, -10.6, 0, 2.9, 'block', { c: 'mur' });
+        s(-20, -9, -17, -8, 2.9, 3.2, 'plat', { c: 'roof' });
+        s(-20, -16.2, -17, -13.2, 3.2, 6.2, 'roof', { c: 'etage' });
+        s(-18.4, -15.6, -8.4, -8, 3.2, 4.3, 'low');
+        s(-13.6, -12.4, -14, -12.8, 3.2, 5.4, 'high');
+      }
+      // --- ponts coupés à l'est et à l'ouest, avec une barre orange au milieu du vide
+      s(11, 13.5, -6, -1.6, 2.9, 3.2, 'plat', { c: 'pont' });
+      s(11, 13.5, 3.2, 8, 2.9, 3.2, 'plat', { c: 'pont' });
+      s(10.4, 10.8, 0.6, 1, 0, 6.7, 'high');
+      s(13.7, 14.1, 0.6, 1, 0, 6.7, 'high');
+      // --- le marché, à l'est et à l'ouest : l'échoppe et ses étals
+      s(20.4, 24, -3.6, 1, 0, 3.2, 'roof', { c: 'kiosque' });
+      low(15.4, 18.2, -2.8, -2.2);
+      low(15.4, 18.2, 3, 3.6);
+      high(16.2, 17.4, 5.6, 6.8, 2.3);
+      low(8, 8.6, -3.6, -0.8);
+      // --- rues : une chicane par rue, on ne voit jamais d'un bout à l'autre
+      s(5.4, 9, -12.8, -11.8, 0, 3, 'block', { c: 'mur' });
+      s(-24, -21.8, -11.6, -10.6, 0, 3, 'block', { c: 'mur' });
+      low(-7.4, -4.6, -11, -10.4);
+      low(-1.6, 1.2, -15.6, -15);
+      low(20.4, 23.2, -13.4, -12.8);
+      // --- entrées : une façade, quatre portes nettes
       s(-24, -12.6, -20.8, -19.8, 0, 3, 'block', { c: 'mur' });
       s(-5.6, 4.4, -20.8, -19.8, 0, 3, 'block', { c: 'mur' });
       s(10.4, 18.4, -20.8, -19.8, 0, 3, 'block', { c: 'mur' });
       low(-3.4, -1.2, -22, -20.8);
       low(-21.4, -19.2, -22, -20.8);
-      low(-11.4, -8.6, -18.6, -18);
-      lieu('Kiosque', null, -2.4, 2.4, -2.4, 2.4, 3);
-      lieu('Place', null, -7.6, 7.6, -8, 8);
-      lieu('Pont est', 'Pont ouest', 10, 12.6, -8.6, 6, 3);
-      lieu('Toits nord', 'Toits sud', 7.4, 13.6, -17, -8.4, 3);
-      lieu('Toit de la halle', 'Toit de la galerie', -19, -7.4, -16.6, -6, 3);
-      lieu('Halle', 'Galerie', -13.6, -7.4, -16.6, -6);
-      lieu('Ruelle', 'Passage', -24, -19, -18, -4);
-      lieu('Étals nord', 'Étals sud', 13.6, 24, -18, -4);
-      lieu('Fontaine nord', 'Fontaine sud', -7, 7, -18, -8);
+      lieu('Toit de la halle', null, -6.2, 6.2, -4.7, 4.7, 6);
+      lieu('Étage de la halle', null, -6.2, 6.2, -7.2, 7.2, 3);
+      lieu('Halle', null, -6.2, 6.2, -4.7, 4.7);
+      lieu('Pont est', 'Pont ouest', 10.8, 13.8, -6, 8, 3);
+      lieu('Terrasse nord', 'Terrasse sud', 8.8, 18.2, -17.2, -5.8, 3);
+      lieu('Toit nord', 'Toit sud', -20.2, -8.8, -17.2, -7.8, 3);
+      lieu('Maison nord', 'Maison sud', 8.8, 18.2, -17.2, -5.8);
+      lieu('Galerie nord', 'Galerie sud', -20.2, -8.8, -17.2, -7.8);
+      lieu('Marché est', 'Marché ouest', 13.8, 24, -6, 8);
+      lieu('Rue nord', 'Rue sud', -8.8, 8.8, -19, -7);
     },
   },
   {
@@ -742,15 +767,18 @@ export const MAPS = [
 export const ECRANS = {
   marche: {
     1: [
-      [1.2, 6.2, -5.2, -4.2],
-      [-8, -2, -6, -5],
-      [6, 10, -8.4, -7.4],
+      [-10, -5, -8.2, -7.2],
+      [0.8, 5.8, -9.8, -8.8],
     ],
     2: [
-      [0.1, 6.1, -5.2, -4.2],
-      [4.9, 7.9, -8.4, -7.4],
+      [-11.5, -5.5, -8.2, -7.2],
+      [-13.5, -9.5, -5.2, -4.2],
     ],
-    3: [[1.2, 6, -18.4, -17.4]],
+    3: [
+      [-13.1, -9.1, -5.7, -4.7],
+      [-5.6, -1.6, -8.2, -7.2],
+    ],
+    5: [[-7.2, -2.2, -8.4, -7.4]],
   },
   depot: {
     1: [
@@ -831,22 +859,32 @@ export const ECRANS = {
    m : mur ajouté face à un autre, pour sauter de l'un à l'autre. l : muret. x : écran retiré. Chacun a son jumeau. */
 export const PLUS = {
   marche: {
-    1: {
-      p: [[1.2, 6.2, -5.2, -4.2, 'b', 3, 4.8]],
-      m: [[-5.9, -1.7, -1.8, -0.8]],
-    },
+    1: { p: [[-2.4, 2.2, -4.5, -4, 'b', -1, 0.8]] },
     2: {
-      p: [[-7.5, 1.8, -12.6, -11.6, 'b', -3.6, -1.8]],
-      m: [[-10.7, -9.7, -5.1, -0.7]],
+      p: [[5.5, 11.5, 7.2, 8.2, 'b', 7.3, 9.1]],
+      m: [
+        [-0.5, 0.5, -13, -8.6],
+        [3.3, 4.3, -13, -8.6],
+      ],
     },
     3: {
-      p: [[-7.5, 1.8, -12.6, -11.6, 'b', -3.6, -1.8]],
-      m: [[13.3, 14.3, 0.5, 4.9]],
+      p: [
+        [-2.4, 2.2, -4.5, -4, 'b', -1, 0.8],
+        [-13.1, -9.1, -5.7, -4.7, 'b', -12.1, -10.3],
+      ],
+      m: [
+        [-2, 2.4, -15, -14],
+        [-2, 2.4, -11.2, -10.2],
+      ],
     },
     5: {
       p: [
-        [-7.5, 1.8, -12.6, -11.6, 'b', -3.6, -1.8],
-        [-24, -12.6, -20.8, -19.8, 'b', -18.4, -16.6],
+        [-24, -12.6, -20.8, -19.8, 'b', -19, -17.2],
+        [-5.6, 4.4, -20.8, -19.8, 'b', -1.2, 0.6],
+      ],
+      m: [
+        [-20.8, -19.8, -6.65, -2.25],
+        [-2, 2.4, -16.6, -15.6],
       ],
     },
   },
@@ -983,7 +1021,7 @@ export const PLUS = {
 /* Barres où se balancer, tendues entre deux murs : [axe, x, z, hauteur]. Leur jumelle est de l'autre côté.
    Chacune sert à quelque chose : passer d'une ruelle à un toit d'un seul élan, ou relancer une longue ligne. */
 export const BARRES = {
-  marche: [['z', 8.15, -6.8, 2.95]],
+  marche: [['x', 12.25, 0.8, 6.3]],
   depot: [['x', 11.05, -6.4, 2.95]],
   villa: [['x', 11.05, -4.45, 2.95]],
   chantier: [['x', 12.15, -1.9, 2.95]],
@@ -993,7 +1031,7 @@ export const BARRES = {
    un lieu à connaître et à surveiller, pas un geste possible à chaque coin de rue.
    Le premier emplacement qui existe dans le format joué est retenu, les suivants ne servent que de secours. */
 export const COINS = {
-  marche: [[17.4, -1.8, -1, 1], [7.5, -8.4, -1, 1], [1.7, 1.7, 1, 1]],
+  marche: [[9, -6, -1, 1]],
   depot: [[7, -2.2, -1, 1]],
   villa: [[14.5, 5.5, -1, -1], [10, 7, 1, -1], [9.5, -4.8, -1, -1]],
   chantier: [[22, -2.2, 1, 1], [9.4, -13, 1, 1], [3, 3.6, -1, 1]],
@@ -1241,6 +1279,7 @@ export function buildMap(i, f, plus) {
     bars,
     angles,
     col: M.col,
+    fen: M.fen,
     n: M.n,
     zones,
   };
