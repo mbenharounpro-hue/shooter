@@ -2250,8 +2250,10 @@ export function poseMan(m, s, dt) {
     // en courant, un contact d'une seconde de temps en temps : la main revient ensuite sur l'arme
     m.hwt = wh0 > 0.3 && sp > 2.6 ? (m.hwt || 0) + dt : Math.max(0, Math.min(m.hwt || 0, 2.9) - dt * 2);
     const wh = sp > 2.6 && m.hwt % 2.9 > 1.15 ? 0 : wh0;
-    m.hw = mix(m.hw || 0, wh, 1 - Math.exp(-(wh > (m.hw || 0) ? 7 : 9) * dt));
+    m.hw = mix(m.hw || 0, wh, 1 - Math.exp(-(wh > (m.hw || 0) ? 6 : 4) * dt));
     if (I) m.nr = I;
+    // à l'angle, la main garde le mur qu'elle touchait et le lâche : elle ne saute pas sur la face d'à côté
+    if (I && (wh0 > 0.3 || (m.hw || 0) < 0.03)) m.hr = I;
     m.nw = mix(m.nw || 0, w, 1 - Math.exp(-(w > (m.nw || 0) ? 7 : 11) * dt));
     if (m.nw > 0.01 && m.nr && ok) {
       const q = m.nr,
@@ -2624,10 +2626,10 @@ export function poseMan(m, s, dt) {
   // main libre sur la paroi : à plat contre un mur, sur le haut d'un muret. L'arme reste dans l'autre main.
   const hw = Math.max(m.nw, mode === 'ground' ? m.hw || 0 : 0);
   if (hw > 0.05 && m.nr && !lg && !busy && !cv && !(s.reload > 0) && mode === 'ground') {
-    const q = m.nr,
+    const q = m.hr || m.nr,
       N = V(q.n.x, 0, q.n.z),
       side = N.dot(Ri), // positif : la paroi est à gauche
-      k = sm((hw - 0.3) / 0.45) * sm((side + 0.45) / 0.35),
+      k = sm((hw - 0.12) / 0.73) * sm((side + 0.45) / 0.35),
       run = cl((sp - 2.6) / 3, 0, 1); // en courant : bras plus tendu, paume qui traîne et rebondit au rythme des pas
     if (k > 0.01) {
       const tg = V(-N.z, 0, N.x);
@@ -2637,11 +2639,14 @@ export function poseMan(m, s, dt) {
         h = V(0, y + Math.sin(m.t * 1.7) * 0.004 + (0.04 + 0.05 * cy) * run, 0)
           .addScaledVector(N, -(q.d - (q.low && q.top < 1.02 ? -0.03 : 0.035)) + Math.max(0, cy) * 0.05 * run)
           .addScaledVector(tg, 0.2 + 0.12 * run - cy * (0.09 + 0.07 * run) * m.amp);
-      const from = lp ? lp.clone() : m.lf || h;
-      lf = from.clone().lerp(h, k);
-      if (k > 0.5) {
+      // la main quitte l'arme et y revient d'un seul mouvement continu
+      if (lp) {
+        lf = lp.clone().lerp(h, k);
         lp = null;
-        two = 0;
+        two = (1 - lpk) * (1 - k);
+      } else {
+        lf = two > 0.5 ? h : (lf || m.lf || h).clone().lerp(h, k);
+        two *= 1 - k;
       }
     }
   }
