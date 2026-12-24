@@ -381,12 +381,13 @@ export function createNet(g) {
       r2(pl.z),
       r2(q.rel || 1),
       c ? r2(c.d) : 0,
-      c ? r2(c.top) : 0,
+      c ? r2(c.top) : r2(q.top || 0),
       c ? r2(c.hi) : 0,
       c ? r2(c.lo) : 0,
       r2(P.t),
       r3(g.body()),
       P.kit[1] * 100 + P.kit[2] * 10 + P.lw,
+      r2(q.bo || 0),
     ];
   };
   const dec = (a) => {
@@ -444,6 +445,7 @@ export function createNet(g) {
       st: num(a[32], 0, 99),
       by: wrap(a[33]),
       kt: num(a[34], 0, 999),
+      bo: num(a[35] || 0, -1, 1), // tir à l'aveuglette : décalage de l'arme
     };
   };
   const push = (L, n, a) => {
@@ -671,6 +673,8 @@ export function createNet(g) {
       pitch: b.pitch,
       combat: q.combat,
       blind: q.blind,
+      bo: q.bo,
+      top: q.top,
       crouch: q.crouch,
       dd: { x: q.ddx, z: q.ddz },
       n: { x: q.nx, z: q.nz },

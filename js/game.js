@@ -1101,9 +1101,9 @@ function player(dt, pd) {
   P.cover = null;
   P.blind = false;
   if (P.st !== 'move' || !P.g) {
-    P.inCov = P.softOn = false;
+    P.inCov = P.softOn = P.blind0 = false;
     P.near = null;
-    P.leanT = P.riseH = P.lean = 0;
+    P.leanT = P.riseH = P.lean = P.rawT = P.rawH = 0;
   }
   if (M2) P.combat = Math.max(P.combat, 0.15);
   if (P.hurtT > 5 && P.hp < C.regenMax) P.hp = Math.min(C.regenMax, P.hp + 12 * dt);
@@ -1961,7 +1961,7 @@ function player(dt, pd) {
   P.was = I;
   if (!I) P.pushT = P.pushT && P.pushT < 0.3 ? P.pushT : 0;
   if (I && !M2 && M0) P.blindT = 0.4;
-  else P.blindT = Math.max(0, (P.blindT || 0) - dt);
+  else if (COVER) P.blindT = Math.max(0, (P.blindT || 0) - dt);
   // tir à l'aveugle : par-dessus un muret, ou au coin d'un mur ; seuls l'arme et le bras dépassent
   if (I && !M2 && !M0 && !(P.rq > 0)) P.combat = Math.min(P.combat, 0.06); // visée relâchée : il rentre aussitôt
   const corner = I && !low && !M2 && P.blindT > 0 ? peekSide(I, low) : 0;
@@ -2120,6 +2120,7 @@ function player(dt, pd) {
    Le corps ne s'adapte que si le décor gêne vraiment le tir demandé :
    - accroupi derrière un muret, viser ou tirer le fait dépasser juste de ce qu'il faut ; relâcher le fait redescendre ;
    - près d'un angle, il se penche du côté libre, juste assez pour que l'arme passe ;
+   - tirer sans viser, à l'arrêt ou au pas : tir à l'aveuglette. Il reste caché, seuls l'arme et le bras passent l'arête ;
    - rechargement ou visée relâchée : il se recache tout seul. */
 const LEAN_MAX = 0.8;
 function leanFor(d, y, keep) {
@@ -2146,7 +2147,11 @@ function leanFor(d, y, keep) {
   return best;
 }
 function adapt(dt) {
-  const want = P.g && (M2 || M0 || P.rq > 0) && P.rel <= 0 && P.melT >= 1 && !K.ShiftLeft,
+  const calm = P.g && P.rel <= 0 && P.melT >= 1 && !K.ShiftLeft,
+    wasB = P.blind0;
+  P.blindT = M2 ? 0 : M0 && wasB ? 0.4 : Math.max(0, (P.blindT || 0) - dt); // il garde le bras dehors un instant entre deux tirs
+  const byArm = calm && !M2 && hsp() < (wasB ? 4.6 : 3.4) && (M0 || P.rq > 0 || (wasB && P.blindT > 0)),
+    want = byArm || (calm && (M2 || M0 || P.rq > 0)),
     d = { x: -Math.sin(yaw) * Math.cos(pitch), y: Math.sin(pitch), z: -Math.cos(yaw) * Math.cos(pitch) },
     c = hsp() < 7 ? coverAt(P.p, 0.5) : null;
   P.near = c && coverInfo(P.p, c);
@@ -2160,26 +2165,28 @@ function adapt(dt) {
       const top = q.box.y2 - P.p.y,
         // plus on vise bas, plus il faut dépasser pour voir l'autre côté
         h = cl(top + 0.47 + Math.max(0, -pitch) * 0.7, LOW, STAND),
-        up = P.crouch && top < 1.4 && free(P.p.x, P.p.y, P.p.z, h),
-        a = leanFor(d, y, Math.sign(P.leanT || 0));
-      if (a && (!up || Math.abs(a) < (P.leanT ? 0.68 : 0.54))) T = a;
+        up = P.crouch && top < 1.4 && (byArm || free(P.p.x, P.p.y, P.p.z, h)),
+        a = leanFor(d, y, Math.sign(P.rawT || 0));
+      if (a && (!up || (Math.abs(a) < (P.rawT ? 0.68 : 0.54) && !(byArm && a < 0)))) T = a; // à gauche le bras croise : par-dessus si on peut
       else if (up) H = h;
     }
   }
   // en marchant, un poteau ou une arête frôlée ne fait pas clignoter la posture : elle ne change que si la situation dure
   const kind = (T, H) => (T ? Math.sign(T) : H ? 5 : 0),
-    k0 = kind(P.leanT || 0, P.riseH || 0),
+    k0 = kind(P.rawT || 0, P.rawH || 0),
     k1 = kind(T, H);
   if (want && k0 !== k1) {
     P.kT = (P.kT || 0) + dt;
     if (P.kT < (k0 ? 0.14 : hsp() > 2 ? 0.05 : 0)) {
-      T = P.leanT || 0;
-      H = P.riseH || 0;
+      T = P.rawT || 0;
+      H = P.rawH || 0;
     } else P.kT = 0;
   } else P.kT = 0;
+  if (T && !P.rawT) P.sh0 ||= P.sh;
+  P.rawT = T;
+  P.rawH = H;
   // de quel côté passe la caméra pendant qu'il se penche ; on lui rend son épaule ensuite
   if (T) {
-    if (!P.leanT) P.sh0 = P.sh;
     P.sh = Math.sign(T);
     P.shT = 0.35;
   } else if (P.sh0 && (P.shT -= dt) <= 0) {
@@ -2188,7 +2195,18 @@ function adapt(dt) {
   }
   const was = P.softOn;
   P.softOn = !!(T || H);
-  P.softT = P.softOn ? (was ? P.softT + dt : 0) : 0;
+  P.blind = P.blind0 = byArm && P.softOn;
+  P.softT = P.softOn ? (was && wasB === P.blind ? P.softT + dt : 0) : 0;
+  P.bo = P.blind ? T : 0; // de combien l'arme passe l'angle ; 0 : par-dessus
+  P.bTop = P.blind && !T && P.near ? P.near.top : 0;
+  if (P.blind) {
+    // le corps ne vient qu'à portée de bras, ou recule d'un rien s'il dépassait
+    const s = Math.sign(T),
+      r = rgt(yaw),
+      b = T ? cl(Math.abs(T) - (s > 0 ? 0.45 : 0.22), -0.24, 0.34) : 0;
+    T = b < 0 && ray({ x: P.p.x, y: P.p.y + 0.7, z: P.p.z }, { x: -r.x * s, y: 0, z: -r.z * s }, 0.6).t < 0.34 - b ? 0 : b * s;
+    H = 0;
+  }
   P.leanT = T;
   P.riseH = H;
   P.lean = (P.lean || 0) + (T - (P.lean || 0)) * (1 - Math.exp(-(T ? 17 : 13) * dt));
@@ -2351,6 +2369,14 @@ let pSph = [];
 const panes = [];
 // À couvert, la balle ne part qu'une fois l'arme réellement sortie
 const armed = () => {
+  if (P.blind && !P.cover) {
+    const m = pm.muzzle[0],
+      r = rgt(yaw),
+      f = fwd(yaw),
+      e = P.softT < 0.3 ? 0.07 : 0.01, // marge entre le canon et l'arête
+      q = { x: m.x - r.x * Math.sign(P.bo) * e, y: m.y - (P.bo ? 0 : e), z: m.z - r.z * Math.sign(P.bo) * e };
+    return ray(q, f, 1.4).t > 1.3 && ray(m, f, 0.7).t > 0.6;
+  }
   if (P.softOn && P.softT < 0.4) {
     // le coup part dès que l'arme est vraiment dégagée
     if (Math.abs(P.lean - P.leanT) > 0.07 || (P.riseH && P.h < P.riseH - 0.06)) return false;
@@ -2380,9 +2406,9 @@ function fire() {
   P.combat = P.blind ? 0.15 : 1.3; // après un tir à l'aveugle on reste caché
   const { pt } = aimPoint(),
     mz = pm.muzzle[0].clone(),
-    sh = P.cover ? V(P.p.x, mz.y, P.p.z).addScaledVector(rgt(yaw), P.lean) : V(P.p.x, P.p.y + P.h * 0.78, P.p.z).addScaledVector(rgt(yaw), P.lean || 0);
+    sh = P.blind && !P.cover ? V(P.p.x, mz.y, P.p.z).addScaledVector(rgt(yaw), P.bo) : P.cover ? V(P.p.x, mz.y, P.p.z).addScaledVector(rgt(yaw), P.lean) : V(P.p.x, P.p.y + P.h * 0.78, P.p.z).addScaledVector(rgt(yaw), P.lean || 0);
   let d = pt.clone().sub(mz);
-  if (d.length() < 0.6) d = fwd(yaw);
+  if (d.length() < 0.6 || (P.blind && d.dot(fwd(yaw)) < 1)) d = fwd(yaw); // au ras de l'abri, la vue peut buter dessus : le tir part droit devant
   d.normalize();
   const wall = ray(sh, mz.clone().sub(sh).normalize(), mz.distanceTo(sh));
   if (wall.box && wall.t < mz.distanceTo(sh) - 0.02) {
@@ -2418,6 +2444,12 @@ function fire() {
       .clone()
       .add(V(rnd(sp, -sp), rnd(sp, -sp), rnd(sp, -sp)))
       .normalize();
+    if (P.blind) {
+      // la dispersion ne renvoie pas la balle dans son propre abri
+      const r = P.bo ? rgt(yaw).multiplyScalar(Math.sign(P.bo)) : V(0, 1, 0),
+        a = e.dot(r) - d.dot(r);
+      if (a < 0) e.addScaledVector(r, -a * 0.8).normalize();
+    }
     shots.push({
       p: mz.clone(),
       d: e,
@@ -3556,6 +3588,7 @@ function camera(dt) {
     }
   }
   if (!I && F === P && aim && P.leanT) sd = P.leanT + Math.sign(P.leanT) * 0.36; // penché : la vue passe l'angle avec lui
+  if (F === P && P.blind && P.bo) sd = P.bo + Math.sign(P.bo) * 0.42; // à l'aveuglette, la caméra voit l'angle à sa place
   if (scoped) {
     sd = P.lean || P.sh * 0.14; // l'œil derrière la lunette
     sk = 16;
@@ -3822,7 +3855,7 @@ function pose(pd) {
     return;
   }
   const guard = P.st === 'dive' && P.wd ? 1 - sm((P.t - 0.24) / 0.14) : 0;
-  const combat = P.combat > 0 && !['lroll', 'mantle', 'wheel', 'flip', 'wallclimb'].includes(mode) && !spinning() && guard < 0.5;
+  const combat = (P.combat > 0 || P.blind) && !['lroll', 'mantle', 'wheel', 'flip', 'wallclimb'].includes(mode) && !spinning() && guard < 0.5;
   const wr = mode === 'wallrun';
   // réception de plongeon : la physique colle le corps au sol en une image, l'image à l'écran finit la chute normalement
   if (P.stY === 'dive' && (P.st === 'roll' || P.st === 'land')) P.yo = cl((P.pyY ?? P.p.y) + (P.vyY || 0) * pd - P.p.y, 0, 0.12);
@@ -3874,6 +3907,8 @@ function pose(pd) {
     cover: P.cover,
     cs: P.cs,
     blind: P.blind,
+    bo: P.bo || 0,
+    top: P.bTop || 0,
     reload: P.rel,
     bolt: wpn().bolt ? P.boltT / BOLT : 0,
     mel: P.melT,

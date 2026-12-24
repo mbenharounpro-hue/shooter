@@ -350,6 +350,7 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, onOpt, onReset,
                 'S’abriter',
                 [
                   ['KeyC', 'S’accroupir. Aucune touche de couverture : tu bouges librement, le corps s’adapte au décor'],
+                  ['Mouse0', 'Sans viser, derrière un mur ou un muret : tir à l’aveuglette. Seul le bras sort, mais c’est peu précis'],
                   ['Mouse2', 'Derrière un muret : il dépasse juste ce qu’il faut, relâcher le recache'],
                   ['Mouse2', 'Près d’un angle : il se penche du côté libre'],
                   ['KeyR', 'Recharger le recache, même en visant'],

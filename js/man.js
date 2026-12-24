@@ -2176,7 +2176,7 @@ export function poseMan(m, s, dt) {
      Près d'une paroi, sans viser : il se rapproche, l'épaule y va, la main libre s'y pose ; accroupi, la tête rentre sous l'arête. */
   {
     const ok = mode === 'ground' && s.g !== false,
-      ln = ok && s.combat ? s.lean || 0 : 0,
+      ln = ok && (s.combat || s.blind) ? s.lean || 0 : 0,
       c = ok && sp < 6.5 ? coverAt(p, 0.42) : null,
       I = c && coverInfo(p, c);
     m.ln = mix(m.ln || 0, ln, 1 - Math.exp(-20 * dt));
@@ -2204,6 +2204,35 @@ export function poseMan(m, s, dt) {
         pelUp = pelUp.clone().addScaledVector(F, 0.12 * c0);
       }
     }
+    // à l'aveuglette : tête rentrée et détournée, le corps plaqué, le pied du côté de l'arête ramené sous lui
+    m.bb = mix(m.bb || 0, ok && s.blind ? 1 : 0, 1 - Math.exp(-(s.blind ? 20 : 12) * dt));
+    if (m.bb > 0.01) {
+      const k = m.bb,
+        R2 = rgt(s.aimYaw),
+        A = fwd(s.aimYaw),
+        o = s.blind ? s.bo || 0 : m.bo || 0;
+      pel = pel.clone();
+      chU = chU.clone();
+      if (o) {
+        const e = Math.sign(o),
+          pull = (f, side) => [f[0].clone().addScaledVector(R2, -e * ((side === e ? 0.17 : 0.06) + (e < 0 ? 0.09 : 0.02)) * k * (1 - (m.amp || 0))), f[1], f[2]];
+        ftL = pull(ftL, -1);
+        ftR = pull(ftR, 1);
+        pel.addScaledVector(R2, -e * 0.05 * k);
+        if (o < 0) {
+          // à gauche, l'épaule droite pivote vers l'arête et s'en approche
+          const cr = cl(s.crouch || 0, 0, 1);
+          chF = chF.clone().applyAxisAngle(UP, (0.5 + 0.35 * cr) * k);
+          chU.addScaledVector(R2, -(0.1 + 0.16 * cr) * k);
+        }
+        look = look.clone().addScaledVector(R2, -e * 0.55 * k).addScaledVector(UP, -0.3 * k);
+      } else {
+        pel.y -= 0.12 * k;
+        pel.addScaledVector(A, -0.06 * k);
+        chU.addScaledVector(A, 0.3 * k);
+        look = look.clone().addScaledVector(UP, -0.75 * k).addScaledVector(R2, -0.3 * k);
+      }
+    }
     // sous le feu : il se tasse d'un coup, tête rentrée, puis se redresse lentement
     const sc = ok && !s.combat && sp < 4 ? s.scare || 0 : 0;
     m.sc = mix(m.sc || 0, sc, 1 - Math.exp(-(sc > (m.sc || 0) ? 26 : 5) * dt));
@@ -2213,7 +2242,7 @@ export function poseMan(m, s, dt) {
       chU = chU.clone().addScaledVector(F, 0.42 * m.sc);
       look = look.clone().addScaledVector(UP, -0.7 * m.sc);
     }
-    const w = I ? (s.combat ? 0 : 1) * (1 - sm((I.d - 0.42) / 0.3)) * (1 - sm((sp - 3.2) / 2.6)) : 0;
+    const w = I ? (s.combat && !s.blind ? 0 : 1) * (1 - sm((I.d - 0.42) / 0.3)) * (1 - sm((sp - 3.2) / 2.6)) : 0;
     if (I) m.nr = I;
     m.nw = mix(m.nw || 0, w, 1 - Math.exp(-(w > (m.nw || 0) ? 7 : 11) * dt));
     if (m.nw > 0.01 && m.nr && ok) {
@@ -2456,6 +2485,34 @@ export function poseMan(m, s, dt) {
       gp = at(0.16 + swing * 0.04, 0.01 + (st ? 0.05 : 0) + Math.abs(swing) * 0.03, -0.21 + swing * 0.08);
       gd = (st ? V(-0.85, 0.35 + swing * 0.14, -0.5) : V(-0.75, -0.35 + swing * 0.12, -0.65)).applyQuaternion(Q).normalize();
       gu = V(0, 1, -0.2).applyQuaternion(Q);
+    }
+  }
+  /* Tir à l'aveuglette : le corps reste derrière l'abri, le bras seul passe l'arête, l'arme couchée au coin, droite par-dessus. */
+  const bOn = s.blind && !cv && !busy && mode === 'ground';
+  if (bOn) {
+    m.bo = s.bo || 0;
+    m.bt = s.top || 0;
+  }
+  m.bk = mix(m.bk || 0, bOn ? 1 : 0, 1 - Math.exp(-(bOn ? 26 : 15) * dt));
+  if (m.bk > 0.02 && !busy && !cv && mode === 'ground') {
+    const k = sm(m.bk),
+      R2 = rgt(s.aimYaw),
+      A = fwd(s.aimYaw),
+      sd = Math.sign(m.bo || 1);
+    gp = gp
+      .clone()
+      .lerp(
+        m.bo
+          ? V(0, mix(1.4, 0.72, cl((s.crouch || 0) / 0.9, 0, 1)) + rc * 0.03, 0).addScaledVector(R2, m.bo + sd * (sd < 0 ? 0.1 : 0.03)).addScaledVector(A, 0.12 - rc * 0.06)
+          : V(0, m.bt + 0.15 + rc * 0.03, 0).addScaledVector(A, 0.22 - rc * 0.06).addScaledVector(R2, 0.12),
+        k,
+      );
+    gd = gd.clone().lerp(aim.clone().addScaledVector(aimU, rc * 0.12), k).normalize();
+    gu = (gu || UP).clone().lerp(m.bo ? UP.clone().multiplyScalar(0.5).addScaledVector(R2, -sd) : UP, k);
+    if (bOn) {
+      lp = null;
+      two = 0;
+      lf = at(-0.2, 0.0, -0.22);
     }
   }
   const flat = mode === 'land' || mode === 'lroll';
