@@ -3982,7 +3982,7 @@ function pose(pd) {
         q = ray(o, V(-n.x, 0, -n.z), 1.1);
       if (q.box && q.t < 1.1) Fx.scuff({ x: o.x - n.x * q.t, y: o.y, z: o.z - n.z * q.t }, n);
     }
-    if (P.g || wr || mode === 'wallclimb') S.step(hsp() > 7 ? 0.3 : 0.14);
+    if (P.g || wr || mode === 'wallclimb') S.step(hsp() > 7);
   }
 }
 /* Sécurité : une figure qui n'avance plus et ne finit pas rend la main. Elle ne devrait jamais servir ;
@@ -4141,12 +4141,7 @@ export function tick(dt) {
     if (b.alive && b.s) {
       poseMan(b.m, b.s, b.pdt);
       lod(b.m, (Math.hypot(b.p.x - cam.position.x, b.p.z - cam.position.z) * cam.fov) / 70); // la lunette rapproche
-      if (b.net && b.m.foot) {
-        b.m.foot = 0;
-        const d = Math.hypot(b.p.x - P.p.x, b.p.z - P.p.z),
-          v = Math.hypot(b.v.x, b.v.z);
-        if (b.g && v > 3.4 && d < 22) heard(b.p, () => S.step((v > 7 ? 0.5 : 0.28) / (1 + d * 0.16)));
-      }
+      moveSnd(b);
       b.sph = hitSpheres(b.m);
       b.m.A.emissive.set(b.flash > 0 ? '#fff' : b.prot ? (Math.sin(now * 14) > 0 ? '#3fd6c8' : '#0d4a45') : b.caught ? '#8a2408' : b.bt > 0 ? '#5a2aa8' : '#000'); // prettier-ignore
       b.m.A.emissiveIntensity = b.flash > 0 ? 0.8 : 0.55;
@@ -4504,6 +4499,28 @@ const heard = (p, fn, up = 0) => {
   q.applyQuaternion(_hq.copy(cam.quaternion).invert());
   A.from({ x: q.x, y: q.y, z: q.z, d: l, occ: occ ? 1 : 0 }, fn);
 };
+// ce qu'on entend d'un autre joueur qui bouge : pas, réception, glissade. Accroupi ou lunette levée, il est silencieux.
+function moveSnd(b) {
+  const foot = b.m.foot,
+    air = b.net ? !b.g : b.st === 'dive',
+    // un plongeon finit au sol sur le ventre, avant que le jeu ne le dise « à terre »
+    down = !air || b.st === 'land',
+    fell = b.air0 && down && b.airV < -3.5,
+    slid = b.st === 'slide' && b.st0 !== 'slide';
+  b.m.foot = 0;
+  b.airV = down ? 0 : Math.min(b.airV || 0, b.v.y);
+  b.air0 = !down;
+  b.st0 = b.st;
+  if (!foot && !fell && !slid) return;
+  const d = Math.hypot(b.p.x - P.p.x, (b.p.y - P.p.y) * 1.5, b.p.z - P.p.z);
+  if (d > 30) return;
+  const v = Math.hypot(b.v.x, b.v.z),
+    wall = b.st === 'wallrun' || b.st === 'wallclimb',
+    foe = !pal(b);
+  if (slid) heard(b.p, () => S.slideAt(d, foe));
+  else if (fell) heard(b.p, () => S.landAt(d, foe));
+  else if (foot && (wall || (!air && v > 3.4))) heard(b.p, () => S.stepAt(d, wall || v > 7, foe));
+}
 const watching = () => (NET.live && P.st === 'dead' && (P.out || (NET.M.mode === 'elim' && P.t > 1.8)) ? NET.spectate() : null);
 function netSpawn() {
   P.out = false;
@@ -4938,7 +4955,7 @@ async function boot() {
   Fx.init(scene);
 Fx.onTink((q) => {
   const d = Math.hypot(q.x - P.p.x, q.y - P.p.y, q.z - P.p.z);
-  if (q.id !== undefined && d < 9) heard(q, () => S.tink(0.07 / (1 + d * 0.5), q.id === 'pompe'));
+  if (q.id !== undefined && d < 9) heard(q, () => S.tink(q.id, d));
 });
   addEventListener('resize', resize);
   resize();

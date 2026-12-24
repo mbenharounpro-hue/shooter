@@ -8,6 +8,7 @@ import * as SY from './synth.js';
 let ac,
   out,
   lp,
+  bass,
   bank = null,
   raw = null,
   rIn,
@@ -66,6 +67,11 @@ export function start() {
   lp.type = 'lowpass';
   lp.frequency.value = 20000;
   lp.Q.value = 0.4;
+  // ralenti : les graves montent en même temps que les aigus s'effacent
+  bass = ac.createBiquadFilter();
+  bass.type = 'lowshelf';
+  bass.frequency.value = 210;
+  bass.gain.value = slowed ? BASS : 0;
   duck = ac.createGain();
   duck.connect(lp);
   // un seul garde-fou contre la saturation : au-delà, un compresseur effacerait la différence entre un tir proche et un tir lointain
@@ -73,7 +79,8 @@ export function start() {
   Object.entries({ threshold: -4, knee: 2, ratio: 18, attack: 0.001, release: 0.08 }).forEach(([k, v]) => (lim[k].value = v));
   out = ac.createGain();
   out.gain.value = vol * 0.85;
-  lp.connect(lim);
+  lp.connect(bass);
+  bass.connect(lim);
   lim.connect(out);
   out.connect(ac.destination);
   rIn = ac.createConvolver();
@@ -109,11 +116,13 @@ export function room(k) {
   gIn.gain.setTargetAtTime(k * 0.9, ac.currentTime, 0.15);
   gOut.gain.setTargetAtTime((1 - k) * 0.75 + 0.1, ac.currentTime, 0.15);
 }
+const BASS = 9; // dB
 let beat = 0;
 export function slow(on) {
   slowed = on;
   if (!ac) return;
-  lp.frequency.setTargetAtTime(on ? 2100 : 20000, ac.currentTime, on ? 0.1 : 0.05);
+  lp.frequency.setTargetAtTime(on ? 2600 : 20000, ac.currentTime, on ? 0.1 : 0.05);
+  bass.gain.setTargetAtTime(on ? BASS : 0, ac.currentTime, on ? 0.08 : 0.05);
   clearInterval(beat);
   if (on) beat = setInterval(() => ((part = parts.vMov), play('coeur', { g: 0.9, r: 1 / rate, dry: 1 }), (part = 1)), 820);
 }
@@ -133,7 +142,7 @@ export function from(o, fn) {
   src = null;
 }
 /* g : force, r : vitesse, at : retard en s, lp : coupe les aigus, send : part envoyée dans l'écho, i : variante */
-function play(name, { g = 1, r = 1, at = 0, f = 20000, send = 0.12, i, dry = 0, tag } = {}) {
+function play(name, { g = 1, r = 1, at = 0, f = 20000, send = 0.12, i, dry = 0, tag, thru = 0 } = {}) {
   const L = IX[name];
   if (!ac || !bank || !L || !(g *= part) || g < 0.004) return null;
   if (live.size > 44) {
@@ -158,8 +167,8 @@ function play(name, { g = 1, r = 1, at = 0, f = 20000, send = 0.12, i, dry = 0, 
   s.connect(a);
   let n = a;
   if (src?.occ) {
-    f = Math.min(f, 850);
-    a.gain.value *= 0.5;
+    f = Math.min(f, thru ? 1900 : 850);
+    a.gain.value *= thru ? 0.75 : 0.5;
     send += 0.08;
   }
   if (f < 19000) {
@@ -223,7 +232,10 @@ const cut = (tag, k = 0.03) => {
     }
 };
 // mon tir : le reste du monde s'efface un instant, et la queue du tir d'avant laisse la place
+// coup sourd sous les tirs et les impacts, seulement au ralenti
+const thud = (g) => slowed && play('grave', { g, r: vary(0.05) / Math.max(rate, 0.3) ** 0.8, send: 0.05, tag: 'tir' });
 function shot(name, g, send) {
+  thud(name === 'pistolet' ? 0.7 : name === 'fusil' ? 0.6 : 1);
   for (const v of live) if (v.tag === 'tir') v.a.gain.setTargetAtTime(v.g * 0.35, ac.currentTime, 0.02);
   if (duck) {
     const t = ac.currentTime;
@@ -242,6 +254,7 @@ const REL = {
 }; // prettier-ignore
 const VIDE = { pistolet: 'pist_vide', fusil: 'fus_vide', pompe: 'pompe_vide', sniper: 'snip_vide' };
 const far = (d) => 1 / (1 + d * 0.11);
+const near = (d) => clv((30 - d) / 8, 0, 1) / (1 + d * 0.07); // déplacements des autres : portée 30 m, fondu sur les 8 derniers
 const S0 = {
   pistolet: () => shot('pistolet', 0.78, 0.2),
   fusil: () => shot('fusil', 0.74, 0.16),
@@ -253,6 +266,7 @@ const S0 = {
   bolt: () => play('verrou', { g: 0.8, r: 1.12 }),
   /* Tir adverse : de près le claquement, de loin l'autre prise de son, faite à distance. Chaque arme garde sa signature. */
   enemy(d, id) {
+    if (d < 30) thud(0.55 * far(d));
     const k = clv((d - 5) / 26, 0, 1),
       g = far(d),
       f = 19000 * Math.exp(-d / 34);
@@ -277,18 +291,31 @@ const S0 = {
   butt: () => play('crosse', { g: 0.9, r: vary(0.05) }),
   // d en mètres entre la balle et la tête
   whiz: (d, big) => play('frole', { g: (big ? 1.1 : 0.8) * (1 - d / 2.4), r: big ? 0.8 : vary(0.1), send: 0.08 }),
-  tink: (g, big) => play('douille', { g: g * 9, r: (big ? 0.62 : 1) * vary(0.12), send: 0.06 }),
+  // la douille et ses rebonds ; en rafale, elles se font plus discrètes au lieu de s'empiler
+  tink(id, d) {
+    let n = 0;
+    for (const v of live) if (v.tag === 'douille') n++;
+    if (n < 7) play('douille_' + (IX['douille_' + id] ? id : 'fusil'), { g: 0.75 / (1 + d * 0.35) / (1 + n * 0.22), r: vary(0.04), send: 0.07, tag: 'douille' });
+  },
   hit() {
+    thud(0.35);
     play('corps', { g: 0.55, r: vary(0.06), send: 0.04 });
     play('marque', { g: 0.75, r: vary(0.02), dry: 1 });
   },
-  head: () => play('tete', { g: 0.85, r: vary(0.02), send: 0.08 }),
+  head() {
+    thud(0.4);
+    play('tete', { g: 0.85, r: vary(0.02), send: 0.08 });
+  },
   kill: () => play('elim', { g: 0.75, dry: 1 }),
   steel: () => play('cible', { g: 0.8, r: vary(0.05) }),
   wall: (d) => play('mur', { g: 0.95 * far(d * 1.5), r: vary(0.1), f: 18000 * Math.exp(-d / 40), send: 0.16 }),
   hurt: () => play('touche', { g: 0.95, r: vary(0.05), send: 0.03 }),
-  // les pas des autres comptent plus que les miens
-  step: (g) => play('pas', { g: g * (src ? 5.2 : 3.2), r: vary(0.07), send: src ? 0.2 : 0.09 }),
+  // mes pas : juste assez pour sentir le sol
+  step: (run) => play('pas', { g: run ? 0.27 : 0.17, r: vary(0.07), f: 2600, send: 0.04 }),
+  // ceux des autres : une information. Un adversaire passe devant tout le reste, un coéquipier reste discret.
+  stepAt: (d, run, foe) => play('pas_autre', { g: near(d) * (run ? 1.15 : 0.8) * (foe ? 1 : 0.35), r: vary(0.06), f: 16000 * Math.exp(-d / 30), send: 0.16, thru: 1 }),
+  landAt: (d, foe) => play('chute', { g: near(d) * (foe ? 0.95 : 0.35), r: vary(0.06), send: 0.16, thru: 1 }),
+  slideAt: (d, foe) => play('glisse', { g: near(d) * (foe ? 1.5 : 0.5), r: vary(0.05), send: 0.12, thru: 1 }),
   land: () => play('chute', { g: 0.62, r: vary(0.06) }),
   woosh: () => play('souffle', { g: 0.9, r: vary(0.08), send: 0.03 }),
   slide() {
@@ -308,7 +335,7 @@ const S0 = {
 };
 const FAM = {
   vArm: ['pistolet', 'fusil', 'pompe', 'sniper', 'bolt', 'enemy', 'boltAt', 'reload', 'reloadAt', 'draw', 'dry'],
-  vMov: ['step', 'land', 'woosh', 'slide', 'cloth', 'swing'],
+  vMov: ['step', 'stepAt', 'landAt', 'slideAt', 'land', 'woosh', 'slide', 'cloth', 'swing'],
   vImp: ['butt', 'hit', 'head', 'kill', 'steel', 'wall', 'hurt', 'glass', 'whiz', 'tink'],
   vUi: ['lock', 'bt', 'btOff', 'gate', 'win', 'fail', 'tick', 'pop'],
 };

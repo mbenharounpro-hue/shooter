@@ -104,8 +104,9 @@ export const S = {
     const g = (big ? 0.55 : 0.34) * (1 - d / 2);
     noise(big ? 0.2 : 0.11, big ? 5200 : 4300, 1.6, g, 'bandpass', big ? 700 : 1100);
   },
-  tink(g, big) {
-    tone(0.07, (big ? 2300 : 3900) + Math.random() * 500, big ? 1700 : 3100, g, 'triangle');
+  tink(id, d) {
+    const big = id === 'pompe';
+    tone(0.07, (big ? 2300 : 3900) + Math.random() * 500, big ? 1700 : 3100, 0.07 / (1 + d * 0.5), 'triangle');
   },
   hit() {
     tone(0.05, 1500, 900, 0.14, 'triangle');
@@ -129,8 +130,11 @@ export const S = {
     tone(0.16, 130, 55, 0.6);
     noise(0.1, 500, 0.8, 0.25);
   },
-  step(g) {
-    noise(0.05, 260, 0.9, g, 'lowpass');
+  step(run) {
+    noise(0.05, 260, 0.9, run ? 0.1 : 0.06, 'lowpass');
+  },
+  stepAt(d, run, foe) {
+    noise(0.06, 520, 0.9, ((run ? 0.6 : 0.4) * (foe ? 1 : 0.35)) / (1 + d * 0.1), 'lowpass');
   },
   land() {
     noise(0.14, 320, 0.6, 0.5, 'lowpass');
