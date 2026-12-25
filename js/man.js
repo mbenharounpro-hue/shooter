@@ -1202,6 +1202,7 @@ export function poseMan(m, s, dt) {
       u = s.prog || 0;
     if (m.lt === 0) {
       m.wcY = s.p.y;
+      m.wcR = m.from === 'wallrun'; // suite d'une course au mur : les bras continuent de pomper
       const o = m.out;
       m.wcL = o?.fL && o?.fR && (o.fL.x - o.fR.x) * -n.x + (o.fL.z - o.fR.z) * -n.z > 0 ? 1 : 0; // le pied resté derrière part le premier
     }
@@ -1212,7 +1213,7 @@ export function poseMan(m, s, dt) {
       odd = Math.floor(ph) % 2,
       on = m.wcL ? 1 - odd : odd, // jambe en appui : 0 gauche, 1 droite
       wl = cl((s.wl ?? 0.38) - 0.12, 0.2, 0.72), // de la verticale du corps à la semelle
-      end = sm((u - 0.5) / 0.5), // en haut de l'élan, le corps s'étire
+      end = m.wcR ? sm((u - 0.68) / 0.32) : sm((u - 0.5) / 0.5), // en haut de l'élan, le corps s'étire
       hit = up < 0.02 ? 1 : Math.exp(-f * 5) * (1 - 0.6 * end), // le bassin s'écrase un peu à chaque appui
       sd = on ? 1 : -1;
     if (m.wcS !== Math.floor(ph) && m.lt > 0) m.foot = 1;
@@ -1262,6 +1263,15 @@ export function poseMan(m, s, dt) {
       top = V(0, 2.02 + 0.14 * end, 0),
       rk = sm((up - 0.62) / 0.6);
     lp = pull.lerp(top, rk).addScaledVector(t, -0.2 + 0.06 * rk).addScaledVector(n, -wl + 0.06 + 0.2 * Math.sin(Math.PI * rk));
+    if (m.wcR) {
+      // le bras libre pompe à l'opposé de l'autre, poing qui monte au visage puis descend à la hanche ; il ne part vers l'arête qu'à la fin
+      const a = -sd * Math.cos(Math.PI * f),
+        k = sm((u - 0.52) / 0.24);
+      lp = V(0, 1.2 + 0.3 * a, 0)
+        .addScaledVector(t, -0.3 + 0.05 * a)
+        .addScaledVector(n, -0.1 - 0.14 * a)
+        .lerp(top.addScaledVector(t, -0.14).addScaledVector(n, -wl + 0.06), k);
+    }
     lpk = sm(m.lt / 0.07);
     // bras de l'arme : il pompe avec les jambes, puis se lève près du visage
     const pm = sd * Math.cos(Math.PI * f) * (1 - end);

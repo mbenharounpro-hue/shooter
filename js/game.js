@@ -1129,13 +1129,15 @@ const wallUp = (n, t, f, iz) => {
   const q = tall(t.x, t.z, 0.9);
   return q && t.x * q.n.x + t.z * q.n.z < -0.7 && f.x * q.n.x + f.z * q.n.z < -0.6 ? q : null;
 };
-function climbRun(vw, H, s, drift) {
-  P.vc = { n: vw.n, b: vw.b, y0: P.p.y, H, T: 0.55, s: Math.min(s, 8), dr: drift || null };
+const CLIMB2 = 3.3; // hauteur gagnée à la suite d'une course au mur : de quoi passer deux étages depuis la rue
+function climbRun(vw, H, s, drift, suite) {
+  // à la suite d'une course au mur, l'élan est déjà pris : plus long, et on voit les foulées avant la main sur l'arête
+  P.vc = { n: vw.n, b: vw.b, y0: P.p.y, H, T: suite ? 0.2 + 0.17 * H : 0.55, s: Math.min(s, 8), dr: drift || null, suite };
   P.vcU = true;
   P.dd = { x: -vw.n.x, z: -vw.n.z };
   P.wn = vw.n;
   P.g = P.canTop = P.canUp = false;
-  P.coy = P.wrT = 0;
+  P.coy = P.wrT = P.wrJ = P.wcB = 0;
   P.crouch = P.inCov = false;
   P.style = 0.8;
   P.styleN = 'course verticale';
@@ -1559,7 +1561,7 @@ function player(dt, pd) {
       const W = P.vc,
         n = W.n,
         k = Math.min(1, P.t / W.T),
-        y = W.y0 + W.H * (1 - (1 - k) ** 2);
+        y = W.y0 + W.H * (1 - (1 - k) ** (W.suite ? 1.45 : 2)); // à la suite d'une course au mur, l'allure tient presque jusqu'en haut
       setH(STAND);
       W.s = Math.max(0.6, W.s - 14 * pd); // l'élan finit de l'amener contre la paroi
       P.v.x = -n.x * W.s;
@@ -1572,7 +1574,8 @@ function player(dt, pd) {
       P.v.y = pd > 0 ? (y - P.p.y) / pd : 0;
       move(P, pd);
       P.combat = 0;
-      const o = P.t > 0.06 && ledge(P.p, { x: -n.x, z: -n.z }, 2.25, 0.3, true);
+      // l'arête s'attrape au plus haut de la course ; sur un mur bas, dès qu'elle est à hauteur d'épaule
+      const o = P.t > 0.06 && ledge(P.p, { x: -n.x, z: -n.z }, W.suite ? (k > 0.74 ? 2.25 : 1.35) : 2.25, 0.3, true);
       if (o) {
         fig('course verticale', 0.35);
         if (M2 && o.rel > 1.1 && grab(o)) return;
@@ -2084,13 +2087,16 @@ function player(dt, pd) {
       P.wrV = { x: tx, z: tz };
       const up = wallUp(n, { x: tx, z: tz }, f, iz);
       P.canUp = !!up;
-      if (jump && up) return climbRun(up, 1.8, 4, up.same ? { x: tx, z: tz } : null);
+      // saut en regardant la paroi, ou simplement se tourner franchement vers elle en avançant : la course continue vers le haut
+      const face = up?.same && -(f.x * n.x + f.z * n.z) > 0.8 && into > 0.75 && P.t > 0.12;
+      if (up && (jump || face)) return climbRun(up, CLIMB2, 4, up.same ? { x: tx, z: tz } : null, true);
       if (jump) {
         P.v.x = n.x * 6.5 + tx * C.wallrunSpeed * 0.8;
         P.v.z = n.z * 6.5 + tz * C.wallrunSpeed * 0.8;
         P.v.y = C.jump * 1.06;
         P.wrCd = 0.3;
         P.wrT = 0;
+        P.wrJ = 1.4; // sauté depuis une course au mur : la paroi d'en face se prend à la verticale
         P.style = 1;
         P.styleN = 'walljump';
         fig('walljump', 0.3);
@@ -2123,8 +2129,21 @@ function player(dt, pd) {
   } else P.coy -= pd;
   // le mur vient d'être lâché en se tournant vers lui : la grimpe reste possible un court instant
   P.wrT = P.g ? 0 : Math.max(0, (P.wrT || 0) - pd);
-  const up = P.wrT > 0 && P.v.y > -5 ? wallUp(P.wn, P.wrV, f, iz) : null;
+  P.wrJ = P.g ? 0 : Math.max(0, (P.wrJ || 0) - pd);
+  /* En l'air, face à une grande paroi et en avançant vers elle : saut la prend à la verticale. De côté ou sans la regarder,
+     saut reste un walljump. L'appui peut venir un peu avant le contact. Une seule fois avant de retoucher le sol. */
+  P.wcB = P.g ? 0 : jump ? 0.3 : Math.max(0, (P.wcB || 0) - pd);
+  const up =
+    P.g || P.coy > 0 || P.v.y < -6
+      ? null
+      : P.wrT > 0
+        ? wallUp(P.wn, P.wrV, f, iz)
+        : hs > 2
+          ? wallUp(null, { x: P.v.x / hs, z: P.v.z / hs }, f, iz)
+          : null;
   P.canUp = !!up;
+  if (up && P.wcB > 0 && !ledge(P.p, dir, 2.15))
+    return climbRun(up, P.wrT > 0 ? CLIMB2 : P.wrJ > 0 ? 2.6 : 1.7, 4, up.same ? P.wrV : null, P.wrT > 0 || P.wrJ > 0);
   P.stick = Math.max(0, (P.stick || 0) - dt);
   // salto mural : reculer + sauter face à un mur. La face n'a pas besoin d'être bien droite devant soi.
   const fw = iz < 0 && P.wj < 2 && !P.heavy ? bigWall(f.x, f.z, P.g ? 0.8 : 0.55) : null;
@@ -2167,7 +2186,7 @@ function player(dt, pd) {
         return climbRun(vw, P.g ? 2 + 0.5 * run : 1.2 + 0.3 * run, hs);
       }
     }
-    if (up) return climbRun(up, 1.8, 4, up.same ? P.wrV : null);
+
     if (P.g || P.coy > 0) {
       P.v.y = C.jump;
       P.g = false;
@@ -2186,6 +2205,7 @@ function player(dt, pd) {
         P.v.x = (P.v.x - n.x * a) * 0.8 + n.x * 6.8;
         P.v.z = (P.v.z - n.z * a) * 0.8 + n.z * 6.8;
         P.v.y = C.jump * 1.12;
+        P.wcB = 0;
         P.wj++;
         P.style = 1;
         P.styleN = 'walljump';
@@ -5140,7 +5160,7 @@ const NET = createNet({
         ghost: true, // l'impact sur moi est décidé par le tireur
       });
     }
-    heard(b.p, () => S.enemy(Math.hypot(b.p.x - P.p.x, b.p.z - P.p.z) * (W_.id === 'pompe' ? 0.5 : W_.scope ? 0.35 : 0.8), W_.id), 1.3);
+    heard(b.p, () => S.enemy(Math.hypot(b.p.x - P.p.x, b.p.z - P.p.z), W_.id), 1.3);
     if (!W_.bolt) Fx.shell(mz.clone().addScaledVector(n, -0.3), rgt(b.yaw), W_.id);
     b.m.rec = 1;
     b.boltT = 0;

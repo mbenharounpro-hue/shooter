@@ -15,6 +15,7 @@ let ac,
   rOut,
   gIn,
   gOut,
+  gTir,
   duck,
   vol = 0.6,
   hrtf = true,
@@ -35,7 +36,7 @@ const got =
     : Promise.resolve(null);
 export const ready = got;
 // écho fabriqué : dehors, quelques claques espacées puis une queue légère ; dedans, dense, clair et court
-function echo(d, dec, slaps, hi) {
+function echo(d, dec, slaps, hi, rise = 0.012) {
   const n = Math.floor(d * ac.sampleRate),
     b = ac.createBuffer(2, n, ac.sampleRate);
   for (let c = 0; c < 2; c++) {
@@ -44,7 +45,7 @@ function echo(d, dec, slaps, hi) {
     for (let i = 0; i < n; i++) {
       const t = i / ac.sampleRate;
       y += (Math.random() * 2 - 1 - y) * hi;
-      x[i] = y * Math.exp(-t / dec) * Math.min(1, t / 0.012) * (slaps ? 0.35 : 1);
+      x[i] = y * Math.exp(-t / dec) * Math.min(1, t / rise) * (slaps ? 0.35 : 1);
     }
     for (const [t, g] of slaps || []) {
       const i0 = Math.floor((t + c * 0.0037) * ac.sampleRate);
@@ -87,6 +88,17 @@ export function start() {
   rOut = ac.createConvolver();
   rIn.buffer = echo(0.6, 0.13, null, 0.7);
   rOut.buffer = echo(1.3, 0.3, [[0.052, 0.9], [0.094, 0.6], [0.151, 0.45], [0.236, 0.28]], 0.4); // prettier-ignore
+  /* Écho réservé aux tirs : il arrive après la détonation, roule entre les façades et s'éteint en deux secondes.
+     Grave et sans aigus, pour ne pas couvrir les pas. */
+  const rTir = ac.createConvolver(),
+    hp = ac.createBiquadFilter();
+  rTir.buffer = echo(2.6, 0.55, [[0.085, 0.8], [0.15, 0.62], [0.255, 0.5], [0.4, 0.36], [0.62, 0.22], [0.9, 0.12]], 0.2, 0.06); // prettier-ignore
+  hp.type = 'highpass';
+  hp.frequency.value = 70;
+  gTir = ac.createGain();
+  gTir.connect(rTir);
+  rTir.connect(hp);
+  hp.connect(lp);
   gIn = ac.createGain();
   gOut = ac.createGain();
   gIn.connect(rIn);
@@ -115,6 +127,7 @@ export function room(k) {
   if (!gIn) return;
   gIn.gain.setTargetAtTime(k * 0.9, ac.currentTime, 0.15);
   gOut.gain.setTargetAtTime((1 - k) * 0.75 + 0.1, ac.currentTime, 0.15);
+  gTir.gain.setTargetAtTime(1 - k * 0.45, ac.currentTime, 0.15); // en intérieur, la détonation résonne aussi dehors
 }
 const BASS = 9; // dB
 let beat = 0;
@@ -141,8 +154,8 @@ export function from(o, fn) {
   fn();
   src = null;
 }
-/* g : force, r : vitesse, at : retard en s, lp : coupe les aigus, send : part envoyée dans l'écho, i : variante */
-function play(name, { g = 1, r = 1, at = 0, f = 20000, send = 0.12, i, dry = 0, tag, thru = 0 } = {}) {
+/* g : force, r : vitesse, at : retard en s, lp : coupe les aigus, send : part envoyée dans l'écho, big : part envoyée dans l'écho des tirs, i : variante */
+function play(name, { g = 1, r = 1, at = 0, f = 20000, send = 0.12, i, dry = 0, tag, thru = 0, big = 0, loud = 0 } = {}) {
   const L = IX[name];
   if (!ac || !bank || !L || !(g *= part) || g < 0.004) return null;
   if (live.size > 44) {
@@ -167,8 +180,8 @@ function play(name, { g = 1, r = 1, at = 0, f = 20000, send = 0.12, i, dry = 0, 
   s.connect(a);
   let n = a;
   if (src?.occ) {
-    f = Math.min(f, thru ? 1900 : 850);
-    a.gain.value *= thru ? 0.75 : 0.5;
+    f = Math.min(f, loud ? 2600 : thru ? 1900 : 850); // une grosse détonation passe par-dessus les murs
+    a.gain.value *= loud ? 0.88 : thru ? 0.75 : 0.5;
     send += 0.08;
   }
   if (f < 19000) {
@@ -213,6 +226,12 @@ function play(name, { g = 1, r = 1, at = 0, f = 20000, send = 0.12, i, dry = 0, 
     e.connect(gIn);
     e.connect(gOut);
   }
+  if (big) {
+    const e = ac.createGain();
+    e.gain.value = big;
+    n.connect(e);
+    e.connect(gTir);
+  }
   live.add(v);
   s.onended = () => {
     live.delete(v);
@@ -234,16 +253,16 @@ const cut = (tag, k = 0.03) => {
 // mon tir : le reste du monde s'efface un instant, et la queue du tir d'avant laisse la place
 // coup sourd sous les tirs et les impacts, seulement au ralenti
 const thud = (g) => slowed && play('grave', { g, r: vary(0.05) / Math.max(rate, 0.3) ** 0.8, send: 0.05, tag: 'tir' });
-function shot(name, g, send) {
+function shot(name, g, send, big, hush = 0.6, hold = 0.05) {
   thud(name === 'pistolet' ? 0.7 : name === 'fusil' ? 0.6 : 1);
   for (const v of live) if (v.tag === 'tir') v.a.gain.setTargetAtTime(v.g * 0.35, ac.currentTime, 0.02);
   if (duck) {
     const t = ac.currentTime;
     duck.gain.cancelScheduledValues(t);
-    duck.gain.setValueAtTime(0.6, t);
-    duck.gain.setTargetAtTime(1, t + 0.05, 0.12);
+    duck.gain.setValueAtTime(hush, t);
+    duck.gain.setTargetAtTime(1, t + hold, 0.12);
   }
-  return play(name, { g, r: vary(0.025), send, tag: 'tir' });
+  return play(name, { g, r: vary(0.025), send, big, tag: 'tir' });
 }
 // étapes du rechargement, en part de sa durée : elles tombent sur les gestes de l'animation
 const REL = {
@@ -253,25 +272,48 @@ const REL = {
   sniper: [['verrou', 0.3]],
 }; // prettier-ignore
 const VIDE = { pistolet: 'pist_vide', fusil: 'fus_vide', pompe: 'pompe_vide', sniper: 'snip_vide' };
+const PORTEE = { pistolet: 0.8, fusil: 0.8, pompe: 0.5, sniper: 0.35 }, // plus c'est petit, plus l'arme porte loin
+  PARTOUT = { pompe: 0.4, sniper: 0.55 },
+  ECHO = { pistolet: 0.18, fusil: 0.36, pompe: 0.55, sniper: 0.8 };
 const far = (d) => 1 / (1 + d * 0.11);
 const near = (d) => clv((30 - d) / 8, 0, 1) / (1 + d * 0.07); // déplacements des autres : portée 30 m, fondu sur les 8 derniers
 const S0 = {
-  pistolet: () => shot('pistolet', 0.78, 0.2),
-  fusil: () => shot('fusil', 0.74, 0.16),
+  /* Chaque tir : la détonation, une couche grave pour le poids, puis l'écho. Le sniper a tout au maximum,
+     et le reste du monde s'efface plus longtemps derrière lui. */
+  pistolet: () => shot('pistolet', 0.78, 0.2, 0.16),
+  fusil() {
+    shot('fusil', 0.74, 0.16, 0.34);
+    play('fusil', { g: 0.34, r: 0.66, f: 700, send: 0, tag: 'tir' });
+  },
   pompe() {
-    shot('pompe', 0.95, 0.26);
+    shot('pompe', 0.95, 0.26, 0.6, 0.45, 0.09);
+    play('pompe', { g: 0.6, r: 0.62, f: 800, send: 0, big: 0.25, tag: 'tir' });
+    play('grave', { g: 0.65, r: 1.25, send: 0, tag: 'tir' });
     play('pompe_arme', { g: 0.75, at: 0.17 / rate, r: vary(0.03) });
   },
-  sniper: () => shot('sniper', 1, 0.34),
+  sniper() {
+    shot('sniper', 1, 0.34, 0.9, 0.3, 0.2);
+    play('sniper', { g: 0.85, r: 0.56, f: 750, send: 0, big: 0.4, tag: 'tir' });
+    play('grave', { g: 1, r: 1.05, send: 0, tag: 'tir' });
+    play('sniper_loin', { g: 0.6, r: 0.94, at: 0.07 / rate, f: 6000, big: 0.35, tag: 'tir' }); // le claquement qui part au loin
+  },
   bolt: () => play('verrou', { g: 0.8, r: 1.12 }),
   /* Tir adverse : de près le claquement, de loin l'autre prise de son, faite à distance. Chaque arme garde sa signature. */
-  enemy(d, id) {
+  enemy(d0, id) {
+    const d = d0 * (PORTEE[id] || 0.8),
+      far_ = PARTOUT[id] || 0; // sniper et pompe : jamais en dessous de ce volume, même à l'autre bout de la carte
     if (d < 30) thud(0.55 * far(d));
     const k = clv((d - 5) / 26, 0, 1),
       g = far(d),
-      f = 19000 * Math.exp(-d / 34);
-    if (k < 0.97) play(id, { g: g * 0.95 * (1 - k) ** 0.7, r: vary(0.03), f, send: 0.2 });
-    if (k > 0.05) play(id + '_loin', { g: g * 1.5 * k ** 0.6, r: vary(0.03), f: f + 1500, send: 0.32 });
+      f = 19000 * Math.exp(-d / 34),
+      loud = far_ ? 1 : 0,
+      big = ECHO[id] || 0.2;
+    if (k < 0.97) play(id, { g: g * 0.95 * (1 - k) ** 0.7, r: vary(0.03), f, send: 0.2, big, loud });
+    if (far_ && d0 < 40) play('grave', { g: 0.7 * far(d0), r: 1.15, send: 0, loud });
+    if (k > 0.05 || far_) {
+      const g2 = Math.max(g * 1.5 * k ** 0.6, far_ * clv(d0 / 18, 0, 1));
+      play(id + '_loin', { g: g2, r: vary(0.03), f: Math.max(f + 1500, far_ ? 4200 : 0), send: 0.32, big: big * 1.3, loud });
+    }
     if (id === 'pompe' && d < 16) play('pompe_arme', { g: 0.5 * far(d * 2), at: 0.17 / rate });
   },
   boltAt: (d) => play('verrou', { g: 1.05 * far(d * 0.8), r: 1.12, f: 16000 * Math.exp(-d / 60) }),
