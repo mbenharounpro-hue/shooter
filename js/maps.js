@@ -4,8 +4,9 @@
 import { prep } from './level.js';
 // demi-largeur (x) et demi-longueur (z) jouables par format : joueurs par équipe
 export const SIZE = {
-  1: [10, 16],
-  2: [13.5, 20],
+  // du 1 contre 1 au 3 contre 3 : le même terrain. Plus petit, on se marchait dessus et les murs mangeaient tous les élans.
+  1: [17.5, 24.5],
+  2: [17.5, 24.5],
   3: [17.5, 24.5],
   5: [24, 30.5],
 };
@@ -1017,6 +1018,18 @@ export const PLUS = {
     },
   },
 };
+/* Retouches des petits formats : obstacles qui laissaient moins de deux mètres pour passer (test/plans.mjs).
+   [x1, z1 de la pièce, puis 0 pour l'enlever, ou décalage en x et en z]. La jumelle suit. */
+const RETOUCHES = {
+  marche: [[-15.6, -14.6, 0], [8, -3.6, 1.1, 0], [-17.5, -6.8, 0]],
+  depot: [[10.4, -9, 0], [4.8, -7.4, -1.4, 0], [-15.9, -6.2, -1.6, 0], [-12.2, 0.7, 0, 0.55], [-14, 0.7, 0, 0.55], [-15.2, 0.7, 0, 0.55]],
+  villa: [[-13.9, -10.5, -0.6, -0.8], [-1.5, -9.6, 0, -0.8], [-6, -5, 0, 1]],
+  chantier: [[10.6, -11.6, -0.9, 0]],
+  atrium: [[-10.3, -4.1, 0, 1]],
+  canaux: [[8.4, -6.2, 0, 0.9]],
+}; // prettier-ignore
+// demi-largeur propre à une carte, quand le bâtiment central mangeait les côtés
+const LARGE = { atrium: { 3: 19.6 } };
 // perce un mur plein sur sa longueur
 /* Barres où se balancer, tendues entre deux murs : [axe, x, z, hauteur]. Leur jumelle est de l'autre côté.
    Chacune sert à quelque chose : passer d'une ruelle à un toit d'un seul élan, ou relancer une longue ligne. */
@@ -1081,11 +1094,13 @@ export function buildMap(i, f, plus) {
   const k = i + ':' + f;
   if (!plus && built.has(k)) return built.get(k);
   const M = MAPS[i],
-    [hx, hz] = SIZE[f],
+    full = f === 5,
+    tr = full ? 5 : 3, // terrain
+    hx = LARGE[M.id]?.[tr] || SIZE[f][0],
+    hz = SIZE[f][1],
     K = kit();
-  const inz = hz - END,
-    full = f === 5;
-  M.make(K, f, inz, hx);
+  const inz = hz - END;
+  M.make(K, tr, inz, hx);
   let L = K.L;
   if (!full) {
     const out = (b) => b.x1 < -hx + 0.05 || b.x2 > hx - 0.05 || b.z1 < -inz - 0.05 || b.z2 > inz + 0.05,
@@ -1120,8 +1135,8 @@ export function buildMap(i, f, plus) {
       })
       .filter((b) => b.x2 - b.x1 > 0.35 && b.z2 - b.z1 > 0.35);
   }
-  const add = plus || PLUS[M.id]?.[f] || {};
-  for (const [x1, x2, z1, z2] of (ECRANS[M.id]?.[f] || []).filter((_, j) => !add.x?.includes(j))) {
+  const add = plus || PLUS[M.id]?.[tr] || {};
+  for (const [x1, x2, z1, z2] of (ECRANS[M.id]?.[tr] || []).filter((_, j) => !add.x?.includes(j))) {
     L.push({ x1, x2, z1, z2, y1: 0, y2: 3, t: 'block', c: 'mur' });
     L.push({
       x1: -x2,
@@ -1147,6 +1162,20 @@ export function buildMap(i, f, plus) {
       const j = L.findIndex((b) => b.y1 < 0.01 && Math.abs(b.x1 - q[0]) + Math.abs(b.x2 - q[1]) + Math.abs(b.z1 - q[2]) + Math.abs(b.z2 - q[3]) < 0.05 && (b.t === 'block' || b.t === 'high')); // prettier-ignore
       if (j >= 0) L.splice(j, 1, ...perce(L[j], kind, a, b));
     }
+  if (!full)
+    for (const [x, z, dx, dz = 0] of RETOUCHES[M.id] || []) {
+      let n = 0;
+      L = L.flatMap((b) => {
+        const a = Math.abs(b.x1 - x) + Math.abs(b.z1 - z) < 0.06,
+          t = Math.abs(b.x2 + x) + Math.abs(b.z2 + z) < 0.06;
+        if (!a && !t) return [b];
+        n++;
+        if (!dx && !dz) return [];
+        const s = a ? 1 : -1;
+        return [{ ...b, x1: b.x1 + s * dx, x2: b.x2 + s * dx, z1: b.z1 + s * dz, z2: b.z2 + s * dz }];
+      });
+      if (n < 2 && globalThis.process) console.warn('retouche sans effet', M.id, x, z, n);
+    }
   // vitres des fenêtres restées entières : posées au milieu du mur, sans collision
   const glass = L.filter((b) => b.t === 'glass')
     .filter((b) =>
@@ -1170,7 +1199,7 @@ export function buildMap(i, f, plus) {
     if (z > 0 && M.col[c]) b.c = c;
   }
   // écrans devant l'apparition : on ne voit jamais un joueur qui revient depuis le milieu
-  const sc = { 1: [[-6.6, -1.8], [3.2, 7.8]], 2: [[-9.5, -4.5], [-1.6, 3], [6, 10.6]], 3: [[-14, -9], [-5.6, -0.6], [3, 8], [11.4, 15.6]], 5: [[-21, -15.6], [-11.6, -6.4], [-2.6, 2.6], [6.4, 11.6], [15.6, 21]] }[f]; // prettier-ignore
+  const sc = { 1: [[-6.6, -1.8], [3.2, 7.8]], 2: [[-9.5, -4.5], [-1.6, 3], [6, 10.6]], 3: [[-14, -9], [-5.6, -0.6], [3, 8], [11.4, 15.6]], 5: [[-21, -15.6], [-11.6, -6.4], [-2.6, 2.6], [6.4, 11.6], [15.6, 21]] }[tr]; // prettier-ignore
   const scr = [];
   for (const [a, b] of sc) {
     scr.push({
