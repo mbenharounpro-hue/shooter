@@ -531,7 +531,7 @@ const MAKE = {
     for (let i = 0; i < 6; i++) K.ex('dark', [[-4.4 + i * 0.85, 3.8], [-4.1 + i * 0.85, 3.8], [-3.7 + i * 0.85, 6.9], [-4 + i * 0.85, 6.9]], 3.12, { bev: 0.03 }); // prettier-ignore
     for (let i = 0; i < 4; i++) K.ex('dark', [[13.4 + i * 0.85, 3.8], [13.7 + i * 0.85, 3.8], [14.1 + i * 0.85, 6.9], [13.8 + i * 0.85, 6.9]], 3.12, { bev: 0.03 }); // prettier-ignore
     K.bx('steel', 2.6, 8, 5.5, 7.4, 1.7, { x: 0.75, bev: 0.12 });
-    K.ex('dark', [[-4.8, 7.2], [-3, 7.2], [-3.4, 8.2], [-4.8, 8.2]], 2.3, { bev: 0.1 }); // prettier-ignore
+    for (const x of [-0.78, 0.78]) K.ex('dark', [[-4.8, 7.2], [-3, 7.2], [-3.4, 8.2], [-4.8, 8.2]], 0.74, { x, bev: 0.08 }); // cran de mire, ouvert au milieu
     K.ex('dark', [[16.2, 7.2], [17.4, 7.2], [17, 8.1], [16.5, 8.1]], 0.6, { bev: 0.08 }); // prettier-ignore
     for (const x of [-0.8, 0.8]) K.ball('acc', 0.2, -4.85, 7.8, x);
     K.in('fixe');
@@ -571,11 +571,11 @@ const MAKE = {
     for (const f of [59.6, 61.8, 64]) K.bx('dark', f, f + 1, 4.2, 5.8, 3.1, { bev: 0.05 });
     // viseur à point : socle, tube, verres
     K.ex('dark', [[-1, 8.6], [8.6, 8.6], [7.8, 10.4], [-0.2, 10.4]], 2.8); // prettier-ignore
-    K.cy('sub', 2.3, -1.4, 9, 12.2);
-    K.cy('skin', 2.42, 2, 5.4, 12.2);
-    K.cy('lens', 1.85, -1.46, -1.4, 12.2);
-    K.cy('lens', 1.85, 9, 9.06, 12.2);
-    K.pin('dark', 0.9, 3.7, 14.8, 1.2, { up: true });
+    // cadre ouvert : on voit la cible à travers
+    for (const x of [-2.15, 2.15]) K.ex('sub', [[0.2, 10], [6.4, 10], [4.6, 14.6], [2, 14.6]], 0.5, { x, bev: 0.12 }); // prettier-ignore
+    K.bx('sub', 2, 4.6, 14.4, 15, 4.8, { bev: 0.15 });
+    K.bx('skin', -0.2, 7.4, 9.9, 10.5, 4.8, { bev: 0.15 });
+    K.pin('dark', 0.55, 5.8, 10.9, 5.4);
     K.ex('dark', [[34.4, 8.6], [36.6, 8.6], [35.9, 11.6], [35.1, 11.6]], 0.9, { bev: 0.1 }); // prettier-ignore
     // crosse évidée
     K.cy('dark', 1.35, -19, -8.6, 5);
@@ -602,7 +602,8 @@ const MAKE = {
     K.cy('sub', 1.45, 12, 52, 2.7);
     K.cy('steel', 1.6, 51, 53, 2.7);
     K.ex('dark', [[47, 0.9], [49.4, 0.9], [49.4, 7.6], [47, 7.6]], 3.5, { bev: 0.4 }); // prettier-ignore
-    K.ball('acc', 0.42, 61.6, 7.7, 0);
+    K.ball('acc', 0.36, 58.4, 9.5, 0);
+    K.bx('dark', 57.9, 58.9, 8.4, 9.2, 0.4, { bev: 0.05 });
     // bande ventilée au-dessus du canon
     for (let f = 14; f < 58; f += 5.5) K.bx('dark', f, f + 0.9, 7, 8.2, 0.7, { bev: 0.05 });
     K.bx('dark', 12.6, 59.4, 8.1, 8.5, 1, { bev: 0.08 });
