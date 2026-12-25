@@ -15,7 +15,6 @@ let parts,
   shards,
   lines,
   stars,
-  flash,
   light,
   di = 0,
   pi = 0;
@@ -197,6 +196,156 @@ c=vec4(iC.rgb,iC.a*mix(iW.z,iW.w,position.x<.5?ua:ub));gl_Position=p;}`,
     },
   };
 }
+/* Souffle de tir : flammes, gaz et fumée sur des images tournées vers l'œil, toutes dessinées en un seul appel.
+   `k` : 0 lumière qui s'ajoute, 1 matière qui couvre. `ax` : image étirée le long d'une direction, pour les langues de gaz. */
+const NV = 260;
+const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+let vol = null,
+  vi = 0;
+const VP = Array.from({ length: NV }, () => ({ l: 0, m: 1, p: V3(), v: V3(), ax: null }));
+const atlas = () =>
+  cv(512, 512, (x) => {
+    const at = (i, f) => {
+      x.save();
+      x.beginPath();
+      x.rect((i % 2) * 256, (i >> 1) * 256, 256, 256);
+      x.clip();
+      x.translate((i % 2) * 256 + 128, (i >> 1) * 256 + 128);
+      f();
+      x.restore();
+    };
+    const rond = (a, b, q, c, al) => {
+      const g = x.createRadialGradient(a, b, 0, a, b, q);
+      for (const [t, o] of [[0, al], [0.45, al * 0.62], [0.8, al * 0.14], [1, 0]]) g.addColorStop(t, `rgba(${c},${o})`); // prettier-ignore
+      x.fillStyle = g;
+      x.fillRect(a - q, b - q, q * 2, q * 2);
+    };
+    let s = 7;
+    const rn = () => (s = (s * 16807) % 2147483647) / 2147483647;
+    // 0 : bouffée, faite de boules serrées
+    at(0, () => {
+      for (let i = 0; i < 34; i++) {
+        const a = rn() * 6.28,
+          q = Math.sqrt(rn()) * 62;
+        rond(Math.cos(a) * q, Math.sin(a) * q, 26 + rn() * 30, '255,255,255', 0.3);
+      }
+    });
+    // 1 : flamme de face, branches inégales
+    at(1, () => {
+      rond(0, 0, 74, '255,255,255', 1);
+      x.fillStyle = '#fff';
+      for (let i = 0; i < 9; i++) {
+        const a = (i / 9) * 6.283 + rn() * 0.4,
+          q = 60 + rn() * 58,
+          w = 0.1 + rn() * 0.1;
+        const g = x.createRadialGradient(0, 0, 0, 0, 0, q);
+        g.addColorStop(0, 'rgba(255,255,255,1)');
+        g.addColorStop(1, 'rgba(255,255,255,0)');
+        x.fillStyle = g;
+        x.beginPath();
+        x.moveTo(Math.cos(a - w * 2.4) * 16, Math.sin(a - w * 2.4) * 16);
+        x.quadraticCurveTo(Math.cos(a - w) * q * 0.5, Math.sin(a - w) * q * 0.5, Math.cos(a) * q, Math.sin(a) * q);
+        x.quadraticCurveTo(Math.cos(a + w) * q * 0.5, Math.sin(a + w) * q * 0.5, Math.cos(a + w * 2.4) * 16, Math.sin(a + w * 2.4) * 16);
+        x.fill();
+      }
+    });
+    // 2 : langue de gaz, étroite au départ (en bas), déchirée au bout
+    at(2, () => {
+      for (let i = 0; i < 26; i++) {
+        const t = i / 25;
+        rond(Math.sin(i * 1.7) * 10 * t, 108 - t * 205, 9 + 30 * Math.sin(Math.PI * Math.min(1, t * 0.75 + 0.1)), '255,255,255', 0.55 * (1 - t * 0.72));
+      }
+    });
+    // 3 : onde, un anneau mince
+    at(3, () => {
+      const g = x.createRadialGradient(0, 0, 70, 0, 0, 124);
+      for (const [t, o] of [[0, 0], [0.55, 0.1], [0.8, 0.8], [0.92, 0.3], [1, 0]]) g.addColorStop(t, `rgba(255,255,255,${o})`); // prettier-ignore
+      x.fillStyle = g;
+      x.fillRect(-128, -128, 256, 256);
+    });
+  });
+function mkVol(scene) {
+  const g = new THREE.InstancedBufferGeometry(),
+    q = new THREE.PlaneGeometry(2, 2);
+  g.index = q.index;
+  g.setAttribute('position', q.attributes.position);
+  g.setAttribute('uv', q.attributes.uv);
+  const at = (n, k) => {
+    const a = new THREE.InstancedBufferAttribute(new Float32Array(NV * k), k);
+    a.setUsage(THREE.DynamicDrawUsage);
+    g.setAttribute(n, a);
+    return a;
+  };
+  const iP = at('iP', 4), // place, taille
+    iX = at('iX', 4), // axe, allongement
+    iC = at('iC', 4),
+    iT = at('iT', 3), // case de l'image, tour, couverture
+    map = atlas(),
+    m = new THREE.Mesh(
+      g,
+      new THREE.ShaderMaterial({
+        uniforms: { t: { value: map } },
+        transparent: true,
+        depthWrite: false,
+        toneMapped: false,
+        blending: THREE.CustomBlending,
+        blendSrc: THREE.OneFactor,
+        blendDst: THREE.OneMinusSrcAlphaFactor,
+        vertexShader: `attribute vec4 iP,iX,iC;attribute vec3 iT;varying vec2 u;varying vec4 c;varying float k;
+        void main(){
+          vec4 v=viewMatrix*vec4(iP.xyz,1.);vec2 q=position.xy;
+          if(iX.w>0.){
+            vec3 a=(viewMatrix*vec4(iX.xyz,0.)).xyz;vec2 d=a.xy;float n=length(d);
+            d=n>1e-4?d/n:vec2(0.,1.);
+            v.xy+=vec2(d.y,-d.x)*q.x*iP.w; v.xyz+=vec3(d*max(n,.25),a.z)*(q.y+1.)*iX.w;
+          }else{float s=sin(iT.y),o=cos(iT.y);v.xy+=mat2(o,s,-s,o)*q*iP.w;}
+          float i=iT.x;u=(uv+vec2(mod(i,2.),1.-floor(i*.5)))*.5;c=iC;k=iT.z;gl_Position=projectionMatrix*v;}`,
+        fragmentShader: `uniform sampler2D t;varying vec2 u;varying vec4 c;varying float k;
+        void main(){float a=texture2D(t,u).a*c.a;if(a<.004)discard;gl_FragColor=vec4(c.rgb*a,a*k);}`,
+      }),
+    );
+  m.frustumCulled = false;
+  m.renderOrder = 4;
+  scene.add(m);
+  vol = { g, m, iP, iX, iC, iT };
+}
+// i : image, s : taille au départ, s2 : à la fin, a : force, l : durée, real : dure autant au ralenti
+function nuee(i, p, v, { c = '#fff', s = 0.1, s2 = s, a = 1, l = 0.3, k = 1, ax = null, L = 0, real = false, lift = 0, drag = 0.9, hot = 1 } = {}) {
+  const q = VP[vi];
+  vi = (vi + 1) % NV;
+  q.p.copy(p);
+  q.v.copy(v || V3());
+  col.set(c);
+  Object.assign(q, { i, l, m: l, s, s2, a, k, ax: ax ? V3(ax.x, ax.y, ax.z) : null, L, real, lift, drag, R: col.r * hot, G: col.g * hot, B: col.b * hot, w: Math.random() * 6.28, dw: r(1.6) }); // prettier-ignore
+  return q;
+}
+function volUpdate(dt, real) {
+  let n = 0;
+  for (const q of VP) {
+    if (q.l <= 0) continue;
+    const h = q.real ? real : dt;
+    q.l -= h;
+    if (q.l <= 0) continue;
+    const f = Math.pow(q.drag, h * 60);
+    q.v.multiplyScalar(f);
+    q.v.y += q.lift * h;
+    q.p.addScaledVector(q.v, h);
+    q.w += q.dw * h;
+    const t = 1 - q.l / q.m,
+      e = 1 - (1 - t) ** 2.4,
+      s = q.s + (q.s2 - q.s) * e,
+      al = q.a * (q.k ? Math.min(1, t * 9 + 0.35) * (1 - t) ** 1.5 : (1 - t) ** 0.8);
+    vol.iP.setXYZW(n, q.p.x, q.p.y, q.p.z, s);
+    if (q.ax) vol.iX.setXYZW(n, q.ax.x, q.ax.y, q.ax.z, (q.L * (0.55 + 0.45 * e)) / 2);
+    else vol.iX.setXYZW(n, 0, 0, 0, 0);
+    vol.iC.setXYZW(n, q.R, q.G, q.B, al);
+    vol.iT.setXYZ(n, q.i, q.w, q.k);
+    n++;
+  }
+  vol.g.instanceCount = n;
+  vol.m.visible = n > 0;
+  if (n) for (const a of [vol.iP, vol.iX, vol.iC, vol.iT]) a.needsUpdate = true;
+}
 // étoile de lumière cerclée de bleu sombre : elle ressort aussi bien sur un mur que sur un ciel blanc
 let starT = null;
 export const starTex = () =>
@@ -257,21 +406,8 @@ export function init(scene) {
       240,
     ),
   );
+  mkVol(scene);
   for (let i = 0; i < N; i++) P.push({ l: 0 });
-  flash = new THREE.Mesh(
-    new THREE.ConeGeometry(0.1, 0.34, 7, 1, true),
-    new THREE.MeshBasicMaterial({
-      color: '#ff9a45',
-      transparent: true,
-      opacity: 0.9,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      toneMapped: false,
-    }),
-  );
-  flash.visible = false;
-  scene.add(flash);
   light = new THREE.PointLight('#ffb35c', 0, 9, 1.6);
   scene.add(light);
 }
@@ -335,8 +471,22 @@ export const puff = (p, n) => {
 };
 // un peu plus grosses que nature, sinon on ne les voit pas en vue de dos
 const SHELL = { pompe: ['#ff3d2e', 0.028, 0.095], sniper: ['#ffb629', 0.022, 0.12], fusil: ['#ffb629', 0.017, 0.075] };
-export const shell = (p, right, id) => {
-  const [c, w, h] = SHELL[id] || ['#ffb629', 0.017, 0.05];
+export const shell = (p, right, id, { v = null, k = 1, up = null } = {}) => {
+  let [c, w, h] = SHELL[id] || ['#ffb629', 0.017, 0.05];
+  w *= k;
+  h *= k;
+  if (up) {
+    // par la fenêtre d'éjection : un petit souffle la suit
+    const s = 2.3 + Math.random() * 0.9,
+      m = k < 1 ? 0.55 : 1; // vue par le tireur : plus bas, hors de la ligne de visée
+    cases.add(
+      p,
+      { x: right.x * s + up.x * 1.5 + (v?.x || 0) * 0.8 + r(0.35), y: right.y * s + (up.y * 1.5 + 0.6 + Math.random() * 0.6) * m, z: right.z * s + up.z * 1.5 + (v?.z || 0) * 0.8 + r(0.35) },
+      { c, sx: w * 2, sy: h, sz: w * 2, low: w, lay: Math.PI / 2, id },
+    );
+    nuee(0, p, V3(right.x * 0.9, 0.5, right.z * 0.9), { c: '#eef6ff', s: 0.012, s2: 0.06 * (k < 1 ? 0.8 : 1.3), a: 0.32, l: 0.22 });
+    return;
+  }
   cases.add(
     p,
     { x: right.x * 1.8 + r(0.5), y: 1.9 + Math.random(), z: right.z * 1.8 + r(0.5) },
@@ -418,20 +568,92 @@ export function clearDecals() {
   for (let i = 0; i < scuffs.count; i++) scuffs.setMatrixAt(i, hide);
   scuffs.instanceMatrix.needsUpdate = true;
   for (const q of BM) q.l = 0;
+  for (const q of VP) q.l = 0;
+  chauds.clear();
   cases.clear();
   shards.clear();
 }
 export const clearShards = () => shards.clear();
 let ft = 0;
-export function muzzle(p, d) {
-  flash.position.set(p.x + d.x * 0.16, p.y + d.y * 0.16, p.z + d.z * 0.16);
-  flash.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(d.x, d.y, d.z));
-  flash.rotateY(Math.random() * 6);
-  flash.scale.setScalar(0.4 + Math.random() * 0.4);
-  flash.visible = true;
-  light.position.copy(flash.position);
-  light.intensity = 6;
-  ft = 0.045;
+/* Souffle propre à chaque arme. f : flamme, t : langue vers l'avant, j : jets sur les côtés [longueur, vers l'arrière, combien],
+   n : bouffées de fumée, S : leur taille, o : onde, e : étincelles, i : lumière, b : force du souffle au sol */
+const SOUFFLE = {
+  pistolet: { f: 0.13, t: 0.2, j: [0.13, 0, 2], n: 2, S: 0.13, o: 0, e: 3, i: 4, b: 0 },
+  fusil: { f: 0.15, t: 0.22, j: [0.24, 0.12, 3], n: 2, S: 0.15, o: 0, e: 3, i: 6, b: 0.25 },
+  pompe: { f: 0.27, t: 0.62, j: [0.22, -0.4, 4], n: 6, S: 0.27, o: 0.42, e: 12, i: 11, b: 0.7 },
+  sniper: { f: 0.24, t: 0.45, j: [0.6, 0.35, 4], n: 6, S: 0.28, o: 0.6, e: 7, i: 11, b: 1 },
+};
+const chauds = new Map(); // canons encore chauds : un filet de fumée après une rafale
+/* p : bouche, d : direction, at : bouche vivante (elle suit l'arme), fp : vu par le tireur, ads : dans son viseur.
+   Dans le viseur, le souffle s'écarte et s'éteint plus vite : la cible reste lisible. */
+export function muzzle(p, d, id = 'fusil', { at = null, fp = false, ads = false, scope = false } = {}) {
+  const q = SOUFFLE[id] || SOUFFLE.fusil,
+    D = V3(d.x, d.y, d.z).normalize(),
+    X = V3(-D.z, 0, D.x).normalize(),
+    Y = V3().crossVectors(X, D),
+    v = ads ? 0.55 : fp ? 0.8 : 1,
+    al = ads ? 0.4 : fp ? 0.6 : 1,
+    o = V3(p.x, p.y, p.z);
+  light.position.copy(o).addScaledVector(D, 0.2);
+  light.intensity = q.i;
+  ft = 0.05;
+  if (scope) return;
+  // flammes : cœur blanc, halo orangé, langue devant, jets par les évents
+  const at_ = (k) => o.clone().addScaledVector(D, k);
+  nuee(1, at_(0.03), null, { c: '#ffb04a', s: q.f * v * 1.15, s2: q.f * v * 1.5, a: 0.85, l: 0.055, k: 0, real: true, hot: 1.4 });
+  nuee(1, at_(0.02), null, { c: '#fff6dc', s: q.f * v * 0.55, s2: q.f * v * 0.4, a: 1, l: 0.045, k: 0, real: true, hot: 2 });
+  nuee(2, at_(0), null, { c: '#ff9a3c', s: q.f * v * 0.42, s2: q.f * v * 0.55, a: 0.9, l: 0.055, k: 0, real: true, hot: 1.5, ax: D, L: q.t * v * (0.8 + Math.random() * 0.5) });
+  const [jl, jb, jn] = q.j,
+    a0 = id === 'pompe' ? Math.random() * 6.28 : 0;
+  for (let i = 0; i < jn; i++) {
+    // assaut et sniper : gauche, droite, haut ; pompe : tout autour
+    const a = id === 'pompe' ? a0 + (i / jn) * 6.28 : [0, Math.PI, Math.PI / 2, i % 2 ? Math.PI * 0.86 : 0.45][i],
+      J = X.clone().multiplyScalar(Math.cos(a)).addScaledVector(Y, Math.sin(a)).addScaledVector(D, -jb).normalize(),
+      l = jl * v * (0.75 + Math.random() * 0.5);
+    nuee(2, at_(-0.03), null, { c: '#ffc36b', s: l * 0.24, s2: l * 0.34, a: 0.85, l: 0.05, k: 0, real: true, hot: 1.4, ax: J, L: l });
+    nuee(2, at_(-0.03), J.clone().multiplyScalar(1.6), { c: '#f2f8ff', s: l * 0.24, s2: l * 0.62, a: 0.5 * al, l: 0.17, ax: J, L: l * 1.5, drag: 0.86 });
+  }
+  // fumée : elle part avec la balle, freine d'un coup, puis monte
+  for (let i = 0; i < q.n; i++) {
+    const t = q.n > 1 ? i / (q.n - 1) : 0;
+    nuee(0, at_(0.06 + t * 0.12), D.clone().multiplyScalar(1.4 + t * 3.4).addScaledVector(X, r(0.7) + (ads ? (i % 2 ? 0.9 : -0.9) : 0)).addScaledVector(Y, r(0.45) + 0.15), { c: i % 3 ? '#e8f1fa' : '#cfdeee', s: q.S * v * 0.32, s2: q.S * v * (1 + Math.random() * 0.7), a: (q.n > 3 ? 0.5 : 0.36) * al, l: (0.26 + Math.random() * 0.24) * (q.n > 3 ? 1.4 : 1) * (ads ? 0.6 : 1), lift: 0.7, drag: 0.87 }); // prettier-ignore
+  }
+  if (q.o) nuee(3, at_(0.1), D.clone().multiplyScalar(2), { c: '#ffffff', s: 0.06, s2: q.o * v, a: 0.42 * al, l: 0.12, k: 0.25, real: true });
+  for (let i = 0; i < q.e; i++)
+    emit(at_(0.04), D.clone().multiplyScalar(5 + Math.random() * 9).add(V3(r(2.4), r(2.4), r(2.4))), { c: i % 2 ? '#ffd98a' : '#ffa53c', s: fp ? 0.007 : 0.012, l: 0.09 + Math.random() * 0.12, g: 5, drag: 0.93, sz: 2.2 }); // prettier-ignore
+  // souffle au sol : la poussière s'écarte en rond quand le canon est bas
+  const gy = groundAt(o.x, o.z, o.y + 0.1),
+    h = o.y - gy;
+  if (q.b && h > 0 && h < 1.75) {
+    const n = Math.round(9 * q.b * (1.75 - h) + 2);
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * 6.28 + r(0.3),
+        c = V3(Math.cos(a), 0, Math.sin(a));
+      nuee(0, V3(o.x + D.x * 0.5 + c.x * 0.16, gy + 0.05, o.z + D.z * 0.5 + c.z * 0.16), c.multiplyScalar(2.6 + Math.random() * 1.6), { c: '#e3eefb', s: 0.06, s2: 0.24 + 0.16 * q.b, a: 0.26 * q.b, l: 0.4 + Math.random() * 0.2, lift: 0.25, drag: 0.88 }); // prettier-ignore
+    }
+  }
+  if (at) {
+    const c = chauds.get(at) || { h: 0, t: 0 };
+    c.h = Math.min(1, c.h + { pistolet: 0.16, fusil: 0.11, pompe: 0.45, sniper: 0.5 }[id]);
+    c.t = 0;
+    c.fp = fp;
+    chauds.set(at, c);
+  }
+}
+function fumerolles(dt) {
+  for (const [p, c] of chauds) {
+    c.t += dt;
+    c.h -= dt * 0.55;
+    if (c.h <= 0 || c.t > 1.6) {
+      chauds.delete(p);
+      continue;
+    }
+    if (c.h < 0.3 || c.t < 0.16) continue;
+    c.n = (c.n || 0) + dt;
+    if (c.n < 0.05) continue;
+    c.n = 0;
+    nuee(0, p, V3(r(0.08), 0.35, r(0.08)), { c: '#eaf2fb', s: 0.012, s2: c.fp ? 0.045 : 0.09, a: (c.fp ? 0.13 : 0.24) * c.h, l: 0.55, lift: 0.5, drag: 0.95 });
+  }
 }
 export function update(dt, real, shots) {
   for (let i = 0; i < N; i++) {
@@ -491,11 +713,10 @@ export function update(dt, real, shots) {
     cases.update(dt);
     shards.update(dt);
   }
+  if (dt > 0) fumerolles(dt);
+  volUpdate(dt, real);
   ft -= real;
-  if (ft <= 0) {
-    flash.visible = false;
-    light.intensity = 0;
-  }
+  if (ft <= 0) light.intensity = 0;
 }
 // --- image finale : désaturation, vignette, décalage des couleurs pendant le ralenti
 const Grade = {

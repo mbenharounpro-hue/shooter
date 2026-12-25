@@ -485,6 +485,69 @@ function coverState(m, s, dt, sp) {
   v.cs = v.psi <= 0 ? 1 : -1;
   return v;
 }
+/* Main posée sur l'arme : y le long des doigts, p vers où regarde la paume, tous deux dans le repère de l'arme.
+   À gauche la paume est du côté -x de l'os, à droite du côté +x (voir la main dans body.js). */
+const handQ = (S, y, p, gq, q) => {
+  const Y = y.clone().normalize(),
+    X = p.clone().addScaledVector(Y, -p.dot(Y)).normalize().multiplyScalar(S === 'L' ? -1 : 1);
+  return q.setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, Y, V().crossVectors(X, Y))).premultiply(gq);
+};
+const CUP = [V(0.9, -0.42, -0.12), V(0.42, 0.9, 0)], // sous le garde-main ou le chargeur
+  WRAP = [V(0.32, 0.06, -0.95), V(0.95, 0, 0.3)]; // contre le flanc gauche : poignée du pistolet, levier d'armement
+// étapes [instant, x, y, z] parcourues en douceur
+const trajet = (K, u) => {
+  let i = 0;
+  while (i < K.length - 2 && u >= K[i + 1][0]) i++;
+  const a = K[i],
+    b = K[i + 1],
+    e = sm((u - a[0]) / (b[0] - a[0]));
+  return V(mix(a[1], b[1], e), mix(a[2], b[2], e), mix(a[3], b[3], e));
+};
+const bosse = (u, a, b) => sm((u - a) / ((b - a) * 0.4)) * (1 - sm((u - a - (b - a) * 0.45) / ((b - a) * 0.55)));
+/* Cycle de culasse, en secondes depuis le tir : elle part d'un coup, touche le fond, et le ressort la ramène. */
+const cycle = (t, back = 0.024, hold_ = 0.018, home = 0.05) => (t < back ? sm(t / back) : t < back + hold_ ? 1 : 1 - sm((t - back - hold_) / home));
+/* Recharge, dans le repère de l'arme : la main gauche saisit le chargeur, le tire, va en prendre un autre à la ceinture,
+   l'enfonce, puis arme la culasse si elle était restée ouverte. u de 0 à 1. */
+function recharge(m, u, vide) {
+  const d = m.gun[0].userData,
+    G0 = prise(m),
+    ceint = [-0.1, -0.36, 0.2];
+  if (d.pump) {
+    // cartouche par cartouche : prise sur la crosse, poussée par la trappe, dessous
+    const n = 3,
+      a = 0.12,
+      w = (0.8 - a) / n,
+      k = cl((u - a) / w, 0, n - 1e-4),
+      q = k % 1,
+      A = [-0.085, 0.0, 0.165],
+      B = [-0.045, -0.055, -0.01],
+      C = [-0.04, -0.05, -0.05];
+    const p = u < a ? trajet([[0, ...G0], [a, ...A]], u) : u < 0.8 ? trajet([[0, ...(k < 1 ? A : C)], [0.3, ...A], [0.66, ...B], [0.92, ...C], [1.01, ...C]], q) : trajet([[0.8, ...C], [0.9, ...G0], [1.01, ...G0]], u); // prettier-ignore
+    return { p, o: u > 0.06 && u < 0.86 ? sm((u - 0.06) / 0.06) * (1 - sm((u - 0.8) / 0.06)) * 0.6 : 0, mag: u > a && u < 0.8 && q > 0.27 && q < 0.93 ? p.clone().add(V(0.04, 0.05, -0.075)) : null, voir: false, choc: u > a && u < 0.8 ? bosse(q, 0.7, 1) : 0, rack: bosse(u, 0.89, 1), ouvert: 0 }; // prettier-ignore
+  }
+  const M0 = V(...d.magB).add(V(0, ...d.mag0)).add(V(-0.056, -0.018, 0)),
+    b = [M0.x, M0.y, M0.z],
+    H = m.short ? null : [-0.085, 0.042, 0.012],
+    K = [[0, ...G0], [0.15, ...b], [0.27, b[0] - 0.02, b[1] - 0.13, b[2] + 0.02], [0.35, ...ceint], [0.39, ...ceint], [0.52, b[0], b[1] - 0.08, b[2] + 0.01], [0.585, ...b], [0.62, ...b]]; // prettier-ignore
+  if (vide && H) K.push([0.7, ...H], [0.77, H[0], H[1], H[2] + 0.05], [0.8, H[0] - 0.02, H[1], H[2] + 0.03]);
+  K.push([vide && H ? 0.92 : 0.8, ...G0], [1.01, ...G0]);
+  const p = trajet(K, u),
+    tient = u > 0.15 && u < 0.585;
+  return {
+    p,
+    o: vide && H ? sm((u - 0.62) / 0.07) * (1 - sm((u - 0.8) / 0.08)) : m.short ? sm((u - 0.62) / 0.12) : 0, // de la coupe à la prise de flanc
+    mag: tient ? p.clone().sub(M0).add(V(0, ...d.mag0)) : null,
+    voir: u < 0.345 || u > 0.38,
+    choc: bosse(u, 0.55, 0.68) + 0.7 * bosse(u, vide && H ? 0.76 : 9, vide && H ? 0.86 : 10),
+    tire: vide && H ? sm((u - 0.7) / 0.07) * (1 - sm((u - 0.785) / 0.03)) : 0,
+    ouvert: vide && u < (H ? 0.7 : 0.74) ? 1 : 0,
+  };
+}
+// poignet gauche au repos sur l'arme
+const prise = (m) => {
+  const d = m.gun[0].userData;
+  return m.short ? [-0.079, -0.056, 0.042] : [-0.056, d.fy - 0.014, d.fore];
+};
 export function poseMan(m, s, dt) {
   if (m.rag) {
     return;
@@ -2734,6 +2797,11 @@ export function poseMan(m, s, dt) {
         .addScaledVector(aimU, rc * (m.short ? 0.24 : 0.09))
         .normalize();
       gu = aimU.clone();
+      if (mode === 'dive' && s.dd) {
+        // en plongeon l'arme se couche du côté où il tombe
+        const k = cl((s.dd.x * aimR.x + s.dd.z * aimR.z) * 1.5, -1, 1);
+        gu.addScaledVector(aimR, 0.42 * (Math.abs(k) > 0.35 ? k : 0.45 * sh)).normalize();
+      }
     } else if (omni) {
       // arme prête à deux mains devant la poitrine, canon vers l'avant : il n'y a plus qu'à lever pour viser
       const A = fwd(s.aimYaw),
@@ -3304,6 +3372,27 @@ export function poseMan(m, s, dt) {
     if (L > 0.36) S.addScaledVector(d, (Math.min(L - 0.36, 0.16) / L) * 0.38);
     S.y += cl((H.y + p.y - S.y + 0.05) / 0.35, 0, 1) * 0.03;
   }
+  /* Première personne : les épaules partent de l'œil et suivent la vue, pas le buste. Le bras atteint donc toujours l'arme,
+     le coude reste en bas de l'image, et rien ne passe devant les yeux quand le corps se penche ou se couche. */
+  const FE = s.fp?.eye ? s.fp : null;
+  if (FE)
+    for (const [S, k] of [
+      [sR, 1],
+      [sL, -1],
+    ])
+      S.copy(FE.eye)
+        .addScaledVector(FE.r, 0.185 * k)
+        .addScaledVector(FE.up, -0.235)
+        .addScaledVector(FE.d0, -0.03);
+  const bras = (S, sho, end, pole) => {
+    if (!FE) return limbS(m, 'e' + S, qCh, dt, 18, B['ua' + S], B['fa' + S], sho, end, LEN.ua, LEN.fa, pole);
+    const d = end.clone().sub(sho),
+      L = d.length(),
+      k = S === 'R' ? 1 : -1;
+    if (L > 0.5) sho.addScaledVector(d, (L - 0.5) / L);
+    if (m.pol) delete m.pol['e' + S]; // au retour en vue arrière, le bras repart sans l'ancienne limite
+    limb(B['ua' + S], B['fa' + S], sho, end, LEN.ua, LEN.fa, FE.up.clone().multiplyScalar(-1).addScaledVector(FE.r, 0.5 * k).addScaledVector(FE.d0, -0.25)); // prettier-ignore
+  };
   if (m.armK) {
     const A = m.armK;
     A.v += (-160 * A.x - 2 * 0.5 * 12.6 * A.v) * dt;
@@ -3328,19 +3417,26 @@ export function poseMan(m, s, dt) {
   const bu = s.bolt > 0 && s.bolt < 1 ? s.bolt : 0,
     bk = bu ? sm((bu - 0.28) / 0.2) - sm((bu - 0.56) / 0.2) : 0,
     bh = bu ? sm((bu - 0.06) / 0.16) - sm((bu - 0.84) / 0.16) : 0;
-  if (m.gun[0].userData.bolt) m.gun[0].userData.bolt.position.z = 0.02 + bk * 0.1;
-  // pompe : après chaque tir, la main gauche ramène le fût vers l'arrière puis le renvoie
+  const GU = m.gun[0].userData,
+    rl = s.reload > 0 ? recharge(m, 1 - s.reload, !!s.empty) : null;
+  if (GU.bolt) {
+    GU.bolt.position.z = GU.bolt0[1] + bk * 0.1;
+    GU.bolt.rotation.z = bh * 1.05; // le levier se lève avant de tirer
+  }
+  // temps depuis le dernier tir : culasse, détente et pompe en dépendent
   if (m.rec > (m.recL || 0) + 0.3) m.pt = 0;
   m.recL = m.rec;
   m.pt = (m.pt ?? 9) + dt;
-  const pk = m.gun[0].userData.pump ? sm((m.pt - 0.16) / 0.12) - sm((m.pt - 0.34) / 0.14) : 0;
-  if (m.gun[0].userData.pump) m.gun[0].userData.pump.position.z = pk * 0.085;
+  // pompe : après chaque tir, la main gauche ramène le fût vers l'arrière puis le renvoie
+  const pk = GU.pump ? Math.max(sm((m.pt - 0.16) / 0.12) - sm((m.pt - 0.34) / 0.14), rl?.rack || 0) : 0;
+  if (GU.pump) GU.pump.position.z = pk * 0.085;
+  if (GU.trig) GU.trig.position.z = 0.0045 * (1 - sm((m.pt - 0.05) / 0.08));
   const hold = (S, g, G, D, U, sho, si) => {
     qUF(U, D, g.quaternion);
     const x = V().crossVectors(D, U).normalize(),
       uu = V().crossVectors(x, D);
     qUF(uu, D, g.quaternion);
-    if (!(m.fpw > 0.5)) qLim(m, 'g' + S, qCh, g.quaternion, 30 * dt);
+    if (!FE) qLim(m, 'g' + S, qCh, g.quaternion, 30 * dt);
     if (mode === 'roll' && m.rbk) {
       // roulade arrière : le buste bascule, l'arme ne se dresse pas avec lui
       const d = V(0, 0, -1).applyQuaternion(g.quaternion),
@@ -3348,7 +3444,7 @@ export function poseMan(m, s, dt) {
       if (e > 0) g.quaternion.premultiply(_q1.setFromAxisAngle(V().crossVectors(d, UP).normalize(), -e));
     }
     g.position.copy(G);
-    const wr = V(0, -0.045, 0.075).applyQuaternion(g.quaternion).add(G),
+    const wr = GRIP.clone().applyQuaternion(g.quaternion).add(G),
       pole = dn
         .clone()
         .addScaledVector(cR, si * mix(0.65, 0.42, m.rk))
@@ -3358,63 +3454,68 @@ export function poseMan(m, s, dt) {
     if (el && S === 'R') pole.normalize().lerp(el.p.clone().add(p).sub(sho).normalize(), el.k);
     else if (el) pole.addScaledVector(cR, -si * 0.3 * el.k); // bras libre : coude contre le corps
     if (flat) pole.addScaledVector(cR, si * 0.5).add(V(0, 0.35, 0)); // coudes écartés, posés au sol
-    if (bh && S === 'R') wr.add(V(0.045 * bh, 0.1 * bh, -0.05 * bh + bk * 0.1).applyQuaternion(g.quaternion));
+    if (bh && S === 'R') {
+      // verrou : la main va prendre la boule du levier et la suit
+      const a = bh * 1.05;
+      // le poignet reste dehors et dessous : les doigts pincent la boule, rien ne touche la lunette
+      wr.lerp(V(0.044 * Math.cos(a) + 0.09, 0.053 + 0.044 * Math.sin(a) - 0.057, 0.08 + bk * 0.1 + 0.051).applyQuaternion(g.quaternion).add(G), sm(bh * 1.6)); // prettier-ignore
+    }
     const tgt = wr.clone();
-    limbS(m, 'e' + S, qCh, dt, 18, B['ua' + S], B['fa' + S], sho, wr, LEN.ua, LEN.fa, pole);
-    // devant l'œil, l'arme ne bouge plus : si le bras est un peu court, c'est la main qui la rejoint
-    if (m.fpw > 0.5) wr.copy(tgt);
-    else g.position.add(wr).sub(tgt);
+    bras(S, sho, wr, pole);
+    if (!FE) g.position.add(wr).sub(tgt);
     B['ha' + S].position.copy(wr);
-    qUF(D.clone().addScaledVector(uu, 0.25), uu.clone().negate(), B['ha' + S].quaternion);
-    qLim(m, 'h' + S, B['fa' + S].quaternion, B['ha' + S].quaternion, 30 * dt);
+    handQ(S, V(-0.05 - 0.6 * bh, 0.27 + 0.4 * bh, -1 + 0.6 * bh), V(-1, -0.2 * bh, -0.75 * bh), g.quaternion, B['ha' + S].quaternion); // paume contre la poignée, pouce dessus
+    if (!FE) qLim(m, 'h' + S, B['fa' + S].quaternion, B['ha' + S].quaternion, 30 * dt);
   };
   const dR = O.dR.clone().normalize();
   /* Vue à la première personne : l'arme se place devant l'œil et les vrais bras du personnage la suivent.
      Les autres joueurs, eux, voient toujours l'animation normale. */
-  m.fpw = mix(m.fpw || 0, s.fp?.on ? 1 : 0, 1 - Math.exp(-(s.fp ? 22 : 60) * dt));
+  m.fpw = mix(m.fpw || 0, s.fp?.on ? 1 : 0, 1 - Math.exp(-(s.fp ? 26 : 60) * dt));
   if (!s.fp) m.fpw = 0;
   const gW = W('gR'),
     uW = O.uR.clone();
-  if (m.fpw > 0.002) {
+  if (m.fpw > 0.002 && s.fp?.p) {
     gW.lerp(s.fp.p, m.fpw);
     dR.lerp(s.fp.d, m.fpw).normalize();
     uW.lerp(s.fp.u, m.fpw).normalize();
-    if (!(s.reload > 0) && !(m.short && m.kit)) m.two = mix(m.two, 1, m.fpw);
+  }
+  if (rl?.choc && !FE) {
+    gW.addScaledVector(uW, 0.012 * rl.choc);
+    dR.addScaledVector(uW, 0.06 * rl.choc).normalize();
   }
   hold('R', m.gun[0], gW, dR, uW, sR, 1);
   {
     const g = m.gun[0],
       u = g.userData,
-      grip = (m.short ? V(-0.03, -0.055, 0.03) : V(-0.02, 0, u.fore + pk * 0.085)).applyQuaternion(g.quaternion).add(g.position),
-      t = grip.lerp(W('lp'), 1 - m.two);
-    limbS(
-      m,
-      'eL',
-      qCh,
-      dt,
-      18,
-      B.uaL,
-      B.faL,
-      sL,
-      t,
-      LEN.ua,
-      LEN.fa,
-      dn
-        .clone()
-        .addScaledVector(cR, mix(-0.5, -0.12, m.rk))
-        .addScaledVector(cB, 1.3 * m.rk),
-    );
+      G0 = prise(m),
+      grip = V(G0[0], G0[1], G0[2] + pk * 0.085).applyQuaternion(g.quaternion).add(g.position),
+      rec_ = rl && !['wallclimb', 'roll', 'lroll', 'flip', 'wheel', 'mantle', 'over', 'dive', 'land'].includes(mode) ? rl : null; // en pleine figure, la recharge reste cachée par le corps
+    // à la première personne : deux mains sur l'arme, sauf quand la vue demande un bras libre ou un appui
+    m.f2 = mix(m.f2 ?? 1, FE && FE.two === 0 ? 0 : 1, 1 - Math.exp(-14 * dt));
+    const plante = ['vault', 'mantle', 'over', 'hang', 'corner', 'barre', 'wheel'].includes(mode),
+      k2 = FE ? (plante ? Math.min(m.f2, m.two) : m.f2) : m.two;
+    m.rcK = mix(m.rcK || 0, rec_ ? 1 : 0, 1 - Math.exp(-(rec_ ? 22 : 14) * dt));
+    if (rec_) m.rcP = rec_;
+    const t = grip.lerp(FE && !plante ? FE.lh : W('lp'), 1 - k2);
+    if (m.rcK > 0.01 && m.rcP) t.lerp(m.rcP.p.clone().applyQuaternion(g.quaternion).add(g.position), m.rcK);
+    bras('L', sL, t, dn.clone().addScaledVector(cR, mix(-0.5, -0.12, m.rk)).addScaledVector(cB, 1.3 * m.rk));
     B.haL.position.copy(t);
-    qUF(t.clone().sub(B.faL.position), dR.clone(), B.haL.quaternion);
-    qLim(m, 'hL', B.faL.quaternion, B.haL.quaternion, 26 * dt);
-    const r = s.reload > 0 ? 1 - s.reload : 1;
-    // culasse : recule à chaque tir, reste ouverte pendant le rechargement ; chargeur : tombe, puis remonte
-    if (u.slide) u.slide.position.z = r < 0.8 ? 0.04 * sm(r / 0.06) : 0.045 * cl(m.rec * 1.7 - 0.7, 0, 1);
+    // main libre : dans le prolongement du bras ; sur l'arme : en coupe dessous, ou contre le flanc
+    qUF(t.clone().sub(B.faL.position), FE ? FE.up.clone().addScaledVector(FE.r, 0.45).addScaledVector(FE.d0, -0.3) : dR.clone(), B.haL.quaternion);
+    const o = m.rcK > 0.01 && m.rcP ? mix(m.short ? 1 : 0, m.rcP.o, m.rcK) : m.short ? 1 : 0,
+      on = Math.max(k2, m.rcK),
+      cup = handQ('L', CUP[0], CUP[1], g.quaternion, new THREE.Quaternion());
+    if (o > 0.001) cup.slerp(handQ('L', WRAP[0], WRAP[1], g.quaternion, new THREE.Quaternion()), o);
+    if (on > 0.01) B.haL.quaternion.slerp(cup, sm(on));
+    if (!FE) qLim(m, 'hL', B.faL.quaternion, B.haL.quaternion, 26 * dt);
+    /* Culasse : elle part à chaque tir et revient sur son ressort ; chargeur vide, elle reste ouverte.
+       Au fusil à pompe, c'est le fût qui l'entraîne. Le chargeur suit la main qui le tient. */
+    if (u.slide) u.slide.position.z = u.course * (u.pump ? pk : rl ? Math.max(rl.ouvert, rl.tire) : Math.max(cycle(m.pt), s.empty && m.pt > 0.02 ? 1 : 0));
     if (u.mag) {
-      const d = r < 0.3 ? (r / 0.3) ** 2 * 0.5 : r < 0.62 ? 0.13 * (1 - sm((r - 0.5) / 0.12)) : 0,
-        back = m.short ? 0.33 : -0.1;
-      u.mag.position.set(0, u.mag0[0] - d * 0.94, u.mag0[1] + d * back);
-      u.mag.visible = r < 0.3 || r > 0.42;
+      u.mag.position.set(0, ...u.mag0);
+      if (u.pump) u.mag.visible = !!(rec_ && rec_.mag);
+      else u.mag.visible = !rec_ || rec_.voir;
+      if (rec_?.mag) u.mag.position.copy(rec_.mag);
     }
   }
   if (mode === 'roll') {
@@ -3431,7 +3532,7 @@ export function poseMan(m, s, dt) {
   m.gunDir.copy(dR);
 }
 const _q1 = new THREE.Quaternion(),
-  GRIP = V(0, -0.045, 0.075); // poignet droit, dans le repère de l'arme
+  GRIP = V(0.014, -0.046, 0.072); // poignet droit, dans le repère de l'arme
 // Arme rangée : ses deux bouts restent au-dessus du sol. Elle pivote et se plaque contre le corps.
 const _b1 = new THREE.Box3(),
   _b2 = new THREE.Box3(),
@@ -3517,7 +3618,7 @@ function carry(m, s, dt, { p, B, sR, sL, cR, cB, dn, F }) {
       q = qUF(top.addScaledVector(m.lD, -top.dot(m.lD)), m.lD),
       hq = qLim(m, 'hL', B.faL.quaternion, qUF(fd0, m.lD.clone()), 26 * dt), // la main se referme autour de l'arme
       a = { q, p: h.clone().add(V(0, 0.046, 0).applyQuaternion(hq)).sub(V(0, -0.012, f * 0.42).applyQuaternion(q)) };
-    if (!m.sw) B.haL.quaternion.copy(hq);
+    if (!m.sw && (!s.fp || s.fp.lg) && !(s.reload > 0)) B.haL.quaternion.copy(hq);
     if (m.tucked > 0.01) {
       // les deux mains occupées : l'arme passe à plat dans le dos, croisée avec l'autre, et ne dépasse plus du corps
       const k = sm(m.tucked),
@@ -3570,7 +3671,7 @@ function carry(m, s, dt, { p, B, sR, sL, cR, cB, dn, F }) {
         to.q.premultiply(_q1.setFromAxisAngle(dC(0, 0, 1), cl(L.x * 3.2, -0.2, 0.2))).premultiply(_q1.setFromAxisAngle(dC(1, 0, 0), -cl((L.z + Math.max(0, L.y) * 0.5) * 2.4, 0, 0.15)));
       }
     } else if (m.gb) delete m.gb[id];
-    if (m.sw && w.G[id]) {
+    if (m.sw && w.G[id] && !s.fp) {
       const [a, b] = w.G[id],
         e = sm((u - a) / (b - a));
       if (e < 1) {
@@ -3605,13 +3706,13 @@ function carry(m, s, dt, { p, B, sR, sL, cR, cB, dn, F }) {
     if ((m.at[id] === 'bR' || m.at[id] === 'bL' || m.at[id] === 'L') && (s.mode === 'roll' || s.mode === 'lroll' || s.mode === 'land' || s.mode === 'getup' || s.mode === 'ground')) floorGun(g, p.y);
   }
   ((m.lastG = Z), (m.lastC = { p: C.position.clone(), q: C.quaternion.clone() }));
-  if (!m.sw) return;
+  if (!m.sw || s.fp) return;
   // mains : posées sur l'arme qu'elles tiennent, en route entre deux
   const spot = (S, id) => {
     const g = m.guns[id][0],
       held = w.G[id] ? sm((u - w.G[id][0]) / (w.G[id][1] - w.G[id][0])) : 1,
       l = m.at[id] === 'L' ? held : w.old[id] === 'L' ? 1 - held : 0;
-    return (S === 'R' ? GRIP.clone() : V(-0.01, mix(0, -0.012, l), foreAt(g) * mix(1, 0.42, l)))
+    return (S === 'R' ? GRIP.clone() : V(mix(-0.05, -0.01, l), mix(0, -0.012, l), foreAt(g) * mix(1, 0.42, l)))
       .applyQuaternion(g.quaternion)
       .add(g.position);
   };
@@ -3637,7 +3738,7 @@ function carry(m, s, dt, { p, B, sR, sL, cR, cB, dn, F }) {
       pole = behind ? UP.clone().addScaledVector(cR, si * 0.9) : dn.clone().addScaledVector(cR, si * 0.6).addScaledVector(cB, 0.3); // prettier-ignore
     limbS(m, 'e' + S, C.quaternion, dt, 18, B['ua' + S], B['fa' + S], sho, t, LEN.ua, LEN.fa, pole);
     B['ha' + S].position.copy(t);
-    qUF(t.clone().sub(B['fa' + S].position), D, B['ha' + S].quaternion);
+    qUF(t.clone().sub(B['fa' + S].position), S === 'R' ? V(0, 1, 0).applyQuaternion(g.quaternion) : D, B['ha' + S].quaternion);
     qLim(m, 'h' + S, B['fa' + S].quaternion, B['ha' + S].quaternion, 26 * dt);
   }
 }

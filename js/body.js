@@ -111,9 +111,28 @@ function parts(o, g, lo = 1) {
     if (o > 1) arm.unshift(['ua' + s, [0, o === 2 ? 0.06 : 0, 0], [0, LEN.ua, 0], o === 2 ? 0.06 : 0.067, 0.055]);
     add(3, 0.0135, 0.035, arm);
     // la main tourne librement sur le poignet : pièce à part, sinon la peau se vrille
-    add(3, 0.0105, 0.03, [
-      ['ha' + s, [0, 0.004, 0], [0, 0.066, 0], 0.05, 0.047],
-      ['ha' + s, [k * 0.026, 0.012, -0.018], [k * 0.043, 0.054, -0.022], 0.021, 0.018], // pouce
+    /* Main gantée. Repère : y le long des doigts, -z côté pouce, `q` côté paume. Les doigts sont refermés :
+       à droite autour d'une poignée, l'index allongé vers la détente ; à gauche en coupe, sous un garde-main. */
+    const q = -k,
+      H_ = 'ha' + s,
+      doigt = (...p) => p.slice(1).map((b, i) => [H_, p[i].slice(0, 3), b.slice(0, 3), p[i][3], b[3]]),
+      Z = [-0.031, -0.0105, 0.01, 0.029];
+    add(3, 0.0088, 0.022, [
+      [H_, [0, 0.002, 0], [0, 0.02, 0], 0.041, 0.04],
+      [H_, [0, 0.02, -0.014], [q * -0.004, 0.062, -0.018], 0.033, 0.0265],
+      [H_, [0, 0.02, 0.014], [q * -0.004, 0.06, 0.018], 0.033, 0.0255],
+    ]);
+    add(3, 0.0064, 0.008, [
+      ...Z.flatMap((z, i) =>
+        k < 0
+          ? i
+            ? doigt([q * -0.004, 0.062, z, 0.0165], [q * 0.022, 0.092 - i * 0.003, z, 0.0155], [q * 0.05, 0.084 - i * 0.003, z, 0.0145], [q * 0.058, 0.056, z, 0.0135]) // prettier-ignore
+            : doigt([q * -0.004, 0.064, z, 0.0165], [q * 0.0, 0.1, z - 0.007, 0.0145], [q * 0.018, 0.127, z - 0.008, 0.0125])
+          : doigt([q * -0.004, 0.062, z, 0.0165], [q * 0.008, 0.1 - Math.abs(i - 1) * 0.004, z * 1.06, 0.0155], [q * 0.036, 0.122 - Math.abs(i - 1) * 0.005, z * 1.08, 0.0145], [q * 0.066, 0.115 - Math.abs(i - 1) * 0.006, z * 1.06, 0.013]), // prettier-ignore
+      ),
+      ...(k < 0
+        ? doigt([q * 0.014, 0.012, -0.03, 0.02], [q * 0.04, 0.045, -0.047, 0.0175], [q * 0.046, 0.082, -0.046, 0.0145])
+        : doigt([q * 0.014, 0.012, -0.03, 0.02], [q * 0.042, 0.04, -0.05, 0.0175], [q * 0.062, 0.068, -0.058, 0.0145])),
     ]);
     add(5, 0.016, 0.04, [
       ['th' + s, [0, o === 2 ? 0.1 : 0.02, 0], [0, LEN.th, 0], o === 2 ? 0.08 : 0.087, 0.071],
@@ -476,7 +495,7 @@ export function warm() {
 function paint({ shell, sub, boot = '#ffffff', accent, pat = 0, metal = 0.04, o = 0, g = 0 }) {
   const m = new THREE.MeshPhysicalMaterial({ roughness: metal > 0.5 ? 0.2 : 0.26, metalness: metal, clearcoat: 1, clearcoatRoughness: 0.17, emissive: '#000' }), // prettier-ignore
     c = (v) => ({ value: new THREE.Color(v) }),
-    U = { uA: c(shell), uB: c(sub), uC: c(boot), uK: c(accent), uP: { value: pat }, uO: { value: o }, uG: { value: g } };
+    U = { uF: { value: 0 }, uA: c(shell), uB: c(sub), uC: c(boot), uK: c(accent), uP: { value: pat }, uO: { value: o }, uG: { value: g } };
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, U);
     s.vertexShader = s.vertexShader
@@ -489,7 +508,7 @@ function paint({ shell, sub, boot = '#ffffff', accent, pat = 0, metal = 0.04, o 
       .replace(
         '#include <common>',
         `#include <common>
-        uniform vec3 uA,uB,uC,uK;uniform float uP,uO,uG;varying float vE;varying float vI;varying vec3 vB;varying vec3 vN0;
+        uniform vec3 uA,uB,uC,uK;uniform float uP,uO,uG,uF;varying float vE;varying float vI;varying vec3 vB;varying vec3 vN0;
         float glow=0.,glass=0.,cloth=0.;
         float line(float d,float w){float a=fwidth(d)+1e-5;return 1.-smoothstep(w-a,w+a,abs(d));}
         float inside(float d){float a=fwidth(d)+1e-5;return 1.-smoothstep(-a,a,d);}
@@ -501,6 +520,9 @@ function paint({ shell, sub, boot = '#ffffff', accent, pat = 0, metal = 0.04, o 
         `#include <color_fragment>
         {
           int id=int(vI+.5),o=int(uO+.5);
+          // à la première personne, le buste, le cou et la tête s'effacent : on voit ses bras, ses jambes, jamais l'intérieur du torse
+          if(uF>.5&&(id==1||id==7||id==8||(id==0&&vB.y>1.03)||(id==3&&vB.y>1.44&&abs(vB.x)<.1)))discard;
+          if(uF>1.5&&(id==0||id==4||id==5||id==6||id==9||id==10))discard; // en roulade, les jambes passeraient devant l'œil
           float front=smoothstep(.15,.35,-vN0.z),x=vB.x,y=vB.y;
           vec3 A=uA,C=uB,D=mix(uA,vec3(0.),.28);
           if(id==0||id==2||id==8||id==10||(id==7&&uG<2.5)){ // motifs du tissu
@@ -530,7 +552,7 @@ function paint({ shell, sub, boot = '#ffffff', accent, pat = 0, metal = 0.04, o 
             float h=y-(o==2?${SHORT.toFixed(4)}:${CUFF.toFixed(4)});
             if(o==2)C=mix(C,uK,inside(h-.014));
             else C*=1.-.2*step(h,.032)*ribs(atan(abs(x)-.2,vB.z)*34.);
-            if(o==0)C=mix(C,uK,inside(abs(y-1.335)-.012)*step(.205,abs(x)));
+            if(o==0&&uF<.5)C=mix(C,uK,inside(abs(y-1.335)-.012)*step(.205,abs(x)));
           }
           if(id==10){C=mix(uA,uK,.0);C=mix(C,uK,inside(abs(vB.z)-.013)*step(.12,abs(x)));}
           if(id==8)C*=.94;
@@ -584,7 +606,7 @@ function paint({ shell, sub, boot = '#ffffff', accent, pat = 0, metal = 0.04, o 
          totalEmissiveRadiance+=(diffuseColor.rgb*.75+.1)*pow(max(f,0.),2.6)*mix(.5,.22,cloth)*(1.-glass*.6)+diffuseColor.rgb*.07*(1.-cloth)+uK*glow*.75;}`,
       );
   };
-  m.customProgramCacheKey = () => 'corps2';
+  m.customProgramCacheKey = () => 'corps3';
   m.userData.U = U;
   return m;
 }

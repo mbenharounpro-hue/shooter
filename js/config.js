@@ -213,8 +213,8 @@ export const WEAPONS = [
     far: 110,
     min: 0.85,
     ads: 0.0003,
-    hip: 0.085,
-    move: 0.009,
+    hip: 0.05, // au jugé : un torse à 7 m, pas plus
+    move: 0.006,
     stunt: 0.018,
     walk: 2.3,
     draw: 0.44,

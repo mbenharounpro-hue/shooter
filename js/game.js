@@ -1069,14 +1069,14 @@ function flip(d, T, n, g) {
   S.woosh();
 }
 /* Corner swing, seulement aux barres d'angle rouges : on saute vers la barre, la main l'attrape toute seule et le corps
-   pivote autour de l'angle. E, une fois tourné vers la sortie, propulse ; sans rien faire, on retombe avec peu d'élan. */
+   fouette autour de l'angle, à la vitesse de la course ou un peu plus : c'est une esquive. On en sort toujours lancé ;
+   E, une fois tourné vers la sortie, propulse encore plus vite et plus haut. */
 const CR = 0.98, // rayon du pivot
-  CV = 5, // vitesse du tour
   CGO = 0.55; // part du tour à partir de laquelle E propulse
 function pivote(q) {
   const a0 = q.al < 0 ? Math.atan2(-q.al, q.lat) : 0,
     lead = Math.max(0, q.al);
-  P.cn = { ...q, a0, lead, y: q.b.y, v0: cl(hsp(), 7.8, 10), s: 0, T: lead + (Math.PI / 2 - a0) * CR, y0: P.p.y, view: !M2 && P.combat <= 0.2, g: { x: q.x, y: q.b.y, z: q.z } };
+  P.cn = { ...q, a0, lead, y: q.b.y, v0: cl(hsp(), 8.4, 10.5), s: 0, T: lead + (Math.PI / 2 - a0) * CR, y0: P.p.y, view: !M2 && P.combat <= 0.2, g: { x: q.x, y: q.b.y, z: q.z } };
   P.dd = { ...q.t1 };
   P.crouch = P.inCov = false;
   P.tuck = P.lrT = 0;
@@ -1306,7 +1306,8 @@ function player(dt, pd) {
   if (M2) P.combat = Math.max(P.combat, 0.15);
   if (P.hurtT > 5 && P.hp < C.regenMax) P.hp = Math.min(C.regenMax, P.hp + 12 * dt);
   if (hit.has('KeyQ')) P.sh *= -1;
-  if (hit.has('KeyB')) {
+  if (hit.has('KeyB') && vueM) toast('Vue ' + { tps: 'TPS', ads: 'ADS', fps: 'FPS' }[vueM], 'Choisie par le chef pour tout le match');
+  else if (hit.has('KeyB')) {
     const L = ['tps', 'ads', 'fps'],
       v = L[(L.indexOf(X.view) + 1) % 3];
     X.setView ? X.setView(v) : (X.view = v);
@@ -1686,11 +1687,11 @@ function player(dt, pd) {
       if (q.want && u >= q.want) {
         S.woosh();
         S.cloth();
-        return fin(q.v0 * 1.12, C.jump * 0.92, 0.45);
+        return fin(Math.min(q.v0 * 1.32, 13), C.jump * 0.92, 0.45);
       }
-      if (crouch) return fin(CV * 0.6, 0, 0);
-      q.s += CV * (0.75 + 0.5 * Math.sin(Math.PI * cl(u, 0, 1))) * pd;
-      const k = sm(P.t / 0.12),
+      if (crouch) return fin(q.v0 * 0.6, 0, 0);
+      q.s += q.v0 * mix(0.8, 1.2, sm(u / 0.8)) * pd; // la main accroche, puis le corps accélère jusqu'à la sortie
+      const k = sm(P.t / 0.08),
         rr = mix(q.lat, CR, sm(q.s / 0.5)),
         b = Math.min(Math.PI / 2, q.a0 + Math.max(0, q.s - q.lead) / CR),
         w1 = Math.max(0, q.lead - q.s),
@@ -1702,8 +1703,8 @@ function player(dt, pd) {
       q.g.x = q.x + (q.n1.x * (1 - e) + q.t1.x * e) * AO;
       q.g.z = q.z + (q.n1.z * (1 - e) + q.t1.z * e) * AO;
       if (pd > 0) {
-        P.v.x = cl((x - P.p.x) / pd, -14, 14);
-        P.v.z = cl((z - P.p.z) / pd, -14, 14);
+        P.v.x = cl((x - P.p.x) / pd, -20, 20);
+        P.v.z = cl((z - P.p.z) / pd, -20, 20);
         P.v.y = cl((y - P.p.y) / pd, -14, 14);
       }
       P.g = false;
@@ -1715,14 +1716,14 @@ function player(dt, pd) {
       if (q.view && !M2) {
         const rest = wrap(Math.atan2(-q.t2.x, -q.t2.z) - yaw),
           way = Math.sign(wrap(Math.atan2(-q.t2.x, -q.t2.z) - Math.atan2(-q.t1.x, -q.t1.z)));
-        if (rest * way > 0.12) yaw = wrap(yaw + rest * (1 - Math.exp(-7 * pd)));
+        if (rest * way > 0.12) yaw = wrap(yaw + rest * (1 - Math.exp(-13 * pd)));
       }
       const off = pd > 0 ? Math.hypot(P.p.x - x, P.p.z - z) : 0;
       q.bad = off > 0.25 ? (q.bad || 0) + pd : 0;
       if (q.bad > 0.06) return fin(1, 0, 0); // quelque chose bloque le tour : il lâche
-      P.v.x = tg.x * CV;
-      P.v.z = tg.z * CV;
-      if (q.s >= q.T) fin(CV * 0.9, 1.2, 0.2);
+      P.v.x = tg.x * q.v0;
+      P.v.z = tg.z * q.v0;
+      if (q.s >= q.T) fin(q.v0 * 1.08, 2, 0.3);
       return;
     }
     case 'barre': {
@@ -2843,6 +2844,19 @@ function spread(w) {
   if (P.ducking) sp += 0.02; // tirer pendant qu'on s'accroupit coûte en précision
   return sp;
 }
+/* Douille : elle sort par la fenêtre d'éjection de l'arme telle qu'elle est tenue, avec l'élan du tireur. */
+function ejecte(m, id, v) {
+  const g = m.gun?.[0],
+    o = g?.userData.port;
+  if (!o || m.wid !== id) return;
+  const d = (x, y, z) => V(x, y, z).applyQuaternion(g.quaternion);
+  Fx.shell(d(...o).add(g.position), d(1, 0.12, 0.12), id, { v, k: m === pm && fpv.on ? (id === 'sniper' ? 0.26 : 0.36) : 1, up: d(0, 1, 0) });
+}
+// pompe : la cartouche vide sort quand le fût arrive au bout de sa course
+const vidange = (m, v) => {
+  if (m.wid === 'pompe' && m.pt >= 0.25 && (m.ptE ?? 9) < 0.25) ejecte(m, 'pompe', v);
+  m.ptE = m.pt;
+};
 function fire() {
   const w = wpn();
   if (!armed()) {
@@ -2925,8 +2939,9 @@ function fire() {
   S[w.id]();
   pm.rec = 1;
   pm.recoil = 1;
-  Fx.muzzle(mz, d);
-  if (!w.bolt) Fx.shell(mz.clone().addScaledVector(d, fpv.on ? -0.12 : -0.3).addScaledVector(rgt(yaw), fpv.on ? 0.12 : 0), rgt(yaw), w.id); // au verrou, la douille sort quand on le tire
+  fpv.hit = 1;
+  Fx.muzzle(mz, d, w.id, { at: pm.muzzle[0], fp: fpv.on, ads: fpv.on && aimAmt > 0.5, scope: scoped });
+  if (!w.bolt && !w.chamber) ejecte(pm, w.id, P.v); // au verrou et à la pompe, la douille sort quand on les tire
   kick += w.kick;
   pitch = Math.min(1.15, pitch + w.kick * 0.55);
   yaw += rnd(w.kick, -w.kick) * 0.35;
@@ -4050,9 +4065,9 @@ function botShot(b, d, precise) {
     from: b,
   });
   heard(b.p, () => S.enemy(d, WEAPONS[b.wi]?.id || (IDS.has(b.m.wid) ? b.m.wid : 'fusil')), 1.3); // les bots n'ont pas de numéro d'arme : celle qu'ils tiennent
-  Fx.shell(mz.clone().addScaledVector(q, -0.3), rgt(b.yaw), 'fusil');
+  ejecte(b.m, 'fusil', b.v);
   b.m.rec = 1;
-  Fx.muzzle(mz, q);
+  Fx.muzzle(mz, q, b.m.wid || 'fusil', { at: b.m.muzzle[0] });
   Fx.star(mz, mz.distanceTo(cam.position), '#ffb060');
   b.burst++;
   b.cd = precise ? 1.1 : b.burst % 4 ? 0.13 : rnd(1.0, 0.55);
@@ -4265,7 +4280,15 @@ function camera(dt) {
   const cine = X.cine ?? 1,
     lat = P.v.x * r.x + P.v.z * r.z;
   let rt = -cl(lat / 7, -1, 1) * 0.02;
-  if (st === 'dive' && P.dd) rt -= Math.sign(P.dd.x * r.x + P.dd.z * r.z) * 0.06 * Math.min(1, Math.hypot(P.dd.x * r.x + P.dd.z * r.z) * 1.5);
+  /* Plongeon : la tête part avec le corps. En visant, l'horizon penche franchement du côté où l'on tombe ; vers l'avant
+     ou l'arrière, un peu, du côté de l'épaule. La balle va toujours au centre de l'écran. */
+  let inc = 0;
+  if (st === 'dive' && P.dd && F === P) {
+    const s = cl((P.dd.x * r.x + P.dd.z * r.z) * 1.5, -1, 1);
+    inc = Math.abs(s) > 0.35 ? s : 0.45 * (P.sh || 1);
+    rt -= mix(s * 0.06, inc * 0.17, aimAmt);
+  }
+  fpv.inc = (fpv.inc || 0) + (inc * aimAmt * cine - (fpv.inc || 0)) * (1 - Math.exp(-10 * dt)); // et l'arme avec
   if (st === 'slide') rt -= cl(lat / 6, -1, 1) * 0.03;
   rt *= cine;
   if (!top && !scoped) {
@@ -4275,7 +4298,7 @@ function camera(dt) {
   wasG = !!P.g;
   const sdt = Math.min(dt, 0.05);
   camRollV += ((rt - camRoll) * 121 - camRollV * 15) * sdt;
-  camRoll = cl(camRoll + camRollV * sdt, -0.14, 0.14);
+  camRoll = cl(camRoll + camRollV * sdt, -0.21, 0.21);
   dipV += (-110 * dipY - 14 * dipV) * sdt;
   dipY = cl(dipY + dipV * sdt, -0.14, 0.05);
   punch *= Math.exp(-8 * dt);
@@ -4362,19 +4385,20 @@ function gazeAt(dt) {
    « ads » : seulement en visant ; « fps » : tout le temps. La lunette du sniper garde sa propre vue. */
 const FPV = {
     // droite, haut, devant : à la hanche, puis dans le viseur
-    pistolet: { hip: [0.11, -0.15, 0.42], ads: [0, -0.0806, 0.36] },
-    fusil: { hip: [0.12, -0.17, 0.27], ads: [0, -0.1235, 0.2] },
-    pompe: { hip: [0.12, -0.155, 0.27], ads: [0, -0.108, 0.21] },
-    sniper: { hip: [0.13, -0.17, 0.27], ads: [0.05, -0.13, 0.25] },
+    pistolet: { hip: [0.125, -0.14, 0.41], ads: [0, -0.0806, 0.36] },
+    fusil: { hip: [0.105, -0.165, 0.29], ads: [0, -0.1235, 0.2] },
+    pompe: { hip: [0.105, -0.155, 0.28], ads: [0, -0.1047, 0.22] },
+    sniper: { hip: [0.115, -0.175, 0.29], ads: [0.05, -0.13, 0.25] },
   },
   FPOFF = new Set(['roll', 'lroll', 'mantle', 'over', 'wheel', 'flip', 'wallclimb']);
-const fpv = { on: false, e: V(), h: 1.64, k: 0, run: 0, bob: 0, sx: 0, sy: 0, py: 0, pp: 0, s: null };
+let vueM = null; // vue imposée par le match en ligne, sinon celle des options
+const fpv = { on: false, hit: 0, rz: { x: 0, v: 0 }, rp: { x: 0, v: 0 }, ro: { x: 0, v: 0 }, e: V(), h: 1.64, k: 0, run: 0, sx: 0, sy: 0, py: 0, pp: 0, s: null };
 function eyeFP(dt) {
   const f = fpv,
     st = P.st,
     was = f.on;
   f.on =
-    started && playing && !showMe && st !== 'dead' && !scoped && !watching() && (X.view === 'fps' || (X.view === 'ads' && M2 && aimAmt > 0.3 && !wpn().scope && !FPOFF.has(st)));
+    started && playing && !showMe && st !== 'dead' && !scoped && !watching() && ((vueM || X.view) === 'fps' || ((vueM || X.view) === 'ads' && M2 && aimAmt > 0.3 && !wpn().scope && !FPOFF.has(st)));
   if (!f.on) return (f.s = null);
   const low = ['dive', 'land', 'lroll', 'roll', 'slide'].includes(st),
     want = low ? (st === 'dive' ? 0.84 : st === 'land' || st === 'lroll' ? 0.5 : 0.8) : st === 'hang' ? HANG - 0.14 : Math.max(0.9, P.h - 0.15),
@@ -4413,40 +4437,228 @@ function eyeFP(dt) {
   }
   const roof = ray(o, { x: 0, y: 1, z: 0 }, 0.4).t;
   if (roof < 0.2) f.e.y -= 0.2 - roof;
-  // ----- arme : place, balancement de la course, retard sur la souris, recul
+  /* ----- arme et bras. Chaque geste reprend celui du personnage vu de dos : même pas de course, mêmes temps de recharge
+     et de coup de crosse, même côté pour sortir l'arme. Tout est donné dans le repère de l'œil : x à droite, y en haut, z devant. */
   const w = wpn(),
     K_ = FPV[w.id],
     hs = hsp(),
     a = sm(aimAmt),
-    run = P.g && !M2 && P.combat <= 0 && P.rel <= 0 && hs > 6.5 ? 1 : 0;
-  f.run += (run - f.run) * (1 - Math.exp(-9 * dt));
-  f.bob += dt * (P.g ? Math.min(hs, 9) * 1.15 : 0);
-  const amp = (P.g ? cl(hs / 7, 0, 1) : 0) * mix(1, 0.12, a),
+    lib = P.combat <= 0 && P.rel <= 0 && !(P.melT < 1) && !M2,
+    ez_ = (k, on, v) => (f[k] = (f[k] || 0) + ((on ? 1 : 0) - (f[k] || 0)) * (1 - Math.exp(-v * dt))),
+    run = sm(ez_('run', lib && !pm.sw && ((P.g && st === 'move' && hs > 6.5) || (f.run > 0.5 && !P.g && st === 'move' && P.v.y > -5 && hs > 6)), lib ? 10 : 24)),
+    wr = ez_('wr', st === 'wallrun' && !M2, 10),
+    sl = ez_('sl', st === 'slide' && !M2, 12),
+    ph = pm.ph * 2 * Math.PI,
+    R_ = Math.cos(ph - 0.35) * cl(hs / 7, 0, 1), // 1 : main droite devant
+    hop = Math.sin(ph * 2 - 0.9) * cl(hs / 7, 0, 1),
+    amp = (P.g ? cl(hs / 6, 0, 1) : 0.15) * mix(1, 0.1, a) * (1 - run),
     dy = wrap(yaw - f.py),
     dp = pitch - f.pp;
   f.py = yaw;
   f.pp = pitch;
+  f.t = (f.t || 0) + dt;
   f.sx += (cl(dy * 0.5, -0.05, 0.05) - f.sx) * (1 - Math.exp(-10 * dt));
   f.sy += (cl(dp * 0.4, -0.04, 0.04) - f.sy) * (1 - Math.exp(-10 * dt));
+  f.vy = (f.vy || 0) + (cl(P.g ? 0 : -P.v.y * 0.006, -0.035, 0.05) - (f.vy || 0)) * (1 - Math.exp(-9 * dt));
+  // recul : trois ressorts (en arrière, vers le haut, en torsion), lancés par chaque tir
+  if (f.hit) {
+    const q = { pistolet: [1.5, 3.3, 1.2], fusil: [1.15, 0.95, 0.7], pompe: [3.1, 4.2, 1.8], sniper: [3.4, 4.4, 1.6] }[w.id];
+    f.rz.v += q[0];
+    f.rp.v += q[1] * mix(1, 0.14, a);
+    f.ro.v += q[2] * (Math.random() < 0.5 ? -1 : 1) * mix(1, 0.3, a);
+    f.hit = 0;
+  }
+  for (const [q, k_, z_] of [[f.rz, 26, 0.62], [f.rp, 21, 0.55], [f.ro, 24, 0.5]]) { // prettier-ignore
+    const n = Math.max(1, Math.ceil(dt * 240));
+    for (let i = 0; i < n; i++) {
+      q.v += (-k_ * k_ * q.x - 2 * z_ * k_ * q.v) * (dt / n);
+      q.x += q.v * (dt / n);
+    }
+  }
   const p2 = pitch + kick,
     d = V(-Math.sin(yaw) * Math.cos(p2), Math.sin(p2), -Math.cos(yaw) * Math.cos(p2)),
     up = V().crossVectors(r, d).normalize(),
-    rec = pm.rec || 0,
-    rl = P.rel > 0 ? Math.sin(Math.PI * cl(1 - P.rel, 0, 1)) : 0,
-    m_ = P.melT < 1 && !P.kick ? Math.sin(Math.PI * cl(P.melT / 0.7, 0, 1)) : 0,
-    x = mix(K_.hip[0], K_.ads[0], a) + Math.cos(f.bob) * 0.012 * amp + f.sx * mix(1, 0.15, a) + 0.05 * f.run - 0.1 * m_,
-    y = mix(K_.hip[1], K_.ads[1], a) - Math.abs(Math.sin(f.bob)) * 0.012 * amp + f.sy * mix(1, 0.15, a) - 0.05 * f.run - 0.05 * rl + 0.06 * m_,
-    z = mix(K_.hip[2], K_.ads[2], a) - rec * mix(0.05, 0.022, a) - 0.03 * f.run + 0.12 * m_,
-    gd = d
-      .clone()
-      .addScaledVector(r, -0.75 * f.run - 0.5 * m_)
-      .addScaledVector(up, -0.4 * f.run + 0.3 * rl + rec * mix(0.07, 0.0, a))
-      .normalize();
+    long = !w.short,
+    wall = wr > 0.02 && P.wn ? (P.wn.x * r.x + P.wn.z * r.z > 0 ? -1 : 1) : 1; // mur à gauche : -1
+  f.wl = st === 'wallrun' ? wall : f.wl || 1;
+  // pose courante : place o, direction g, dessus u, main libre l
+  const o_ = V(
+      mix(K_.hip[0], K_.ads[0], a) + Math.sin(ph) * 0.007 * amp + f.sx * mix(1, 0.12, a),
+      mix(K_.hip[1], K_.ads[1], a) - Math.abs(Math.sin(ph)) * 0.011 * amp + f.sy * mix(1, 0.12, a) + f.vy * mix(1, 0.2, a) + Math.sin(f.t * 1.7) * 0.0022 * (1 - a) - (pm.land || 0) * 0.05 * mix(1, 0.3, a), // prettier-ignore
+      mix(K_.hip[2], K_.ads[2], a),
+    ),
+    g = V(-0.02 * (1 - a) + f.sx * 0.8 * (1 - a), 0.012 * (1 - a) + f.sy * 0.6 * (1 - a) - f.vy * 0.9 * (1 - a), 1),
+    u = V(0.05 * (1 - a) + f.sx * 1.2 * (1 - a), 1, 0),
+    l = V(-0.26, -0.33, 0.3),
+    L3 = (q, x, y, z, k) => q.lerp(V(x, y, z), k);
+  let two = 1;
+  if (run > 0.003) {
+    if (long) {
+      // sprint tactique : l'arme dressée d'une seule main, comme vu de dos
+      L3(o_, 0.235 - R_ * 0.018, -0.2 + R_ * 0.022 + hop * 0.012, 0.36 + R_ * 0.022, run);
+      L3(g, -0.2 + R_ * 0.05, 1, 0.3 - R_ * 0.08 + hop * 0.03, run);
+      L3(u, -0.5 + R_ * 0.05, 0.2, -1, run);
+    } else {
+      // au pistolet, les bras pompent : canon levé devant, baissé derrière
+      L3(o_, 0.17 - R_ * 0.035, -0.19 + R_ * 0.05, 0.33 + R_ * 0.075, run);
+      L3(g, -0.2 - R_ * 0.05, 0.2 + 0.34 * R_, 1, run);
+      L3(u, -0.12, 1, -0.2, run);
+    }
+    l.set(-0.2 - R_ * 0.035 - (long ? 0 : 0.05), -0.27 - R_ * 0.075 + hop * 0.01 - (long ? 0 : 0.075), (long ? 0.31 : 0.36) - R_ * (long ? 0.1 : 0.06)); // l'arme longue portée à gauche reste au bord de l'image
+    if (run > 0.35) two = 0;
+  }
+  /* Au pistolet : toujours une seule main, l'arme longue dans la gauche, comme vu de dos. La main gauche ne se libère que
+     pour recharger ou s'accrocher : l'arme longue passe alors dans le dos. */
+  const porte = !long && !!pm.kit && P.rel <= 0 && !FPOFF.has(st) && !['corner', 'barre', 'hang'].includes(st);
+  if (porte) {
+    two = 0;
+    l.lerp(V(-0.27 + Math.sin(ph) * 0.006 * amp + f.sx * 0.6, -0.335 - Math.abs(Math.cos(ph)) * 0.012 * amp + f.sy * 0.5 + f.vy * 0.8 + Math.sin(f.t * 1.7 + 0.6) * 0.003 - 0.035 * a, 0.37 - 0.02 * a), 1 - run); // prettier-ignore
+  }
+  if (sl > 0.003) {
+    o_.add(V(0.01, -0.012, -0.02).multiplyScalar(sl));
+    u.add(V(-0.42 * sl, 0, 0));
+  }
+  if (wr > 0.003) {
+    // course au mur : l'arme se couche du côté du vide, la main libre file vers la paroi si elle est à gauche
+    o_.add(V(-0.025 * f.wl, 0.012 + hop * 0.008, -0.01).multiplyScalar(wr));
+    u.add(V(-0.3 * f.wl * wr, 0, 0));
+    if (f.wl < 0 && !porte) {
+      l.set(-0.36, -0.1 + hop * 0.02, 0.36 + R_ * 0.05);
+      two = 0;
+    }
+  }
+  if (['vault', 'mantle', 'over', 'corner', 'barre', 'hang', 'wheel'].includes(st)) two = 0; // la main gauche s'appuie là où le corps s'appuie
+  /* En pleine figure (roulade, salto, grimpe), l'arme descend le long du corps et remonte à la sortie : elle ne se retourne
+     jamais devant l'œil. La main gauche s'appuie sur l'obstacle, ou grimpe le long du mur. */
+  const bas = ez_('bas', FPOFF.has(st) || (st === 'hang' && !M2 && P.combat <= 0), FPOFF.has(st) ? 16 : 11);
+  if (bas > 0.003) {
+    const e = sm(bas);
+    if (['roll', 'lroll', 'flip'].includes(st) || f.tour) {
+      L3(o_, 0.06, -0.4, 0.3, e);
+      L3(g, -0.7, -0.25, 0.7, e);
+    } else {
+      L3(o_, 0.2, -0.3, 0.32, e);
+      L3(g, -0.45, long ? 0.5 : 0.1, 1, e);
+    }
+    f.tour = ['roll', 'lroll', 'flip'].includes(st) || (f.tour && bas > 0.05 && !FPOFF.has(st));
+    if (st === 'wallclimb') {
+      l.set(-0.17, -0.02 + 0.13 * Math.cos(P.t * 15), 0.36);
+      two = 0;
+    }
+  }
+  if (P.rel > 0 && !FPOFF.has(st)) {
+    // recharge : l'arme monte et se couche pour montrer son chargeur, puis se redresse
+    const q = 1 - P.rel,
+      e = sm(q / 0.14) * (1 - sm((q - 0.84) / 0.16)),
+      vide = P.ammo[P.w] <= 0,
+      c = pm.rcP?.choc || 0;
+    if (w.id === 'pompe') {
+      L3(o_, 0.13, -0.09, 0.34, e);
+      L3(g, -0.4, 0.3, 1, e);
+      L3(u, 1.05, 1, 0, e);
+    } else {
+      L3(o_, long ? 0.1 : 0.075, long ? -0.12 : -0.1, long ? 0.33 : 0.4, e);
+      L3(g, -0.42, long ? 0.34 : 0.42, 1, e);
+      L3(u, 0.55, 1, 0, e);
+    }
+    o_.y += 0.018 * c;
+    g.y += 0.09 * c;
+    if (vide && long && w.id === 'fusil') o_.z -= 0.02 * sm((q - 0.7) / 0.06) * (1 - sm((q - 0.79) / 0.05));
+    two = 1;
+  }
+  if (P.melT < 1 && !P.kick) {
+    // coup de crosse : armé vers l'épaule, puis la crosse passe devant ; mêmes instants que vu de dos
+    const q = P.melT,
+      A = sm(q / 0.2) * (1 - sm((q - 0.22) / 0.16)),
+      B = sm((q - 0.22) / 0.16) * (1 - sm((q - 0.55) / 0.45));
+    if (long) {
+      const cap = mix(mix(0, -0.54, A), 2.2, B),
+        mt = mix(mix(0, 0.52, A), 0.24, B),
+        k = Math.max(A, B);
+      L3(o_, 0.2, -0.09, 0.29, A);
+      L3(o_, 0.0, -0.06, 0.44, B);
+      L3(g, Math.sin(cap) * Math.cos(mt), Math.sin(mt), Math.cos(cap) * Math.cos(mt), sm(k * 2.5));
+      L3(u, 0.1, 1, 0.1, B);
+    } else {
+      L3(o_, 0.23, -0.04, 0.35, A);
+      L3(g, -0.2, 0.9, 0.4, A);
+      L3(o_, -0.03, -0.06, 0.52, B);
+      L3(g, -0.85, 0.3, 0.4, B);
+    }
+    if (!porte) l.set(-0.24, -0.2, 0.3);
+    if (q < 0.8) two = 0;
+  }
+  if (w.bolt && P.boltT < BOLT) {
+    // verrou : l'arme se penche vers la main qui travaille
+    const q = P.boltT / BOLT,
+      e = sm((q - 0.04) / 0.14) * (1 - sm((q - 0.76) / 0.2));
+    // ... et s'avance, pour que le levier et la main restent devant l'œil, entiers
+    o_.add(V(-0.025, -0.012, 0.09).multiplyScalar(e));
+    u.add(V(-0.5 * e, 0, 0));
+    g.add(V(-0.1 * e, 0.03 * e, 0));
+  }
+  if (w.id === 'pompe' && pm.pt < 0.6) {
+    const e = sm((pm.pt - 0.14) / 0.1) * (1 - sm((pm.pt - 0.36) / 0.18)) * mix(1, 0.25, a);
+    o_.add(V(0, -0.008 * e, -0.012 * e));
+    g.y += 0.07 * e;
+    u.x += 0.12 * e;
+  }
+  if (pm.sw) {
+    // sortie d'arme : du dos elle passe par-dessus l'épaule, de la cuisse elle remonte
+    const q = cl(pm.sw.t / pm.sw.T, 0, 1),
+      e = 1 - sm((q - 0.3) / 0.62),
+      from = pm.sw.old?.[pm.sw.to] || 'hip';
+    if (from === 'hip') {
+      L3(o_, 0.22, -0.46, 0.2, e);
+      L3(g, 0.05, -1, 0.35, e);
+    } else if (from === 'L') {
+      L3(o_, -0.12, -0.42, 0.34, e);
+      L3(g, -0.3, -0.5, 1, e);
+    } else {
+      L3(o_, from === 'bR' ? 0.36 : 0.2, -0.3, 0.12, e);
+      L3(g, from === 'bR' ? -0.3 : -0.7, 1, 0.25, e);
+    }
+    l.set(-0.24, -0.36, 0.26);
+    if (q < 0.72) two = 0;
+  }
+  if (Math.abs(f.inc || 0) > 0.003) {
+    // plongeon visé : l'arme se couche avec la tête, un peu plus qu'elle ; la mire, elle, reste au centre
+    const k = f.inc * 0.34,
+      c = Math.cos(k),
+      s = Math.sin(k),
+      x = o_.x;
+    o_.x = x * c + o_.y * s;
+    o_.y = o_.y * c - x * s;
+    u.x += Math.tan(k);
+  }
+  // recul
+  o_.z -= f.rz.x * mix(1, 0.62, a);
+  o_.y += f.rp.x * 0.05 * (1 - a);
+  g.y += f.rp.x;
+  u.x += f.ro.x;
+  // près d'un mur, l'arme se replie au lieu de le traverser
+  const dep = -pm.gun[0].userData.muzzle + o_.z + 0.05,
+    nez = ray(f.e, d, dep + 0.3).t; // regarder plus loin que la bouche : le canon du sniper dépasse 1,2 m
+  f.mur = (f.mur || 0) + (cl((dep - nez) / 0.5, 0, 1) - (f.mur || 0)) * (1 - Math.exp(-14 * dt));
+  if (f.mur > 0.01 && run < 0.5) {
+    o_.z -= Math.min(0.13, f.mur * 0.5 * 0.3);
+    o_.y -= 0.05 * f.mur * (1 - a);
+    g.y += 1.1 * f.mur * (1 - a) * (long ? 1 : 0.5);
+    g.x -= 0.5 * f.mur * (1 - a);
+  }
+  const W3 = (q, at) => (at ? f.e.clone() : V()).addScaledVector(r, q.x).addScaledVector(up, q.y).addScaledVector(d, q.z);
   f.s = {
-    on: !FPOFF.has(st) && !(st === 'hang' && !M2 && P.combat <= 0),
-    p: f.e.clone().addScaledVector(d, z).addScaledVector(r, x).addScaledVector(up, y),
-    d: gd,
-    u: up.clone().addScaledVector(r, -0.35 * rl * (1 - a) + 0.25 * f.run),
+    on: true,
+    p: W3(o_, 1),
+    d: W3(g).normalize(),
+    u: W3(u).normalize(),
+    lh: W3(l, 1),
+    two,
+    lg: porte && (!pm.sw || pm.sw.t > pm.sw.T * 0.45) && (pm.f2 ?? 1) < 0.6 && !(pm.tucked > 0.5),
+    eye: f.e.clone(),
+    r: r.clone(),
+    up: up.clone(),
+    d0: d.clone(),
   };
   return f.s;
 }
@@ -4524,6 +4736,7 @@ function pose(pd) {
     bo: P.bo || 0,
     top: P.bTop || 0,
     reload: P.rel,
+    empty: !wpn().single && P.ammo[P.w] <= 0,
     bolt: wpn().bolt ? P.boltT / BOLT : 0,
     mel: P.melT,
     tuck: mode === 'air' ? P.tuck || 0 : 0,
@@ -4534,7 +4747,10 @@ function pose(pd) {
   poseMan(pm, fpv.s?.on ? { ...lastS, combat: true } : lastS, pd);
   pm.b.head.scale.setScalar(fpv.on ? 0.001 : 1);
   pm.b.neck.scale.setScalar(fpv.on ? 0.001 : 1);
-  for (const id in pm.guns) if (id !== pm.wid) pm.guns[id][0].visible = !fpv.on && !!pm.kit?.includes(id); // les armes du dos ne passent pas devant l'œil
+  pm.A.userData.U.uF.value = fpv.on ? (['roll', 'lroll', 'flip', 'wheel', 'land', 'over', 'slide', 'mantle', 'wallclimb'].includes(P.st) ? 2 : 1) : 0; // buste et tête effacés, ombre gardée
+  // au pistolet, l'arme longue reste dans la main gauche pendant la course, comme vu de dos
+  for (const id in pm.guns) if (id !== pm.wid) pm.guns[id][0].visible = (!fpv.on || (!!fpv.s?.lg && pm.at?.[id] === 'L')) && !!pm.kit?.includes(id); // les armes du dos ne passent pas devant l'œil
+  vidange(pm, P.v);
   pSph = hitSpheres(pm);
   if (pm.foot) {
     pm.foot = 0;
@@ -4632,7 +4848,7 @@ export function tick(dt) {
       const o = P.boltT;
       P.boltT += dt * (P.caught ? P.slowK : 1);
       if (o < 0.14 && P.boltT >= 0.14) S.bolt();
-      if (o < 0.3 && P.boltT >= 0.3) Fx.shell(pm.muzzle[0].clone().addScaledVector(fwd(yaw), -0.75), rgt(yaw), 'sniper');
+      if (o < 0.3 && P.boltT >= 0.3) ejecte(pm, 'sniper', P.v);
     }
     const can =
       P.cd <= 0 &&
@@ -4687,7 +4903,7 @@ export function tick(dt) {
             const d = Math.hypot(b.p.x - P.p.x, b.p.z - P.p.z);
             if (d < 60) heard(b.p, () => S.boltAt(d), 1.3);
           }
-          if (o < 0.3 && b.boltT >= 0.3) Fx.shell(b.m.muzzle[0].clone().addScaledVector(fwd(b.yaw), -0.75), rgt(b.yaw), 'sniper');
+          if (o < 0.3 && b.boltT >= 0.3) ejecte(b.m, 'sniper', b.v);
         }
       }
       if (b.s && WEAPONS[b.wi]?.bolt) b.s.bolt = b.boltT / BOLT;
@@ -4707,6 +4923,7 @@ export function tick(dt) {
       poseMan(b.m, b.s, b.pdt);
       lod(b.m, (Math.hypot(b.p.x - cam.position.x, b.p.z - cam.position.z) * cam.fov) / 70); // la lunette rapproche
       moveSnd(b);
+      vidange(b.m, b.v);
       b.sph = hitSpheres(b.m);
       b.m.A.emissive.set(b.flash > 0 ? '#fff' : b.prot ? (Math.sin(now * 14) > 0 ? '#3fd6c8' : '#0d4a45') : b.caught ? '#8a2408' : b.bt > 0 ? '#5a2aa8' : '#000'); // prettier-ignore
       b.m.A.emissiveIntensity = b.flash > 0 ? 0.8 : 0.55;
@@ -4716,7 +4933,7 @@ export function tick(dt) {
     myTrail.update(
       pm.b.haL.position,
       pm.b.haR.position,
-      P.st !== 'dead' && (SWIFT.has(lastS.mode) || P.flow > 0.45) && hsp() > 5 && !scoped,
+      P.st !== 'dead' && !fpv.on && (SWIFT.has(lastS.mode) || P.flow > 0.45) && hsp() > 5 && !scoped,
       dt,
     );
     for (const b of bots)
@@ -5197,7 +5414,9 @@ const NET = createNet({
     b.melT = 0.001;
     heard(b.p, S.swing, 1.2);
   },
-  world(m, bt, live) {
+  view: () => X.view,
+  world(m, bt, live, vue) {
+    vueM = vue || null;
     world(m);
     // mêmes règles pour tous ; au hub on s'entraîne avec celles du solo
     Object.assign(C, DEF, m ? NETDEF : null, { btOn: m ? bt : 1 });
@@ -5229,6 +5448,7 @@ const NET = createNet({
   },
   exit() {
     Object.assign(C, solo || C);
+    vueM = null;
     world(null);
     P.out = false;
     tp([0, 0, 5, 0]);
@@ -5366,10 +5586,10 @@ const NET = createNet({
     b.sndW = w;
     b.sndT = when;
     heard(b.p, () => S.enemy(Math.hypot(b.p.x - P.p.x, b.p.z - P.p.z), W_.id, when - t_), 1.3);
-    if (!W_.bolt) Fx.shell(mz.clone().addScaledVector(n, -0.3), rgt(b.yaw), W_.id);
+    if (!W_.bolt && !W_.chamber) ejecte(b.m, W_.id, b.v);
     b.m.rec = 1;
     b.boltT = 0;
-    Fx.muzzle(mz, n);
+    Fx.muzzle(mz, n, W_.id, { at: b.m.muzzle[0] });
     Fx.star(mz, mz.distanceTo(cam.position), pal(b) ? '#c8fff4' : '#ffb060', W_.scope ? 0.12 : 0.07);
   },
   damaged(d, part, r, dir) {

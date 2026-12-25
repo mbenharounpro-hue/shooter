@@ -23,6 +23,10 @@ export const MODES = {
     back: 1,
   },
 };
+/* Vue du match, choisie par le chef et la même pour tous : personne ne regarde par-dessus un angle dans une partie FPS.
+   « libre » : chacun garde la sienne. */
+export const VUES = { tps: 'TPS', ads: 'ADS', fps: 'FPS', libre: 'Au choix' };
+const vueOk = (v) => (Object.hasOwn(VUES, v) ? v : 'libre');
 const MD = [
     'ground',
     'cover',
@@ -67,6 +71,7 @@ const cfgOk = (c) => ({
   map: MAPS[c?.map] ? c.map : -1,
   f: FORMATS.includes(c?.f) ? c.f : 0,
   bt: c?.bt === 0 ? 0 : 1,
+  vu: vueOk(c?.vu),
 });
 
 export function createNet(g) {
@@ -117,9 +122,10 @@ export function createNet(g) {
     map: 0,
     f: 5,
     bt: 1,
+    vu: 'libre',
     rot: 0,
     cv: 1,
-    cfg: { ...CFG, ...cfgOk(g.store.get('match', CFG)) },
+    cfg: { ...CFG, ...cfgOk({ vu: g.view(), ...g.store.get('match', CFG) }) }, // au départ, la vue de celui qui crée le groupe
   });
 
   // ---------- connexion ----------
@@ -160,7 +166,7 @@ export function createNet(g) {
     for (const p of lobby?.peers?.() || []) {
       const c = p.presence?.g;
       if (p.sameTab || p.presence.v !== 3 || typeof c !== 'string' || !/^[a-z]{4}$/.test(c)) continue;
-      const o = G.get(c) || { code: c, mode: MODES[p.presence.k] ? p.presence.k : 'elim', who: [] };
+      const o = G.get(c) || { code: c, mode: MODES[p.presence.k] ? p.presence.k : 'elim', vu: vueOk(p.presence.vu), who: [] };
       o.who.push(clean(p.presence.n) || 'Joueur');
       G.set(c, o);
     }
@@ -238,7 +244,7 @@ export function createNet(g) {
       },
     );
     send({ n: N.name, j: null, e: [], f: [], s: null, m: null, wt: null, rd: null, sk: g.skin(), gs: g.fins() });
-    lobby.presence({ v: 3, g: code, n: N.name, k: N.M.cfg.mode }).catch(() => {});
+    lobby.presence({ v: 3, g: code, n: N.name, k: N.M.cfg.mode, vu: N.M.cfg.vu }).catch(() => {});
     g.ui();
     return '';
   };
@@ -258,10 +264,10 @@ export function createNet(g) {
     const M = N.M;
     M.cfg = cfgOk({ ...M.cfg, ...p });
     M.cv++; // le match a changé : chacun reconfirme
-    if (M.ph === 'tour') M.map = M.cfg.map < 0 ? M.rot : M.cfg.map, M.f = M.cfg.f || M.f, M.bt = M.cfg.bt; // prettier-ignore
+    if (M.ph === 'tour') M.map = M.cfg.map < 0 ? M.rot : M.cfg.map, M.f = M.cfg.f || M.f, M.bt = M.cfg.bt, M.vu = M.cfg.vu; // prettier-ignore
     lastM = 0;
     g.store.set('match', M.cfg);
-    lobby?.presence({ k: M.cfg.mode }).catch(() => {});
+    lobby?.presence({ k: M.cfg.mode, vu: M.cfg.vu }).catch(() => {});
     g.ui();
   };
   N.isOk = (id) => (id === me ? okv : recs.get(id)?.rd) === N.M.cv;
@@ -283,7 +289,7 @@ export function createNet(g) {
   N.tour = () => {
     const M = N.M;
     if (!N.host || M.ph !== 'hub') return;
-    Object.assign(M, { map: M.cfg.map < 0 ? M.rot : M.cfg.map, f: M.cfg.f || (ids(performance.now(), HOLD).length > 1 ? autoF() : 5), bt: M.cfg.bt, ph: 'tour', left: 0 }); // prettier-ignore
+    Object.assign(M, { map: M.cfg.map < 0 ? M.rot : M.cfg.map, f: M.cfg.f || (ids(performance.now(), HOLD).length > 1 ? autoF() : 5), bt: M.cfg.bt, vu: M.cfg.vu, ph: 'tour', left: 0 }); // prettier-ignore
     lastM = 0;
   };
   N.toHub = () => {
@@ -302,6 +308,7 @@ export function createNet(g) {
     const c = N.M.cfg;
     return [
       MODES[c.mode].n,
+      c.vu === 'libre' ? 'vue au choix' : 'vue ' + VUES[c.vu],
       MAPS[c.map < 0 ? N.M.rot : c.map].n,
       ((f) => f + ' contre ' + f)(c.f || autoF()),
       c.bt ? '' : 'sans ralenti',
@@ -537,11 +544,13 @@ export function createNet(g) {
       map: m.map,
       f: m.f,
       bt: m.bt ? 1 : 0,
+      vu: vueOk(m.vu),
       rot: MAPS[m.rot] ? m.rot : 0,
       cv: num(m.cv, 1, 1e6, 1),
       cfg: cfgOk(m.cfg),
       w: num(m.w, -1, 1, -1),
     };
+    if (N.M.cfg.vu !== M.cfg.vu || N.M.cfg.mode !== M.cfg.mode) lobby?.presence({ k: N.M.cfg.mode, vu: N.M.cfg.vu }).catch(() => {});
   }
   function read(t) {
     const here = new Set();
@@ -777,7 +786,7 @@ export function createNet(g) {
     }
     if (calm || M.ph === 'over') {
       if (two && (force || (L.every(N.isOk) && L.length >= Math.min(MAX, recs.size + 1)))) {
-        Object.assign(M, { mode: M.cfg.mode, map: M.cfg.map < 0 ? M.rot : M.cfg.map, f: M.cfg.f || autoF(), bt: M.cfg.bt });
+        Object.assign(M, { mode: M.cfg.mode, map: M.cfg.map < 0 ? M.rot : M.cfg.map, f: M.cfg.f || autoF(), bt: M.cfg.bt, vu: M.cfg.vu }); // prettier-ignore
         reset();
         round(6);
       } else if (M.ph === 'over' && M.left <= 0) set('hub', 0);
@@ -871,11 +880,11 @@ export function createNet(g) {
       g.ui();
     }
     // la carte suit l'étape : hub, puis terrain du match ; règles (ralenti, adrénaline) posées au même moment
-    const w = M.ph === 'hub' ? 'hub' : M.map + ':' + M.f + ':' + M.bt + ':' + N.live;
+    const w = M.ph === 'hub' ? 'hub' : M.map + ':' + M.f + ':' + M.bt + ':' + M.vu + ':' + N.live;
     if (w !== wkey) {
       const first = !wkey;
       wkey = w;
-      g.world(N.map(), M.bt, N.live);
+      g.world(N.map(), M.bt, N.live, M.ph === 'hub' || M.vu === 'libre' ? null : M.vu); // au hub, chacun s'entraîne avec sa vue
       if (!first || M.ph !== 'hub') g.respawn();
       lastSend = 0;
     }
@@ -901,7 +910,7 @@ export function createNet(g) {
         const a = M.sc[0] + M.sc[1] > 0;
         g.toast(
           a ? sc : MAPS[M.map].n,
-          a ? 'Prépare-toi' : MODES[M.mode].n + ' · ' + M.f + ' contre ' + M.f + (M.bt ? '' : ' · sans ralenti'),
+          a ? 'Prépare-toi' : MODES[M.mode].n + ' · ' + M.f + ' contre ' + M.f + (M.vu === 'libre' ? '' : ' · vue ' + VUES[M.vu]) + (M.bt ? '' : ' · sans ralenti'),
         );
       }
       g.S.pop();

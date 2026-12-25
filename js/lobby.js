@@ -1,9 +1,10 @@
 // Menu du multijoueur : créer ou rejoindre un groupe, choisir le match, se dire prêt, tableau des scores.
 // Les pseudos viennent d'autres joueurs : toujours posés avec textContent.
-import { MODES } from './net.js';
+import { MODES, VUES } from './net.js';
 import { MAPS, FORMATS } from './maps.js';
 const CHOIX = {
   mode: Object.entries(MODES).map(([k, m]) => [k, m.n]),
+  vu: Object.entries(VUES),
   map: [[-1, 'Rotation'], ...MAPS.map((m, i) => [i, m.n])],
   f: [[0, 'Auto'], ...FORMATS.map((f) => [f, f + ' c ' + f])],
   bt: [
@@ -20,6 +21,7 @@ const el = (t, c, x) => {
 export function createLobby(N, { play, $, go }) {
   let busy = false,
     sig = '',
+    tri = '', // liste des groupes : une seule vue, ou toutes
     bsig = '';
   const L = {};
   L.say = (t, bad) => {
@@ -105,18 +107,29 @@ export function createLobby(N, { play, $, go }) {
       teams($('#mpteams'), false);
     } else if (ok) {
       const G = N.games(),
-        s = JSON.stringify(G);
+        s = tri + JSON.stringify(G);
       if (s === sig) return;
       sig = s;
       const box = $('#mplist');
       box.textContent = '';
       $('#mplh').hidden = !G.length;
+      if (new Set(G.map((g) => g.vu)).size > 1) {
+        const r = el('div', 'row');
+        for (const [k, n] of [['', 'Toutes les vues'], ...Object.entries(VUES)]) {
+          const b = el('button', '', n);
+          b.setAttribute('aria-pressed', tri === k);
+          b.onclick = () => ((tri = k), L.refresh());
+          r.append(b);
+        }
+        box.append(r);
+      } else tri = '';
       for (const g of G) {
+        if (tri && g.vu !== tri) continue;
         const b = el('button', 'game');
         b.append(
           el('strong', '', g.code.toUpperCase()),
           el('span', '', g.who.slice(0, 4).join(', ') + (g.who.length > 4 ? '…' : '')),
-          el('em', '', g.who.length + '/10'),
+          el('em', '', VUES[g.vu] + ' · ' + MODES[g.mode].n + ' · ' + g.who.length + '/10'),
         );
         b.onclick = () => run(() => N.join(g.code));
         box.append(b);
