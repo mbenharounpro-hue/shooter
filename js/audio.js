@@ -299,7 +299,8 @@ const S0 = {
   },
   bolt: () => play('verrou', { g: 0.8, r: 1.12 }),
   /* Tir adverse : de près le claquement, de loin l'autre prise de son, faite à distance. Chaque arme garde sa signature. */
-  enemy(d0, id) {
+  enemy(d0, id, at = 0) {
+    if (!IX[id]) id = 'fusil'; // jamais de tir muet
     const d = d0 * (PORTEE[id] || 0.8),
       far_ = PARTOUT[id] || 0; // sniper et pompe : jamais en dessous de ce volume, même à l'autre bout de la carte
     if (d < 30) thud(0.55 * far(d));
@@ -308,13 +309,13 @@ const S0 = {
       f = 19000 * Math.exp(-d / 34),
       loud = far_ ? 1 : 0,
       big = ECHO[id] || 0.2;
-    if (k < 0.97) play(id, { g: g * 0.95 * (1 - k) ** 0.7, r: vary(0.03), f, send: 0.2, big, loud });
-    if (far_ && d0 < 40) play('grave', { g: 0.7 * far(d0), r: 1.15, send: 0, loud });
+    if (k < 0.97) play(id, { at, g: g * 0.95 * (1 - k) ** 0.7, r: vary(0.03), f, send: 0.2, big, loud });
+    if (far_ && d0 < 40) play('grave', { at, g: 0.7 * far(d0), r: 1.15, send: 0, loud });
     if (k > 0.05 || far_) {
       const g2 = Math.max(g * 1.5 * k ** 0.6, far_ * clv(d0 / 18, 0, 1));
-      play(id + '_loin', { g: g2, r: vary(0.03), f: Math.max(f + 1500, far_ ? 4200 : 0), send: 0.32, big: big * 1.3, loud });
+      play(id + '_loin', { at, g: g2, r: vary(0.03), f: Math.max(f + 1500, far_ ? 4200 : 0), send: 0.32, big: big * 1.3, loud });
     }
-    if (id === 'pompe' && d < 16) play('pompe_arme', { g: 0.5 * far(d * 2), at: 0.17 / rate });
+    if (id === 'pompe' && d < 16) play('pompe_arme', { g: 0.5 * far(d * 2), at: at + 0.17 / rate });
   },
   boltAt: (d) => play('verrou', { g: 1.05 * far(d * 0.8), r: 1.12, f: 16000 * Math.exp(-d / 60) }),
   reload(id = 'fusil', T = 1.4) {

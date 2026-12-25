@@ -585,6 +585,8 @@ export function poseMan(m, s, dt) {
   else {
     // réception : un coup de ressort, le bassin descend en 0,07 s puis remonte, au lieu de tomber d'un bloc
     if (mode === 'ground' && m.vyA < -2.5) m.landV = (m.landV || 0) + cl(-m.vyA / 13, 0, 1) * 30;
+    // chute de plus d'un étage : genou plié, une main au sol. Un peu moins haut mais lancé : il pique du nez et se rattrape.
+    if (mode === 'ground' && m.lt === 0 && m.vyA < -8) m.hl = { t: 0, big: m.vyA < -9.4, s: (m.hlS = -(m.hlS || 1)) };
     if (mode === 'ground' && m.lt === 0 && sp > 2 && (m.was === 'air' || m.was === 'vault' || m.was === 'wheel'))
       m.ph = (m.was === 'vault' ? -1 : m.lead) > 0 ? 0.5 : 0;
     if (mode === 'ground' && m.lt === 0 && m.was === 'roll' && m.rl) m.ph = m.rl.L ? 0.08 : 0.58; // la jambe longue vient de se poser devant : la course repart de là
@@ -599,7 +601,8 @@ export function poseMan(m, s, dt) {
     m.jump = s.v.y > 2 ? 1 : 0;
     m.lead =
       m.was === 'wallrun' ? -m.wsd : o?.fL && o?.fR ? ((o.fR.x - o.fL.x) * d.x + (o.fR.z - o.fL.z) * d.z >= 0 ? 1 : -1) : 1;
-    m.offWall = m.was === 'wallrun' && m.jump ? m.wn : null;
+    m.offWall = (m.was === 'wallrun' || m.was === 'wallclimb') && m.jump ? (m.was === 'wallrun' ? m.wn : m.wcN) : null;
+    m.offBar = m.was === 'barre' && s.v.y > 0;
   }
   m.was = mode;
   if (mode !== 'roll') m.rl = null;
@@ -1202,6 +1205,7 @@ export function poseMan(m, s, dt) {
       u = s.prog || 0;
     if (m.lt === 0) {
       m.wcY = s.p.y;
+      m.wcN = V(s.n.x, 0, s.n.z);
       m.wcR = m.from === 'wallrun'; // suite d'une course au mur : les bras continuent de pomper
       const o = m.out;
       m.wcL = o?.fL && o?.fR && (o.fL.x - o.fR.x) * -n.x + (o.fL.z - o.fR.z) * -n.z > 0 ? 1 : 0; // le pied resté derrière part le premier
@@ -1393,7 +1397,9 @@ export function poseMan(m, s, dt) {
     const D = V(s.dd.x, 0, s.dd.z).normalize(),
       H = V(s.plant.x - p.x, s.plant.y - p.y, s.plant.z - p.z),
       r = V(-D.z, 0, D.x);
-    pel = V(0, 0.95, 0);
+    // à la prise, les bras sont encore pliés : le poids les déplie d'un coup, les genoux traînent derrière
+    const cat = 1 - sm(m.lt / 0.17);
+    pel = V(0, 0.95 + 0.15 * cat, 0);
     const U = H.clone().sub(pel).normalize(),
       a = Math.atan2(-U.dot(D), U.y), // négatif : derrière la barre
       W = D.clone().multiplyScalar(U.y).addScaledVector(UP, -U.dot(D)), // devant du corps
@@ -1407,7 +1413,8 @@ export function poseMan(m, s, dt) {
       pel
         .clone()
         .addScaledVector(U, -mix(0.74, 0.66, whip) + 0.05 * j)
-        .addScaledVector(W, mix(-0.42 - 0.08 * j, 0.52 - 0.1 * j, whip))
+        .addScaledVector(W, mix(-0.42 - 0.08 * j - 0.16 * cat, 0.52 - 0.1 * j, whip))
+        .addScaledVector(U, 0.12 * cat)
         .addScaledVector(r, x),
       W.clone().addScaledVector(U, mix(-1.3, 0.25, whip)),
       U.clone().addScaledVector(W, mix(-0.6, 0.6, whip)),
@@ -2465,6 +2472,63 @@ export function poseMan(m, s, dt) {
     chU.x += m.flx;
     chU.z += m.flz;
   }
+  if (m.offBar && mode === 'air' && m.lt < 0.5) {
+    /* Lâcher de barre : le bassin passe devant, les genoux montent, le buste reste en arrière et les bras redescendent.
+       Il se redresse ensuite pour chercher le sol. */
+    const o = sm(m.lt / 0.08) * (1 - sm((m.lt - 0.2) / 0.28)),
+      D = sp > 0.5 ? v.clone().divideScalar(sp) : F.clone(),
+      r = V(-D.z, 0, D.x),
+      at = (x, y, z) => pel.clone().addScaledVector(r, x).addScaledVector(D, z).add(V(0, y, 0));
+    chU.lerp(UP.clone().addScaledVector(D, -0.42), o);
+    pelUp.lerp(UP.clone().addScaledVector(D, -0.5), o);
+    ftL[0].lerp(at(-0.09, -0.52, 0.36), o);
+    ftR[0].lerp(at(0.09, -0.46, 0.56), o);
+    ftL[1].lerp(D.clone().add(V(0, 0.1, 0)), o);
+    ftR[1].lerp(D.clone().add(V(0, 0.45, 0)), o);
+    if (!s.combat && !lp) {
+      lp = at(-0.3, mix(1.0, 0.5, sm(m.lt / 0.3)), 0.3);
+      lpk = o;
+    }
+  } else if (mode !== 'air') m.offBar = false;
+  if (m.hl) {
+    const h = m.hl;
+    h.t += dt;
+    const T_ = h.big ? 0.62 : 0.5;
+    if (mode !== 'ground' || h.t > T_) m.hl = null;
+    else {
+      const w = sm(h.t / (h.big ? 0.07 : 0.1)) * (1 - sm((h.t - T_ * (h.big ? 0.42 : 0.3)) / (T_ * (h.big ? 0.58 : 0.7)))) * (s.combat ? 0.45 : 1),
+        D = sp > 1 ? v.clone().divideScalar(sp) : F.clone(),
+        r = V(-D.z, 0, D.x),
+        at = (x, y, z) => V(0, y, 0).addScaledVector(r, x).addScaledVector(D, z);
+      if (h.big) {
+        // un genou presque au sol, l'autre pied loin devant, la main gauche encaisse
+        pel.lerp(at(0, 0.47, -0.1), w);
+        chU.lerp(UP.clone().addScaledVector(D, 0.85).addScaledVector(r, -0.18), w);
+        pelUp.lerp(UP.clone().addScaledVector(D, 0.3), w);
+        ftL[0].lerp(at(-0.17, 0.09, -0.3), w);
+        ftR[0].lerp(at(0.2, 0.0, 0.3), w);
+        ftL[1].lerp(D.clone().add(V(0, -0.9, 0)), w);
+        ftR[1].lerp(D.clone(), w);
+        kL.lerp(D.clone().addScaledVector(r, -0.35).add(V(0, -0.35, 0)), w);
+        kR.lerp(D.clone().addScaledVector(r, 0.25).add(V(0, 0.5, 0)), w);
+        if (!lp && !m.kit?.lg) {
+          lp = at(-0.34, 0.04, 0.34);
+          lpk = w;
+        }
+        look.lerp(D.clone().add(V(0, 0.25 - 0.5 * w, 0)), w * 0.6);
+      } else {
+        // les jambes continuent de courir sous un buste qui plonge ; une main frôle le sol pour se rattraper
+        const c = sm(h.t / 0.16) * (1 - sm((h.t - 0.16) / 0.3)) * (s.combat ? 0.3 : 1);
+        pel.addScaledVector(UP, -0.17 * c).addScaledVector(D, 0.06 * c);
+        chU.addScaledVector(D, 0.95 * c).addScaledVector(r, 0.22 * h.s * c);
+        pelUp.addScaledVector(D, 0.45 * c);
+        if (!lp) {
+          lp = at(-0.36, 0.3, 0.5);
+          lpk = 0.85 * c;
+        }
+      }
+    }
+  }
   T.v.pel = pel;
   T.v.fL = ftL[0];
   T.v.fR = ftR[0];
@@ -2757,22 +2821,60 @@ export function poseMan(m, s, dt) {
   /* Coup de pied sauté : genou armé, puis la jambe part tendue vers la cible, buste en arrière. Le geste est choisi au départ. */
   const hitting = s.mel > 0 && s.mel < 1;
   if (!hitting) m.kick = 0;
-  else if (!m.kick) m.kick = mode === 'air' || mode === 'vault' ? 1 : -1;
-  if (hitting && m.kick > 0) {
+  else if (!m.kick) {
+    m.kick = mode === 'air' || mode === 'vault' ? 1 : mode === 'wallrun' ? 2 : mode === 'slide' ? 3 : -1;
+    m.kSd = m.kick === 2 ? m.wsd || 1 : (m.kSd = -(m.kSd || -1)); // en l'air, une jambe puis l'autre
+  }
+  if (hitting && m.kick === 2) {
+    /* Depuis la course au mur : la jambe côté mur monte, balaie devant soi à hauteur de poitrine et finit côté vide.
+       L'autre jambe pousse derrière, les bras contrebalancent. */
+    const u = s.mel,
+      w = sm(u / 0.12) * (1 - sm((u - 0.68) / 0.32)),
+      H = V(aim.x, 0, aim.z).normalize(),
+      R2 = V(-H.z, 0, H.x).multiplyScalar(m.kSd), // vers le mur
+      at2 = (x, y, z) => T.v.pel.clone().addScaledVector(R2, x).addScaledVector(UP, y).addScaledVector(H, z),
+      q = cl((u - 0.1) / 0.5, 0, 1),
+      a = mix(0.62, -1.15, sm(q)), // angle du balayage, du mur vers le vide
+      ft = at2(Math.sin(a) * 0.84, 0.36 * Math.sin(Math.PI * cl(q * 1.15, 0, 1)) - 0.12 - 0.3 * sm((q - 0.7) / 0.3), Math.cos(a) * 0.84),
+      [k, o] = m.kSd > 0 ? ['R', 'L'] : ['L', 'R'];
+    rate = 34;
+    T.v['f' + k] = T.v['f' + k].clone().lerp(ft, w);
+    T.v['f' + o] = T.v['f' + o].clone().lerp(at2(-0.02, -0.52, -0.52), w * 0.8);
+    T.v['k' + k] = UP.clone().addScaledVector(H, 0.4).normalize();
+    T.q['f' + k] = T.q['f' + k].clone().slerp(qUF(H.clone().multiplyScalar(-0.4).addScaledVector(R2, 0.9).normalize(), UP), w);
+    T.q.hip = T.q.hip.clone().slerp(qUF(UP.clone().addScaledVector(H, -0.25).addScaledVector(R2, 0.35), H.clone().addScaledVector(R2, -0.9 * Math.sin(-a))), w); // prettier-ignore
+    T.q.ch = T.q.ch.clone().slerp(qUF(UP.clone().addScaledVector(H, -0.12).addScaledVector(R2, 0.3), H.clone().addScaledVector(R2, 0.45 * Math.sin(-a))), w); // prettier-ignore
+  } else if (hitting && m.kick === 3) {
+    // en glissade : la jambe repliée se ramène contre la poitrine, puis part tendue vers le haut. Le dos se couche pour donner la place.
+    const u = s.mel,
+      a = sm(u / 0.16) * (1 - sm((u - 0.7) / 0.3)),
+      b = sm((u - 0.18) / 0.14) * (1 - sm((u - 0.5) / 0.26)),
+      H = V(aim.x, 0, aim.z).normalize(),
+      R2 = V(-H.z, 0, H.x),
+      at2 = (x, y, z) => T.v.pel.clone().addScaledVector(R2, x).addScaledVector(UP, y).addScaledVector(H, z);
+    rate = 34;
+    T.v.fR = T.v.fR.clone().lerp(at2(0.1, 0.22, 0.26), a).lerp(at2(0.05, 0.56, 0.68), b);
+    T.v.kR = UP.clone().addScaledVector(H, 0.3).normalize();
+    T.q.fR = T.q.fR.clone().slerp(qUF(H.clone().multiplyScalar(-0.7).addScaledVector(UP, -0.6).normalize(), UP), a);
+    T.q.hip = T.q.hip.clone().slerp(qUF(UP.clone().addScaledVector(H, -1.05), H), a * 0.8);
+    T.q.ch = T.q.ch.clone().slerp(qUF(UP.clone().addScaledVector(H, -0.95), H.clone().addScaledVector(R2, -0.25)), a * 0.85);
+  }
+  if (hitting && m.kick === 1) {
     const u = s.mel,
       a = sm(u / 0.14) * (1 - sm((u - 0.62) / 0.38)),
       b = sm((u - 0.12) / 0.14) * (1 - sm((u - 0.52) / 0.3)),
       H = V(aim.x, 0, aim.z).normalize(),
-      R2 = V(-H.z, 0, H.x),
+      R2 = V(-H.z, 0, H.x).multiplyScalar(m.kSd || 1),
+      [k, o] = (m.kSd || 1) > 0 ? ['R', 'L'] : ['L', 'R'],
       at2 = (x, y, z) => pel.clone().addScaledVector(R2, x).addScaledVector(UP, y).addScaledVector(H, z);
     rate = 34;
-    T.v.fR = T.v.fR
+    T.v['f' + k] = T.v['f' + k]
       .clone()
       .lerp(at2(0.08, -0.14, 0.2), a)
       .lerp(at2(0.05, 0.1, 0.84), b);
-    T.v.fL = T.v.fL.clone().lerp(at2(-0.12, -0.42, -0.06), a);
-    T.v.kR = UP.clone().addScaledVector(H, 0.7).normalize();
-    T.q.fR = T.q.fR.clone().slerp(qUF(H.clone().negate(), UP), a);
+    T.v['f' + o] = T.v['f' + o].clone().lerp(at2(-0.12, -0.42, -0.06), a);
+    T.v['k' + k] = UP.clone().addScaledVector(H, 0.7).normalize();
+    T.q['f' + k] = T.q['f' + k].clone().slerp(qUF(H.clone().negate(), UP), a);
     T.q.hip = qUF(UP.clone().addScaledVector(H, -0.45 * a), H);
     T.q.ch = qUF(UP.clone().addScaledVector(H, -0.38 * a), H.clone().addScaledVector(R2, -0.3 * a));
   }

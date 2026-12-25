@@ -816,7 +816,7 @@ const flow = (g) => {
 };
 /* Figures : varier paie, répéter ne rapporte presque rien. La mémoire couvre les six dernières secondes.
    Seul, la première réussite de chaque figure est notée dans un carnet. */
-const FIGS = ['speed vault', 'montée rapide', 'roue', 'walljump', 'roulade de réception', 'impulsion', 'vault 360', 'salto', 'salto mural', 'rebond plongé', 'coup de pied sauté', 'suspension', 'plongeon de fenêtre', 'course verticale', 'corner swing', 'balancier', 'par-dessus le mur']; // prettier-ignore
+const FIGS = ['speed vault', 'montée rapide', 'roue', 'walljump', 'roulade de réception', 'impulsion', 'vault 360', 'salto', 'salto mural', 'rebond plongé', 'coup de pied sauté', 'suspension', 'plongeon de fenêtre', 'course verticale', 'corner swing', 'balancier', 'par-dessus le mur', 'bond de côté']; // prettier-ignore
 const figs = [];
 function fig(n, g) {
   while (figs.length && now - figs[0].t > 6) figs.shift();
@@ -1291,9 +1291,10 @@ function player(dt, pd) {
     P.lrCd = C.rollWin + 0.35;
   }
   P.melCd -= pd;
-  if (hit.has('KeyX') && P.melCd <= 0 && ['move', 'slide', 'vault'].includes(P.st)) {
-    P.kick = P.st === 'vault' || (P.st === 'move' && !P.g && P.coy <= 0); // en l'air, c'est le pied qui part
-    if (P.kick) fig('coup de pied sauté', 0.2);
+  if (hit.has('KeyX') && P.melCd <= 0 && ['move', 'slide', 'vault', 'wallrun'].includes(P.st)) {
+    // 1 : en l'air, 2 : depuis une course au mur, la jambe balaie du mur vers le vide, 3 : en glissade, le pied part vers le haut
+    P.kick = P.st === 'wallrun' ? 2 : P.st === 'slide' ? 3 : P.st === 'vault' || (P.st === 'move' && !P.g && P.coy <= 0) ? 1 : 0;
+    if (P.kick) fig(P.kick === 2 ? 'coup de pied au mur' : P.kick === 3 ? 'coup de pied glissé' : 'coup de pied sauté', 0.2);
     P.melT = 0.001;
     P.melCd = 0.9;
     P.rel = 0; // interrompt la recharge
@@ -1580,6 +1581,26 @@ function player(dt, pd) {
         fig('course verticale', 0.35);
         if (M2 && o.rel > 1.1 && grab(o)) return;
         return lift(o, axis({ x: -n.x, z: -n.z }, o.b));
+      }
+      if (jump && P.t > 0.08 && ix && iz >= 0) {
+        // gauche ou droite : on pousse sur la paroi et on part de côté, le long du mur
+        const sd = (r.x * -n.z + r.z * n.x > 0 ? 1 : -1) * ix;
+        P.v.x = -n.z * sd * 7 + n.x * 2.6;
+        P.v.z = n.x * sd * 7 + n.z * 2.6;
+        P.v.y = C.jump * 0.98;
+        P.g = false;
+        P.coy = 0;
+        P.wj++;
+        P.wrCd = 0.15;
+        P.wcB = 0;
+        P.style = 1;
+        P.styleN = 'bond de côté';
+        fig('bond de côté', 0.35);
+        Fx.dust({ x: P.p.x - n.x * 0.3, y: P.p.y + 0.4, z: P.p.z - n.z * 0.3 }, 6);
+        S.cloth();
+        S.woosh();
+        go('move');
+        return;
       }
       if (jump && P.t > 0.1) {
         // repousse le mur : salto arrière
@@ -2089,7 +2110,7 @@ function player(dt, pd) {
       P.canUp = !!up;
       // saut en regardant la paroi, ou simplement se tourner franchement vers elle en avançant : la course continue vers le haut
       const face = up?.same && -(f.x * n.x + f.z * n.z) > 0.8 && into > 0.75 && P.t > 0.12;
-      if (up && (jump || face)) return climbRun(up, CLIMB2, 4, up.same ? { x: tx, z: tz } : null, true);
+      if (up && (jump || face || (K.KeyE && P.t > 0.1))) return climbRun(up, CLIMB2, 4, up.same ? { x: tx, z: tz } : null, true);
       if (jump) {
         P.v.x = n.x * 6.5 + tx * C.wallrunSpeed * 0.8;
         P.v.z = n.z * 6.5 + tz * C.wallrunSpeed * 0.8;
@@ -2131,8 +2152,8 @@ function player(dt, pd) {
   P.wrT = P.g ? 0 : Math.max(0, (P.wrT || 0) - pd);
   P.wrJ = P.g ? 0 : Math.max(0, (P.wrJ || 0) - pd);
   /* En l'air, face à une grande paroi et en avançant vers elle : saut la prend à la verticale. De côté ou sans la regarder,
-     saut reste un walljump. L'appui peut venir un peu avant le contact. Une seule fois avant de retoucher le sol. */
-  P.wcB = P.g ? 0 : jump ? 0.3 : Math.max(0, (P.wcB || 0) - pd);
+     saut reste un walljump. L'appui peut venir un peu avant le contact, ou rester maintenu. Une seule fois avant de retoucher le sol. */
+  P.wcB = P.g ? 0 : jump || K.KeyE ? 0.3 : Math.max(0, (P.wcB || 0) - pd);
   const up =
     P.g || P.coy > 0 || P.v.y < -6
       ? null
@@ -2415,7 +2436,7 @@ function player(dt, pd) {
     pm.land = k;
     P.tuck = 0;
     P.leapT = null;
-    if (P.kick && P.melT < 0.9 && !melHit.size) P.heavy = Math.max(P.heavy, 0.3); // coup de pied dans le vide : on retombe mal
+    if (P.kick === 1 && P.melT < 0.9 && !melHit.size) P.heavy = Math.max(P.heavy, 0.3); // coup de pied dans le vide : on retombe mal
     if (vy < -5) {
       S.land();
       Fx.dust(P.p, 5, 0.8);
@@ -3915,6 +3936,7 @@ function bot(b, rdt) {
   b.pdt = dt;
 }
 
+const IDS = new Set(WEAPONS.map((w) => w.id));
 function botShot(b, d, precise) {
   const ch = b.m.b.chest.position,
     mv = b.m.muzzle[0].clone().sub(ch),
@@ -3955,7 +3977,7 @@ function botShot(b, d, precise) {
     dmg: 10,
     from: b,
   });
-  heard(b.p, () => S.enemy(d, WEAPONS[b.wi]?.id), 1.3);
+  heard(b.p, () => S.enemy(d, WEAPONS[b.wi]?.id || (IDS.has(b.m.wid) ? b.m.wid : 'fusil')), 1.3); // les bots n'ont pas de numéro d'arme : celle qu'ils tiennent
   Fx.shell(mz.clone().addScaledVector(q, -0.3), rgt(b.yaw), 'fusil');
   b.m.rec = 1;
   Fx.muzzle(mz, q);
@@ -5160,7 +5182,14 @@ const NET = createNet({
         ghost: true, // l'impact sur moi est décidé par le tireur
       });
     }
-    heard(b.p, () => S.enemy(Math.hypot(b.p.x - P.p.x, b.p.z - P.p.z), W_.id), 1.3);
+    /* Les tirs arrivent par paquets sur le réseau : deux balles d'une rafale dans la même image, puis un trou. Joués tels quels,
+       ils s'empilaient en un seul coup trop fort. On remet chaque détonation à sa place dans la cadence de l'arme. */
+    const t_ = performance.now() / 1000,
+      due = b.sndW === w ? b.sndT + 0.96 / W_.rate : 0,
+      when = Math.min(Math.max(t_ + (W_.rate > 3 ? 0.03 : 0), due), t_ + 0.22);
+    b.sndW = w;
+    b.sndT = when;
+    heard(b.p, () => S.enemy(Math.hypot(b.p.x - P.p.x, b.p.z - P.p.z), W_.id, when - t_), 1.3);
     if (!W_.bolt) Fx.shell(mz.clone().addScaledVector(n, -0.3), rgt(b.yaw), W_.id);
     b.m.rec = 1;
     b.boltT = 0;
