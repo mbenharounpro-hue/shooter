@@ -130,12 +130,12 @@ export const WEAPONS = [
     id: 'pistolet',
     name: 'Pistolet 9 mm',
     tag: 'Pistolet',
-    role: 'Mobile et précis, 0 à 15 m',
+    role: 'Mobile et précis, 0 à 18 m',
     mag: 17,
-    rate: 6.6,
+    rate: 7.6,
     dmg: 42,
-    near: 14,
-    far: 30,
+    near: 18,
+    far: 36,
     min: 0.5,
     ads: 0.0035,
     hip: 0.014,
@@ -154,13 +154,13 @@ export const WEAPONS = [
     id: 'fusil',
     name: 'Fusil d’assaut',
     tag: 'Assaut',
-    role: 'Polyvalent, 12 à 50 m',
+    role: 'Polyvalent, 10 à 35 m',
     mag: 30,
     rate: 9,
     dmg: 36,
-    near: 32,
-    far: 60,
-    min: 0.75,
+    near: 26,
+    far: 45,
+    min: 0.68, // 4 balles au torse à partir de 31 m : plus loin, c'est l'affaire du sniper
     ads: 0.0022,
     hip: 0.026,
     move: 0.0032,
@@ -178,17 +178,17 @@ export const WEAPONS = [
     chamber: true, // une cartouche à remonter entre deux tirs
     name: 'Fusil à pompe',
     tag: 'Pompe',
-    role: 'Contact, 0 à 7 m',
+    role: 'Contact, 0 à 9 m',
     mag: 7,
-    rate: 1.45,
-    dmg: 14.5, // au torse, 7 plombs sur 9 suffisent
+    rate: 1.6,
+    dmg: 15, // au torse, 7 plombs sur 9 suffisent
     close: 1.28, // de tout près, 6 plombs suffisent, même au bas du torse
-    near: 7,
-    far: 18,
-    min: 0.35,
+    near: 9.5,
+    far: 24,
+    min: 0.4,
     // rayon de la gerbe : elle tient sur un torse jusqu'à 5 m en visant, 4 m sans viser
-    ads: 0.035,
-    hip: 0.047,
+    ads: 0.031,
+    hip: 0.042,
     move: 0.0009,
     stunt: 0.045,
     walk: 3.8,
@@ -206,7 +206,7 @@ export const WEAPONS = [
     role: 'Longue distance, 25 m et plus',
     mag: 1,
     single: true, // pas de chargeur : une balle à la fois, glissée à la main après chaque tir
-    rate: 1.08,
+    rate: 0.85,
     dmg: 100,
     one: true, // mortel où que la balle touche
     near: 70,
@@ -226,6 +226,7 @@ export const WEAPONS = [
     bolt: true,
     chamber: true,
     scope: 17,
+    open: 0.3, // temps d'ouverture de la lunette : assez court pour le quick scope, trop long pour gagner au contact
   },
 ];
 // Équipement : toujours le pistolet, plus deux armes longues différentes

@@ -1,7 +1,7 @@
 /* Cartes de match pensées pour le 5 contre 5, centrées en (0, 0). Trois voies par carte, reliées par des passages nets.
    Chaque pièce est posée deux fois, par rotation de 180° : les deux équipes ont exactement le même terrain.
    Pour les petits formats, des cloisons resserrent la carte autour de son centre. */
-import { prep } from './level.js';
+import { etire, prep } from './level.js';
 // demi-largeur (x) et demi-longueur (z) jouables par format : joueurs par équipe
 export const SIZE = {
   // du 1 contre 1 au 3 contre 3 : le même terrain. Plus petit, on se marchait dessus et les murs mangeaient tous les élans.
@@ -63,6 +63,17 @@ function kit() {
     };
   const wx = percé((z, u, v, y1, y2, t, o) => s(u, v, z - 0.25, z + 0.25, y1, y2, t, o)),
     wz = percé((x, u, v, y1, y2, t, o) => s(x - 0.25, x + 0.25, u, v, y1, y2, t, o));
+  /* Toit débordant : on ne peut ni s'y accrocher par-dessous, ni se poster sur ce qu'il couvre. */
+  const cap = (x1, x2, z1, z2, y, d = 0.7, o) => s(x1 - d, x2 + d, z1 - d, z2 + d, y, y + 0.25, 'plat', { c: 'toit', cap: 1, ...o });
+  /* Cabine de guet au sommet d'une pile : un toit et une cloison au milieu. Le poste reste bon, mais il ne regarde plus que
+     d'un côté à la fois. axe : sens de la cloison. */
+  const guet = (x1, x2, z1, z2, y, axe, c, o) => {
+    const x = (x1 + x2) / 2,
+      z = (z1 + z2) / 2;
+    if (axe === 'z') s(x - 0.2, x + 0.2, z1, z2, y, y + 2.3, 'block', { c, ...o });
+    else s(x1, x2, z - 0.2, z + 0.2, y, y + 2.3, 'block', { c, ...o });
+    cap(x1, x2, z1, z2, y + 2.3, 0.25, o);
+  };
   const Z = [];
   // repère de carte : nom affiché à l'écran, et son jumeau de l'autre côté
   const lieu = (n, m, x1, x2, z1, z2, y = -1) => {
@@ -80,6 +91,8 @@ function kit() {
     win,
     mur,
     dalle,
+    cap,
+    guet,
     wx,
     wz,
     lieu,
@@ -208,6 +221,7 @@ export const MAPS = [
       mur2: '#cdeafa',
       cA: '#1c6fd2',
       cB: '#1fb9cf',
+      toit: '#3d6f9e',
       cC: '#f4fcff',
       cD: '#ffb35c',
       dock: '#d6effb',
@@ -215,13 +229,15 @@ export const MAPS = [
     },
     /* Centre : le portique, pile de conteneurs en croix. Est et ouest : une moitié « couloir » (deux piles à 3 m l'une de l'autre,
        on monte de mur en mur), une moitié « quai » (plateforme et caisses, portée plus longue). */
-    make({ one, s, low, high, wx, grp, lieu }) {
+    make({ one, s, low, high, wx, guet, grp, lieu }) {
       const ct = (x1, x2, z1, z2, c, y = 0, o) => s(x1, x2, z1, z2, y, y + 2.6, 'plat', { c, ...o }),
         pile = (x1, x2, z1, z2, c) => s(x1, x2, z1, z2, 0, 5.2, 'plat', { c }),
         cr = (x, z, y = 0, o) => s(x - 0.6, x + 0.6, z - 0.6, z + 0.6, y, y + 1.2, 'low', o);
       // --- le portique
       one(-3.1, 3.1, -1.25, 1.25, 0, 2.6, 'plat', { c: 'cD' });
       one(-1.25, 1.25, -1.25, 1.25, 2.6, 5.2, 'plat', { c: 'cA' });
+      one(-1.5, 1.5, -1.5, 1.5, 7.5, 7.75, 'plat', { c: 'toit', cap: 1 });
+      one(-0.45, 0.45, -0.45, 0.45, 5.2, 7.5, 'block', { c: 'cD' }); // le pied du portique : là-haut, on ne voit qu'un côté
       s(-3.1, -2.6, -1.25, 0.2, 2.6, 3.7, 'low');
       low(-6.6, -4, -4.4, -3.8);
       low(4.8, 5.4, -7.4, -4.6);
@@ -233,6 +249,7 @@ export const MAPS = [
       // --- couloir (nord-est) : deux piles de 5,2 m, 3 m d'écart
       pile(7, 9.5, -16.6, -10.2, 'cA');
       pile(7, 9.5, -8.4, -2.2, 'cB');
+      guet(7, 9.5, -8.4, -2.2, 5.2, 'z', 'cB');
       pile(12.6, 15.1, -16.6, -4.2, 'cC');
       ct(9.5, 12.6, -17.2, -14.7, 'cD', 0);
       cr(11, -8.4);
@@ -250,6 +267,7 @@ export const MAPS = [
       s(-22.6, -19.4, -11, -8.6, 1.2, 3.8, 'plat', { c: 'cB', ...q });
       cr(-18.4, -7.2, 1.2, q);
       pile(-12, -9.5, -15.4, -9.2, 'cB');
+      guet(-12, -9.5, -15.4, -9.2, 5.2, 'z', 'cB');
       ct(-12, -9.5, -7, -0.8, 'cA');
       ct(-16.6, -14.1, -12.4, -6.2, 'cC');
       cr(-15.3, -5.6);
@@ -374,6 +392,7 @@ export const MAPS = [
       mur2: '#b6ebe4',
       run: '#a8e02c',
       stair: '#d3edf9',
+      toit: '#3d6f9e',
       beam: '#ffd943',
       grue: '#ffb35c',
       block: '#eef9fe',
@@ -381,16 +400,18 @@ export const MAPS = [
     },
     /* Centre : la grue, au milieu d'une fosse à découvert. Est et ouest : deux dalles à 3,4 m que l'on relie en courant sur les panneaux
        verts, au-dessus du vide. Dessous, les parkings : couverts et piliers. */
-    make({ one, s, low, high, stairs, dalle, grp, lieu }) {
+    make({ one, s, low, high, stairs, dalle, cap, grp, lieu }) {
       // --- la grue
       one(-1.3, 1.3, -1.3, 1.3, 0, 6.8, 'block', { c: 'grue' });
+      one(-1.55, 1.55, -1.55, 1.55, 9.1, 9.35, 'plat', { c: 'toit', cap: 1 });
+      one(-0.55, 0.55, -0.55, 0.55, 6.8, 9.1, 'block', { c: 'grue' }); // le mât : du haut de la grue, on ne voit plus qu'un côté
       one(-3.6, 3.6, -3.6, 3.6, 3.1, 3.4, 'plat', { c: 'dalle' });
       s(-3.6, -1, -3.6, -3.3, 3.4, 4.5, 'low');
       s(-3.6, -3, -3.6, -3, 0, 3.1, 'high');
       s(3, 3.6, -3.6, -3, 0, 3.1, 'high');
       stairs(3.6, 1, -3.4, -1.8, 3.4);
       low(-6.6, -4, -6.6, -6);
-      low(5, 5.6, -8.6, -5.8);
+      s(5, 5.8, -8.8, -5.6, 0, 3, 'block', { c: 'mur' }); // la fosse était trop à découvert
       // --- mur de coffrage, accroché aux gradins : on passe à l'est au nord, à l'ouest au sud
       s(-9.4, 1.4, -12, -11.2, 0, 3, 'block', { c: 'mur' });
       low(2.8, 5.6, -15.6, -15);
@@ -409,6 +430,7 @@ export const MAPS = [
       low(10.6, 12.4, -11.6, -11);
       // --- panneaux à courir au-dessus du vide, entre les deux dalles d'un même côté
       s(9.4, 9.9, -7, 3.6, 2.4, 6.6, 'run');
+      cap(9.4, 9.9, -7, 3.6, 6.6); // on y court, on ne s'y poste pas
       s(13.8, 16.2, -3, -0.6, 3.1, 3.4, 'plat', { c: 'dalle' });
       s(14.4, 15.6, -2.4, -1.2, 0, 3.1, 'high');
       // le panneau descend jusqu'au sol à ses deux bouts : la fosse a une vraie porte de chaque côté
@@ -421,6 +443,10 @@ export const MAPS = [
       s(-12.4, -9.8, -7.5, -7, 1.6, 2.7, 'low', w);
       s(-9.9, -9.4, -13.4, -10.4, 1.6, 2.7, 'low', w);
       s(-17.4, -16.9, -13.6, -10.6, 3.4, 4.5, 'low', w);
+      // l'abri du haut des gradins : couvert côté fosse, ouvert sur les côtés
+      cap(-16.4, -13.9, -13.8, -11, 5.7, 0.25, w);
+      s(-14, -13.6, -13.8, -11, 3.4, 5.7, 'block', { c: 'mur', ...w });
+      s(-16.4, -16, -13.8, -13.4, 3.4, 5.7, 'block', { c: 'mur', ...w });
       // --- parkings du bord
       low(17.4, 20, -14, -13.4);
       low(21.4, 24, -10.4, -9.8);
@@ -648,12 +674,13 @@ export const MAPS = [
       mur2: '#cbe0ff',
       rose: '#dcc6ff',
       stair: '#c9ecfa',
+      toit: '#3d6f9e',
       beam: '#ffffff',
       bois: '#2fb7c9',
       haie: '#74c52f',
       wall: '#bfe6f6',
     },
-    make({ one, s, low, high, stairs, dalle, wx, wz, grp, lieu }, f, inz, hx) {
+    make({ one, s, low, high, stairs, dalle, guet, wx, wz, grp, lieu }, f, inz, hx) {
       const Q = 2.4, // niveau des quais
         E = 5.8, // premier étage
         zb = f === 5 ? 17 : inz, // dos du quai
@@ -667,7 +694,8 @@ export const MAPS = [
       stairs(f === 1 ? 9.4 : 12.6, -1, -3.6, -2.2, Q);
       // --- ponts
       one(-1.7, 1.7, -3.6, 3.6, Q - 0.3, Q, 'plat', { c: 'dalle' });
-      s(-1.7, -1.45, -3, 0.4, Q, Q + 1, 'low');
+      s(-1.7, -1.3, -3, 0.4, Q, Q + 1, 'low');
+      s(-1.7, -1.3, 0.4, 1.9, Q, Q + 2.4, 'high'); // un pare-vue de chaque côté : le pont se traverse sans être vu de tout le canal
       // sous le pont central, il faut glisser ; de part et d'autre, deux murs dans l'eau à remonter de l'un à l'autre
       one(-0.8, 0.8, -3.6, 3.6, 1.15, Q - 0.3, 'plat', { c: 'passage' });
       for (const z of [-2.2, 1.4]) s(3.6, 8.2, z, z + 0.8, 0, 3.2, 'block', { c: 'mur', ...keep });
@@ -677,23 +705,25 @@ export const MAPS = [
       s(15.75, 16, -2.6, 1, Q, Q + 1, 'low', p);
       // --- maison haute : deux niveaux et un balcon sur le canal
       const a = { g: grp(), c: 'mur' };
-      wx(-14.75, -21, -11, Q, [[-18.8, -17, 'p'], [-14.6, -12.6, 'f']], 3.4, a); // prettier-ignore
-      wx(-7.25, -21, -11, Q, [[-19.8, -17.8, 'f'], [-14.4, -12.4, 'p']], 3.4, a); // prettier-ignore
-      wz(-20.75, -14.5, -7.5, Q, [[-12, -10, 'f']], 3.4, a);
-      wz(-11.25, -14.5, -7.5, Q, [[-11.4, -9.4, 'p']], 3.4, a);
+      const A = f === 5 ? 0 : 3.6; // terrain étroit : la maison se rapproche, sinon elle disparaissait et laissait le quai nu
+      const wxa = (z, y, trous, h) => wx(z, A - 21, A - 11, y, trous.map(([p, q, k]) => [p + A, q + A, k]), h, a);
+      wxa(-14.75, Q, [[-18.8, -17, 'p'], [-14.6, -12.6, 'f']], 3.4); // prettier-ignore
+      wxa(-7.25, Q, [[-19.8, -17.8, 'f'], [-14.4, -12.4, 'p']], 3.4); // prettier-ignore
+      wz(A - 20.75, -14.5, -7.5, Q, [[-12, -10, 'f']], 3.4, a);
+      wz(A - 11.25, -14.5, -7.5, Q, [[-11.4, -9.4, 'p']], 3.4, a);
       const ga = { g: a.g };
-      stairs(-16.4, 1, -14.5, -12.9, E, ga, Q);
-      dalle(-20.5, -11.5, -12.9, -7.5, E, ga);
-      dalle(-20.5, -16.4, -14.5, -12.9, E, ga);
-      wx(-7.25, -21, -11, E, [[-20, -18, 'f'], [-16.8, -14.8, 'p'], [-13.4, -11.8, 'f']], 2.9, a); // prettier-ignore
-      wx(-14.75, -21, -11, E, [[-19.6, -17.4, 'f'], [-14.6, -12.6, 'f']], 2.9, a); // prettier-ignore
-      wz(-20.75, -14.5, -7.5, E, [[-12.2, -9.8, 'f']], 2.9, a);
-      wz(-11.25, -14.5, -7.5, E, [[-12.2, -10.4, 'p']], 2.9, a);
-      dalle(-19.4, -12.4, -7, -5, E, ga);
-      on(-19.4, -17, -5.3, -5, 1.1, E, ga);
-      on(-14.8, -12.4, -5.3, -5, 1.1, E, ga);
-      on(-17.2, -14.6, -10.6, -10, 1.2, Q, ga);
-      on(-19.4, -16.8, -10.4, -9.8, 1.2, E, ga);
+      stairs(A - 16.4, 1, -14.5, -12.9, E, ga, Q);
+      dalle(A - 20.5, A - 11.5, -12.9, -7.5, E, ga);
+      dalle(A - 20.5, A - 16.4, -14.5, -12.9, E, ga);
+      wxa(-7.25, E, [[-20, -18, 'f'], [-16.8, -14.8, 'p'], [-13.4, -11.8, 'f']], 2.9); // prettier-ignore
+      wxa(-14.75, E, [[-19.6, -17.4, 'f'], [-14.6, -12.6, 'f']], 2.9); // prettier-ignore
+      wz(A - 20.75, -14.5, -7.5, E, [[-12.2, -9.8, 'f']], 2.9, a);
+      wz(A - 11.25, -14.5, -7.5, E, [[-12.2, -10.4, 'p']], 2.9, a);
+      dalle(A - 19.4, A - 12.4, -7, -5, E, ga);
+      on(A - 19.4, A - 17, -5.4, -5, 1.1, E, ga);
+      on(A - 14.8, A - 12.4, -5.4, -5, 1.1, E, ga);
+      on(A - 17.2, A - 14.6, -10.6, -10, 1.2, Q, ga);
+      on(A - 19.4, A - 16.8, -10.4, -9.8, 1.2, E, ga);
       // --- atelier : un niveau, toit-terrasse
       const b = { g: grp(), c: 'rose' },
         gb = { g: b.g },
@@ -705,12 +735,12 @@ export const MAPS = [
       dalle(5, 12, -14 + dz, -8.5 + dz, E, gb);
       on(5, 8.4, -8.5 + dz, -8 + dz, 1.1, E, gb);
       on(10.2, 12.5, -8.5 + dz, -8 + dz, 1.1, E, gb);
-      on(7.6, 8.8, -12.2 + dz, -11 + dz, 2.2, E, gb);
+      guet(6.6, 9.8, -12.4 + dz, -10.2 + dz, E, 'x', 'rose', gb); // la terrasse se partage : côté canal ou côté arrière, pas les deux
       on(7.4, 10, -11.6 + dz, -11 + dz, 1.2, Q, gb);
       f === 2 ? stairs(4.5, -1, -13.9, -12.3, E, gb, Q) : stairs(12.5, 1, -14.5, -12.9, E, { g: grp() }, Q);
       // --- passerelle coupée entre les deux toits : il faut la sauter
       const w = { g: a.g, c: 'bois' };
-      s(-11, -5.6, -12.2, -10.6, E - 0.3, E, 'plat', w);
+      s(A - 11, -5.6, -12.2, -10.6, E - 0.3, E, 'plat', w);
       s(-1.8, 4.5, -12.2, -10.6, E - 0.3, E, 'plat', { g: b.g, c: 'bois' });
       // --- quai
       on(-7.4, -4.8, -9.2, -8.6, 1.2);
@@ -718,11 +748,16 @@ export const MAPS = [
       on(1.2, 3.8, -6.4, -5.8, 1.2);
       on(-8.6, -8, -6.6, -4.4, 1.2);
       on(8.4, 11, -6.2, -5.6, 1.2);
+      if (f !== 5) {
+        // terrain étroit : deux pare-vue de plus au bord de l'eau
+        s(-6.8, -4, -4.9, -4.3, Q, Q + 2.4, 'high');
+        s(12.2, 12.8, -8.2, -5.4, Q, Q + 2.4, 'high');
+      }
       on(-2.4, 0.4, -14.6, -14, 1.2);
       on(15.4, 18, -9.8, -9.2, 1.2);
       on(19.8, 21, -12.6, -11.4, 2.3);
       on(19.6, 22.2, -6, -5.4, 1.2);
-      on(-9.8, -8.6, -15.6, -14.4, 2.3);
+      if (f === 5) on(-9.8, -8.6, -15.6, -14.4, 2.3);
       on(17.8, 20.4, -15.8, -15.2, 1.2);
       if (f === 1) {
         // abri à étage du 1 contre 1 : on grimpe par la caisse ou en courant sur le pan
@@ -753,9 +788,9 @@ export const MAPS = [
       lieu('Grand pont', null, -1.9, 1.9, -3.8, 3.8, 2);
       lieu('Pont est', 'Pont ouest', 13.2, 16.2, -3.8, 3.8, 2);
       lieu('Canal', null, -24, 24, -3.6, 3.6);
-      lieu('Balcon nord', 'Balcon sud', -19.5, -12.3, -7, -4.9, 5);
-      lieu('Chambre nord', 'Chambre sud', -21, -11, -15, -7, 5);
-      lieu('Maison nord', 'Maison sud', -21, -11, -15, -7, 2);
+      lieu('Balcon nord', 'Balcon sud', A - 19.5, A - 12.3, -7, -4.9, 5);
+      lieu('Chambre nord', 'Chambre sud', A - 21, A - 11, -15, -7, 5);
+      lieu('Maison nord', 'Maison sud', A - 21, A - 11, -15, -7, 2);
       lieu('Toit-terrasse nord', 'Toit-terrasse sud', 4.4, 12.6, -14.5, -8, 5);
       lieu('Atelier nord', 'Atelier sud', 4.4, 12.6, -14.5, -8, 2);
       lieu('Passerelle nord', 'Passerelle sud', -11, 4.5, -12.4, -10.4, 5);
@@ -1088,6 +1123,26 @@ function perce(b, k, u, v) {
   ].map((q) => (q.t === 'low' ? { ...q, c: b.c || b.t } : q));
 }
 
+/* Les cartes sont dessinées à l'échelle 1, puis agrandies : un saut en sprint fait 6 m, un plongeon tenu 10 m, une course au
+   mur 12 m, il faut la place de les poser. GARDE : écarts réglés sur la portée d'un saut, laissés tels quels. */
+export const TAILLE = {
+  // [petits formats, 5 contre 5] : les plus serrées grandissent le plus. Un peu moins en 1 et 2 contre 2, pour se trouver vite
+  marche: [1.34, 1.32],
+  depot: [1.34, 1.34],
+  villa: [1.44, 1.32],
+  chantier: [1.24, 1.22],
+  observatoire: [1.2, 1.24],
+  atrium: [1.5, 1.3],
+  canaux: [1.24, 1.08],
+};
+const taille = (id, f) => TAILLE[id][full5(f)] * ({ 1: 0.93, 2: 0.96 }[f] || 1),
+  full5 = (f) => +(f === 5);
+const GARDE = {
+  canaux: [['x', -5.6, -1.8], ['z', -1.4, 1.4]],
+  chantier: [['z', -8, -3]],
+  depot: [['x', -19.7, -16.9]],
+  villa: [['x', -17.7, -13.4]],
+}; // prettier-ignore
 const built = new Map();
 /* Carte prête à jouer pour un format : { boxes, lim, spawns: [équipe 0, équipe 1], extra } */
 export function buildMap(i, f, plus) {
@@ -1096,10 +1151,10 @@ export function buildMap(i, f, plus) {
   const M = MAPS[i],
     full = f === 5,
     tr = full ? 5 : 3, // terrain
-    hx = LARGE[M.id]?.[tr] || SIZE[f][0],
-    hz = SIZE[f][1],
     K = kit();
-  const inz = hz - END;
+  let hx = LARGE[M.id]?.[tr] || SIZE[f][0],
+    hz = SIZE[f][1],
+    inz = hz - END;
   M.make(K, tr, inz, hx);
   let L = K.L;
   if (!full) {
@@ -1176,6 +1231,11 @@ export function buildMap(i, f, plus) {
       });
       if (n < 2 && globalThis.process) console.warn('retouche sans effet', M.id, x, z, n);
     }
+  const V = etire(L, hx, inz, globalThis.__k || taille(M.id, f), [...(GARDE[M.id] || []), ...(BARRES[M.id] || []).map(([ax, x, z]) => (ax === 'x' ? ['x', x - 1.9, x + 1.9] : ['z', z - 1.9, z + 1.9]))]); // prettier-ignore
+  L = L.map(V.boite);
+  hx = V.X(hx);
+  hz = V.Z(hz);
+  inz = V.Z(inz);
   // vitres des fenêtres restées entières : posées au milieu du mur, sans collision
   const glass = L.filter((b) => b.t === 'glass')
     .filter((b) =>
@@ -1199,7 +1259,7 @@ export function buildMap(i, f, plus) {
     if (z > 0 && M.col[c]) b.c = c;
   }
   // écrans devant l'apparition : on ne voit jamais un joueur qui revient depuis le milieu
-  const sc = { 1: [[-6.6, -1.8], [3.2, 7.8]], 2: [[-9.5, -4.5], [-1.6, 3], [6, 10.6]], 3: [[-14, -9], [-5.6, -0.6], [3, 8], [11.4, 15.6]], 5: [[-21, -15.6], [-11.6, -6.4], [-2.6, 2.6], [6.4, 11.6], [15.6, 21]] }[tr]; // prettier-ignore
+  const sc = { 1: [[-6.6, -1.8], [3.2, 7.8]], 2: [[-9.5, -4.5], [-1.6, 3], [6, 10.6]], 3: [[-14, -9], [-5.6, -0.6], [3, 8], [11.4, 15.6]], 5: [[-21, -15.6], [-11.6, -6.4], [-2.6, 2.6], [6.4, 11.6], [15.6, 21]] }[tr].map(([a, b]) => [V.X(a), V.X(b)]); // prettier-ignore
   const scr = [];
   for (const [a, b] of sc) {
     scr.push({
@@ -1257,7 +1317,7 @@ export function buildMap(i, f, plus) {
   ];
   prep(boxes);
   const bars = (BARRES[M.id] || [])
-    .flatMap(([ax, x, z, y]) => [[ax, x, z, y], [ax, -x, -z, y]])
+    .flatMap(([ax, x, z, y]) => [[ax, V.X(x), V.Z(z), y], [ax, -V.X(x), -V.Z(z), y]])
     .filter(([, x, z]) => Math.abs(x) < hx && Math.abs(z) < inz)
     .map((q) => tendre(boxes, q))
     .filter(Boolean); // prettier-ignore
@@ -1272,6 +1332,7 @@ export function buildMap(i, f, plus) {
       Math.abs(x + sx) < hx && Math.abs(z + sz) < inz, // prettier-ignore
     angles =
       (COINS[M.id] || [])
+        .map(([x, z, ...q]) => [V.X(x), V.Z(z), ...q])
         .map(([x, z, sx, sz]) => [{ x, z, sx, sz, y: 2.6 }, { x: -x, z: -z, sx: -sx, sz: -sz, y: 2.6 }])
         .find((q) => q.every(libre)) || [];
   const clear = (x, z) =>
@@ -1294,7 +1355,7 @@ export function buildMap(i, f, plus) {
         if (clear(x, sz * z)) extra.push([x, 0, sz * z, (sx * Math.PI) / 2]);
       }
   // lieux nommés : seulement ceux qui existent en entier dans ce format
-  const zones = K.Z.filter(
+  const zones = K.Z.map(([n, x1, x2, z1, z2, y]) => [n, V.X(x1), V.X(x2), V.Z(z1), V.Z(z2), y]).filter(
     (z) => full || z[2] - z[1] > 40 || (z[1] >= -hx && z[2] <= hx && z[3] >= -inz && z[4] <= inz),
   );
   const o = {

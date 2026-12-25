@@ -32,11 +32,12 @@ export const COL = {
 };
 
 // --- sol et enceinte
-bx(-54, 78, -52, 54, -1, 0, 'floor');
+const SUD = 65; // fond du camp
+bx(-54, 78, -52, SUD, -1, 0, 'floor');
 bx(-55, 79, -53, -52, 0, 5, 'wall');
-bx(-55, 79, 54, 55, 0, 5, 'wall');
-bx(-55, -54, -52, 54, 0, 5, 'wall');
-bx(78, 79, -52, 54, 0, 5, 'wall');
+bx(-55, 79, SUD, SUD + 1, 0, 5, 'wall');
+bx(-55, -54, -52, SUD, 0, 5, 'wall');
+bx(78, 79, -52, SUD, 0, 5, 'wall');
 
 // ---- outils de construction ----
 export const GLASS0 = []; // vitres du camp
@@ -62,6 +63,39 @@ const mur = (ax, at, a, e, y, h, trous = [], c = 'mur', put = bx) => {
 };
 const dalle = (x1, x2, z1, z2, y, c = 'dalle') => bx(x1, x2, z1, z2, y - 0.3, y, 'plat', { c });
 // immeuble plein : on ne va que sur son toit. Rebord bas facultatif
+/* Agrandit un terrain sans grossir ce qui sert à bouger. Chaque axe est étiré par une fonction croissante : ce qui se touchait
+   se touche toujours, mais les murs fins, murets et vitres gardent presque leur épaisseur (sinon on ne passerait plus par-dessus),
+   et c'est l'espace libre qui prend tout le reste. garde : intervalles [axe, de, à] à laisser tels quels (sauts et barres réglés au plus juste).
+   Terrain symétrique autour de 0 ; hors de ±hx, ±hz, on décale seulement. */
+export function etire(L, hx, hz, k, garde = []) {
+  const axe = (a, b, n, h) => {
+    const I = garde.filter((g) => g[0] === n).flatMap(([, p, q]) => [[p, q, 1], [-q, -p, 1]]); // prettier-ignore
+    for (const o of L) if (o.t !== 'stair' && o[b] - o[a] <= 0.95) I.push([o[a], o[b], 1.12], [-o[b], -o[a], 1.12]);
+    // découpe de 0 à h, pente la plus faible demandée sur chaque morceau
+    const P = [...new Set([0, h, ...I.flatMap(([p, q]) => [p, q])].filter((v) => v >= 0 && v <= h))].sort((u, v) => u - v),
+      S = [];
+    let fixe = 0,
+      libre = 0;
+    for (let i = 0; i + 1 < P.length; i++) {
+      const c = (P[i] + P[i + 1]) / 2,
+        s = Math.min(9, ...I.filter(([p, q]) => c > p && c < q).map((q) => q[2]));
+      S.push(s);
+      s < 9 ? (fixe += (P[i + 1] - P[i]) * s) : (libre += P[i + 1] - P[i]);
+    }
+    const s = Math.min(1.75, Math.max(1, (k * h - fixe) / (libre || 1))),
+      Y = [0];
+    S.forEach((q, i) => Y.push(Y[i] + (P[i + 1] - P[i]) * (q < 9 ? q : s)));
+    return (v) => {
+      const u = Math.abs(v);
+      if (u >= h) return Math.sign(v) * (Y.at(-1) + u - h);
+      let i = P.findIndex((p) => p > u) - 1;
+      return Math.sign(v) * (Y[i] + ((u - P[i]) * (Y[i + 1] - Y[i])) / (P[i + 1] - P[i] || 1));
+    };
+  };
+  const X = axe('x1', 'x2', 'x', hx),
+    Z = axe('z1', 'z2', 'z', hz);
+  return { X, Z, boite: (b) => ({ ...b, x1: X(b.x1), x2: X(b.x2), z1: Z(b.z1), z2: Z(b.z2) }) };
+}
 export const FACADES = []; // immeubles à fenêtres : décor seul, sans collision
 const immeuble = (x1, x2, z1, z2, y, c) => FACADES.push(bx(x1, x2, z1, z2, 0, y, 'roof', { c }));
 const potence = (x, z, y) => bx(x - 0.2, x + 0.2, z - 0.2, z + 0.2, 0, y, 'high');
@@ -148,6 +182,8 @@ for (const [x, z] of [
   bx(x, x + 0.6, z - 1.5, z + 1.5, 0, 0.9, 'block');
 
 // --- arène (sud), symétrique par rotation autour de (0, 33) : trois voies, trois hauteurs (sol, 3,2 m, 6,2 m, tours à 9 m)
+const arene0 = B.length,
+  vitres0 = GLASS0.length;
 const AZ = 33,
   sy = (x1, x2, z1, z2, y1, y2, t, o) => {
     bx(x1, x2, AZ + z1, AZ + z2, y1, y2, t, o);
@@ -198,6 +234,22 @@ sy(8, 9.2, 8.6, 10, 0, 2.3, 'high');
 // portiques des barres orange, entre le balcon et l'immeuble
 sy(9, 9.4, -9.1, -8.7, 0, 6.5, 'high');
 sy(9, 9.4, -5.6, -5.2, 0, 6.5, 'high');
+/* Dessinée à l'échelle 1, puis agrandie comme les cartes de match, sans bouger sa porte nord (z = 15). Les écarts des barres
+   orange et de la passerelle restent réglés sur la portée d'un saut. */
+const AR = etire(
+    B.slice(arene0).map((b) => ({ ...b, z1: b.z1 - AZ, z2: b.z2 - AZ })),
+    22, 18, 1.28, [['z', -9.1, -5.2]], // prettier-ignore
+  ),
+  az = (z) => 15 + AR.Z(18) + AR.Z(z - AZ);
+for (const b of [...B.slice(arene0), ...GLASS0.slice(vitres0)]) Object.assign(b, { x1: AR.X(b.x1), x2: AR.X(b.x2), z1: az(b.z1), z2: az(b.z2) });
+for (const b of GLASS0.slice(vitres0)) {
+  // une vitre reste une vitre : 4 cm, au milieu du mur
+  const k = b.x2 - b.x1 < b.z2 - b.z1 ? 'x' : 'z',
+    c = (b[k + '1'] + b[k + '2']) / 2;
+  b[k + '1'] = c - 0.02;
+  b[k + '2'] = c + 0.02;
+}
+export const ARENE = { hx: AR.X(22), z1: 15, z2: az(51), x: AR.X, z: az };
 
 /* Calcule ce qui dépend des voisins : murs où l'on peut courir, sens de montée des marches. */
 export function prep(L) {
@@ -216,19 +268,19 @@ export function prep(L) {
     b.up = m ? Math.sign((m.x1 - b.x1) * (n ? 1 : -1)) : 0; // vers la marche voisine plus haute
   }
 }
-for (const b of B) if (b.z1 > 15 && b.z2 < 51 && b.t === 'roof') FACADES.push(b);
+for (const b of B) if (b.z1 > 15 && b.z2 < ARENE.z2 && b.t === 'roof') FACADES.push(b);
 prep(B);
 // Un seul terrain actif à la fois : le camp d'entraînement ou une carte de match
 export const BASE = B.slice();
-const BLIM = { x1: -53.6, x2: 77.6, z1: -51.6, z2: 53.6 };
+const BLIM = { x1: -53.6, x2: 77.6, z1: -51.6, z2: SUD - 0.4 };
 export const LIM = { ...BLIM };
 // barres où se balancer : axe 'x' ou 'z', milieu (x, z), hauteur y, demi-longueur h
 export const BARS0 = [
   { ax: 'z', x: 0, z: -9, y: 5.8, h: 1.85 }, // hub, porte nord
   { ax: 'z', x: -33, z: -26, y: 5.9, h: 2.25 }, // parcours
   { ax: 'x', x: 56, z: -22.6, y: 2.95, h: 1.95 }, // atelier
-  { ax: 'z', x: 9.2, z: 33 - 7.15, y: 6.1, h: 1.6 }, // arène
-  { ax: 'z', x: -9.2, z: 33 + 7.15, y: 6.1, h: 1.6 },
+  { ax: 'z', x: ARENE.x(9.2), z: ARENE.z(33 - 7.15), y: 6.1, h: 1.6 }, // arène
+  { ax: 'z', x: ARENE.x(-9.2), z: ARENE.z(33 + 7.15), y: 6.1, h: 1.6 },
 ];
 export const BARS = [...BARS0];
 export function setWorld(map) {
@@ -246,7 +298,7 @@ export const ZONES = [
   { id: 'parcours', name: 'Parcours', x1: -54, x2: -12.4, z1: -14, z2: 10, prompt: '{KeyT} · reprendre au départ' },
   { id: 'parcours', name: 'Parcours', x1: -54, x2: 31, z1: -44, z2: -13.6, prompt: '{KeyT} · reprendre au départ' },
   { id: 'atelier', name: 'Atelier', x1: 31, x2: 61, z1: -46, z2: -13.6, prompt: 'Un module par mouvement' },
-  { id: 'arene', name: 'Arène', x1: -23, x2: 23, z1: 14, z2: 52, prompt: '{KeyT} · nombre de bots' },
+  { id: 'arene', name: 'Arène', x1: -ARENE.hx - 1, x2: ARENE.hx + 1, z1: 14, z2: ARENE.z2 + 1, prompt: '{KeyT} · nombre de bots' },
 ];
 export const zoneAt = (p) =>
   ZONES.find((z) => p.x > z.x1 && p.x < z.x2 && p.z > z.z1 && p.z < z.z2) || { id: 'hub', name: 'Hub', prompt: '' };
@@ -370,6 +422,14 @@ export function move(o, dt) {
     }
   }
 }
+// debout sur un toit débordant : direction du bord le plus proche, pour en glisser
+export function surToit(p) {
+  const b = B.find((q) => q.cap && Math.abs(q.y2 - p.y) < 0.05 && p.x > q.x1 - R && p.x < q.x2 + R && p.z > q.z1 - R && p.z < q.z2 + R);
+  if (!b) return null;
+  const d = [p.x - b.x1, b.x2 - p.x, p.z - b.z1, b.z2 - p.z],
+    i = d.indexOf(Math.min(...d));
+  return { x: [-1, 1, 0, 0][i], z: [0, 0, -1, 1][i] };
+}
 export function groundAt(x, z, top) {
   let y = -1e9;
   for (const b of B) if (x > b.x1 && x < b.x2 && z > b.z1 && z < b.z2 && b.y2 <= top && b.y2 > y) y = b.y2;
@@ -464,7 +524,7 @@ const under = (p) => {
   return b;
 };
 /* Rebord à escalader. Renvoie { b, y, d } : boîte, hauteur d'arrivée, distance à la face.
-   Les murs d'enceinte ne se grimpent pas, et un escalier ne se grimpe que par le côté. */
+   Les murs d'enceinte et les toits débordants (cap) ne se grimpent pas, et un escalier ne se grimpe que par le côté. */
 export function ledge(p, dir, maxRel, reach = 0.45, wall = false) {
   const qx = p.x + dir.x * (R + reach),
     qz = p.z + dir.z * (R + reach),
@@ -473,7 +533,7 @@ export function ledge(p, dir, maxRel, reach = 0.45, wall = false) {
   let best = null;
   const col = [];
   for (const b of B) {
-    if (b.t === 'wall' || (b.t === 'run' && !wall) || b.t === 'beam' || b.t === 'floor') continue;
+    if (b.cap || b.t === 'wall' || (b.t === 'run' && !wall) || b.t === 'beam' || b.t === 'floor') continue;
     if (qx < b.x1 || qx > b.x2 || qz < b.z1 || qz > b.z2) continue;
     if (b.t === 'stair' && (onStair || Math.abs(dir.x * b.up) > 0.75)) continue;
     if (onStair && b.t !== 'stair' && dir.x * u.up > 0.2 && p.y - u.y2 < 1.6) continue; // en haut des marches, on continue à marcher
@@ -588,10 +648,10 @@ export const ANG0 = [
   { x: 2, z: -26, sx: -1, sz: 1, y: 8.4 }, // parcours : la tour
   { x: 53, z: -25, sx: -1, sz: 1, y: 2.6 }, // atelier
   // arène : au sol à l'angle des maisons, à l'étage à l'angle du bâtiment central
-  { x: 12, z: 33 + 1, sx: -1, sz: -1, y: 2.6 },
-  { x: -12, z: 33 - 1, sx: 1, sz: 1, y: 2.6 },
-  { x: 6, z: 33 - 5, sx: 1, sz: -1, y: 5.8 },
-  { x: -6, z: 33 + 5, sx: -1, sz: 1, y: 5.8 },
+  { x: ARENE.x(12), z: ARENE.z(33 + 1), sx: -1, sz: -1, y: 2.6 },
+  { x: ARENE.x(-12), z: ARENE.z(33 - 1), sx: 1, sz: 1, y: 2.6 },
+  { x: ARENE.x(6), z: ARENE.z(33 - 5), sx: 1, sz: -1, y: 5.8 },
+  { x: ARENE.x(-6), z: ARENE.z(33 + 5), sx: -1, sz: 1, y: 5.8 },
 ];
 export const ANGLES = [...ANG0];
 export const AO = 0.46; // de l'angle au bout de la barre

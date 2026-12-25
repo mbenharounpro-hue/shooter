@@ -25,6 +25,8 @@ import {
   AO,
   barAt,
   BARS,
+  surToit,
+  ARENE,
 } from './level.js';
 import { MAPS, FORMATS, buildMap } from './maps.js';
 import {
@@ -2456,6 +2458,8 @@ function player(dt, pd) {
     const a = C.accel * pd;
     let gx = w.x * top,
       gz = w.z * top;
+    const pente = map && surToit(P.p);
+    if (pente) ((gx = pente.x * 5 + w.x), (gz = pente.z * 5 + w.z)); // un toit de guet ne tient personne : on en glisse
     if (I && P.awayT <= 0) {
       // suit la paroi, s'arrête avant le bord (insister 0,35 s pour sortir)
       let al = gx * I.tx + gz * I.tz;
@@ -3487,8 +3491,8 @@ const NAV = [],
         return false;
     return true;
   };
-for (let x = -21; x <= 21; x += 1.5)
-  for (let z = 16; z <= 50; z += 1.5)
+for (let x = -Math.floor((ARENE.hx - 1) / 1.5) * 1.5; x <= ARENE.hx - 1; x += 1.5)
+  for (let z = 16; z <= ARENE.z2 - 1; z += 1.5)
     if (clear(x, z, 0.5)) {
       NI[x + ',' + z] = NAV.length;
       NAV.push({ x, z, n: [] });
@@ -3510,7 +3514,7 @@ for (const a of NAV)
     if ([0.33, 0.66].every((t) => clear(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t, 0.45))) a.n.push(k);
   }
 for (const b of B)
-  if ((b.t === 'low' || b.t === 'high') && b.y1 < 0.1 && b.z1 > 15 && b.z2 < 51)
+  if ((b.t === 'low' || b.t === 'high') && b.y1 < 0.1 && b.z1 > 15 && b.z2 < ARENE.z2)
     for (const [x, z, nx, nz] of [
       [b.x1 - R - 0.1, (b.z1 + b.z2) / 2, -1, 0],
       [b.x2 + R + 0.1, (b.z1 + b.z2) / 2, 1, 0],
@@ -3579,11 +3583,11 @@ const pick = (b) => {
 const arena = { on: false, n: 0, k: 0, lost: 0 },
   gal = { on: false, t: 0, run: false, best: store.get('gal', 0) };
 const SP = [
-  [0, 49],
-  [-17, 49],
-  [17, 49],
-  [-17, 17],
-  [17, 17],
+  [0, ARENE.z2 - 2],
+  [5 - ARENE.hx, ARENE.z2 - 2],
+  [ARENE.hx - 5, ARENE.z2 - 2],
+  [5 - ARENE.hx, 17],
+  [ARENE.hx - 5, 17],
 ];
 function setArena(n) {
   delBots('arene');
@@ -4100,7 +4104,7 @@ function camera(dt) {
   const F = watching() || P,
     st = F === P ? P.st : 'move',
     lowS = ['dive', 'land', 'lroll', 'roll', 'slide'].includes(st),
-    aim = M2 && P.st !== 'dead',
+    aim = (M2 || (P.qc && P.qs > 0)) && P.st !== 'dead', // quick scope : tir déjà demandé, la lunette finit de s'ouvrir même si on relâche
     pRaw = F.p.y;
   if (F !== seen) {
     if (F !== P) yaw = F.yaw;
@@ -4112,7 +4116,8 @@ function camera(dt) {
     fp = (fpv.cam = fpv.on && F === P),
     hold = (!!wpn().scope || fp !== fpW) && F === P && playing && started ? aimPoint() : null; // point visé avant le changement de vue
   scoped = aim && F === P && !!wpn().scope && aimAmt > 0.7 && P.rel <= 0 && P.melT >= 1 && ['move', 'land', 'dive'].includes(st) && (st !== 'move' || !P.blind); // prettier-ignore
-  aimAmt += ((aim ? 1 : 0) - aimAmt) * (1 - Math.exp(-(wpn().scope ? 30 : 14) * dt));
+  if (aim && wpn().open) aimAmt = Math.min(1, aimAmt + (0.7 / wpn().open) * dt); // la lunette monte à vitesse fixe
+  else aimAmt += ((aim ? 1 : 0) - aimAmt) * (1 - Math.exp(-(wpn().scope ? 30 : 14) * dt));
   const I = F === P && st === 'move' ? P.cover : null,
     ry = rgt(yaw);
   // Épaule. En couvert la caméra glisse vers le côté où l'on regarde et s'ouvre au bord, pour voir au-delà de l'angle ;
@@ -4896,13 +4901,15 @@ export function tick(dt) {
     if (w.scope && (shoot || P.qs > 0)) {
       if (shoot) {
         P.qp = { pt: aimPoint().pt, yaw, pitch }; // ce que le viseur montrait au moment du clic
-        P.qs = M2 ? 0.2 : 0.045; // clic gauche un rien avant le droit : on attend un instant
-      } else if (M2 && !P.qsA) P.qs = 0.2;
+        P.qc = M2;
+        P.qs = M2 ? w.open + 0.1 : 0.045; // clic gauche un rien avant le droit : on attend un instant
+      } else if (M2 && !P.qsA && !P.qc) ((P.qs = w.open + 0.1), (P.qc = true));
       P.qsA = M2;
       P.qs -= dt;
       shoot = can && (scoped || P.qs <= 0);
       if (shoot || !can) P.qs = 0;
     }
+    if (!(P.qs > 0)) P.qc = false;
     if (!(P.qs > 0)) P.qsA = M2;
     P.scT = scoped ? (P.scT || 0) + dt : 0;
     if (shoot) fire();

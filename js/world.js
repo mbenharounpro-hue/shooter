@@ -1,6 +1,6 @@
 // Décor : boîtes fusionnées par matière, quadrillage au mètre, panneaux, ciel, cibles.
 import * as THREE from 'three';
-import { ANG0, AO, B, BARS0, COL, FACADES } from './level.js';
+import { ANG0, AO, ARENE, B, BARS0, COL, FACADES } from './level.js';
 // ---- Frutiger Aero ----
 // carreaux de verre laqué : joints clairs, grain à peine visible
 const grid = (() => {
@@ -603,7 +603,7 @@ export function build(scene, base) {
   put(sign('ARÈNE', { w: 5, h: 1.3 }), 0, 0.02, 10.5, Math.PI, true);
   put(sign('Parcours', { w: 4.4, h: 1.3, bg: T, sub: 'Dix étapes, par les toits' }), -13.92, 2.4, -6, Math.PI / 2);
   put(sign('Stand de tir', { w: 5, h: 1.5, bg: A, sub: 'Cibles à 10, 20, 35 et 50 m' }), 12.95, 2.2, -10, -Math.PI / 2);
-  put(sign('Arène', { w: 4, h: 1.2, bg: '#4fae1e', sub: 'Trois hauteurs, bots' }), 5.4, 3.2, 14.35, Math.PI);
+  put(sign('Arène', { w: 4, h: 1.2, bg: '#4fae1e', sub: 'Trois hauteurs, bots' }), ARENE.x(3) + 2.4, 3.2, 14.35, Math.PI);
   // atelier : nom de chaque module
   const at = (t, s, x, y, z, ry = 0) => put(sign(t, { w: 3, h: 0.95, bg: '#e8a400', sub: s, size: 130 }), x, y, z, ry);
   at('Speed vault', 'sprint vers le muret', 38.2, 0.03, -14.9).rotation.set(-Math.PI / 2, 0, 0);
