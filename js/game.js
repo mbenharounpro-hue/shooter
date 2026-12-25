@@ -1110,9 +1110,8 @@ const bigWall = (dx, dz, max) => {
 };
 /* Course verticale : deux ou trois pas droit vers le haut d'une paroi. Une seule fois avant de retoucher le sol.
    Venue d'une course au mur, elle garde un peu de l'élan de côté : la trajectoire s'arrondit vers le haut. */
-const GRIMPE = false; // course au mur puis grimpe : pas encore validée
 const wallUp = (n, t, f, iz) => {
-  if (!GRIMPE || P.vcU || P.heavy || iz <= 0) return null;
+  if (P.vcU || P.heavy || iz <= 0) return null;
   // mur fait de plusieurs morceaux empilés : on regarde aussi celui du dessus
   const tall = (dx, dz, max) => {
     const q = bigWall(dx, dz, max);
@@ -1222,6 +1221,16 @@ function player(dt, pd) {
     if (P.w === 0) swap(P.hgW);
     P.hgW = 0;
   }
+  /* Viser pendant le balancier lance le ralenti, au prix de celui du shootdodge. Une fois par barre.
+     Lâcher la visée ou toucher le sol le coupe et rend une partie de l'adrénaline. */
+  if (P.barBt && (P.bt <= 0 || !M2 || (P.g && P.st !== 'barre'))) {
+    if (P.bt > 0) cutSlow();
+    P.barBt = false;
+  }
+  if (P.st === 'barre' && M2 && !P.br.sl && P.bt <= 0 && C.btOn && P.adr >= C.costDive && C.costDive < 100.1) {
+    P.br.sl = P.barBt = true;
+    goSlow(C.btDive, C.costDive);
+  }
   P.combat -= dt;
   P.inv -= dt;
   P.hurtT += dt;
@@ -1239,6 +1248,7 @@ function player(dt, pd) {
   if (P.hurtT > 5 && P.hp < C.regenMax) P.hp = Math.min(C.regenMax, P.hp + 12 * dt);
   if (hit.has('KeyQ')) P.sh *= -1;
   if (hit.has('KeyF')) {
+    P.barBt = false;
     if (P.bt > 0) cutSlow();
     else if (C.btOn && P.adr >= C.costManual) {
       goSlow(C.btManual, C.costManual);
