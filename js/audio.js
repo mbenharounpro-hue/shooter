@@ -83,7 +83,13 @@ export function start() {
   lp.connect(bass);
   bass.connect(lim);
   lim.connect(out);
-  out.connect(ac.destination);
+  /* Le garde-fou ramène tous les gros tirs au même niveau : le sniper n'y gagnait rien à être plus fort. Son coup de masse
+     passe à côté, avec son propre arrêt tout au bout, juste avant la saturation. */
+  const wall = ac.createDynamicsCompressor();
+  Object.entries({ threshold: -1.5, knee: 0, ratio: 20, attack: 0.001, release: 0.12 }).forEach(([k, v]) => (wall[k].value = v));
+  out.connect(wall);
+  wall.connect(ac.destination);
+  masse = coup();
   rIn = ac.createConvolver();
   rOut = ac.createConvolver();
   rIn.buffer = echo(0.6, 0.13, null, 0.7);
@@ -129,6 +135,57 @@ export function room(k) {
   gOut.gain.setTargetAtTime((1 - k) * 0.75 + 0.1, ac.currentTime, 0.15);
   gTir.gain.setTargetAtTime(1 - k * 0.45, ac.currentTime, 0.15); // en intérieur, la détonation résonne aussi dehors
 }
+/* Le coup de masse du sniper : un claquement sec, un choc grave qui descend de 150 à 34 Hz, un grondement. Calculé une fois. */
+let masse = null;
+function coup() {
+  const sr = ac.sampleRate,
+    n = Math.floor(sr * 1.1),
+    b = ac.createBuffer(1, n, sr),
+    d = b.getChannelData(0);
+  let ph = 0,
+    l1 = 0,
+    l2 = 0,
+    top = 0;
+  for (let i = 0; i < n; i++) {
+    const t = i / sr,
+      z = Math.random() * 2 - 1;
+    ph += (2 * Math.PI * (34 + 116 * Math.exp(-t / 0.045))) / sr;
+    l1 += (z - l1) * 0.05;
+    l2 += (z - l2) * 0.45;
+    const crack = (z - l2) * 1.7 * Math.exp(-t / 0.011) + z * 0.8 * Math.exp(-t / 0.035),
+      choc = Math.sin(ph) * 1.5 * Math.exp(-t / 0.2) * Math.min(1, t / 0.002),
+      gronde = l1 * 5 * Math.exp(-t / 0.13) + l1 * 1.6 * Math.exp(-t / 0.42);
+    d[i] = Math.tanh((crack + choc + gronde) * 1.7) * Math.min(1, (n - i) / (sr * 0.1));
+    top = Math.max(top, Math.abs(d[i]));
+  }
+  for (let i = 0; i < n; i++) d[i] /= top;
+  return b;
+}
+function frappe(g, f = 20000, at = 0) {
+  if (!ac || !masse || !(g *= part)) return;
+  const s = ac.createBufferSource(),
+    a = ac.createGain(),
+    q = ac.createBiquadFilter(),
+    p = ac.createStereoPanner?.();
+  s.buffer = masse;
+  s.playbackRate.value = vary(0.03) * mix_(rate);
+  q.type = 'lowpass';
+  q.frequency.value = src?.occ ? Math.min(f, 2200) : f;
+  a.gain.value = src?.occ ? g * 0.8 : g;
+  s.connect(q);
+  q.connect(a);
+  if (p) {
+    p.pan.value = src ? clv(src.x, -0.8, 0.8) : 0;
+    a.connect(p);
+  }
+  (p || a).connect(out);
+  const e = ac.createGain(); // il roule aussi entre les façades
+  e.gain.value = 0.45;
+  a.connect(e);
+  e.connect(gTir);
+  s.start(ac.currentTime + at);
+}
+const mix_ = (r) => 0.45 + 0.55 * r; // au ralenti, il descend sans devenir de la bouillie
 const BASS = 9; // dB
 let beat = 0;
 export function slow(on) {
@@ -144,7 +201,15 @@ export const setRate = (r) => {
   if (ac) for (const v of live) if (!v.fix) v.s.playbackRate.setTargetAtTime(v.r * r, ac.currentTime, 0.04);
 };
 // volume propre à chaque famille de sons
-export const parts = { vArm: 1, vMov: 1, vImp: 1, vUi: 1 };
+export const parts = { vArm: 1, vMov: 1, vImp: 1, vUi: 1, vMus: 1 };
+// musique du film de fin de match : à côté des bruits du jeu, sous le même garde-fou
+export const music = (fn) => {
+  if (!ac || !parts.vMus) return null;
+  const g = ac.createGain();
+  g.gain.value = 0.55 * parts.vMus;
+  g.connect(bass);
+  return fn(ac, g);
+};
 let part = 1,
   fix = false,
   src = null;
@@ -273,8 +338,8 @@ const REL = {
 }; // prettier-ignore
 const VIDE = { pistolet: 'pist_vide', fusil: 'fus_vide', pompe: 'pompe_vide', sniper: 'snip_vide' };
 const PORTEE = { pistolet: 0.8, fusil: 0.8, pompe: 0.5, sniper: 0.35 }, // plus c'est petit, plus l'arme porte loin
-  PARTOUT = { pompe: 0.4, sniper: 0.55 },
-  ECHO = { pistolet: 0.18, fusil: 0.36, pompe: 0.55, sniper: 0.8 };
+  PARTOUT = { pompe: 0.4, sniper: 0.75 },
+  ECHO = { pistolet: 0.18, fusil: 0.36, pompe: 0.55, sniper: 1.05 };
 const far = (d) => 1 / (1 + d * 0.11);
 const near = (d) => clv((30 - d) / 8, 0, 1) / (1 + d * 0.07); // déplacements des autres : portée 30 m, fondu sur les 8 derniers
 const S0 = {
@@ -292,7 +357,8 @@ const S0 = {
     play('pompe_arme', { g: 0.75, at: 0.17 / rate, r: vary(0.03) });
   },
   sniper() {
-    shot('sniper', 1, 0.34, 0.9, 0.3, 0.2);
+    frappe(0.95);
+    shot('sniper', 1, 0.34, 1.1, 0.14, 0.32); // tout le reste s'efface derrière lui
     play('sniper', { g: 0.85, r: 0.56, f: 750, send: 0, big: 0.4, tag: 'tir' });
     play('grave', { g: 1, r: 1.05, send: 0, tag: 'tir' });
     play('sniper_loin', { g: 0.6, r: 0.94, at: 0.07 / rate, f: 6000, big: 0.35, tag: 'tir' }); // le claquement qui part au loin
@@ -304,6 +370,7 @@ const S0 = {
     const d = d0 * (PORTEE[id] || 0.8),
       far_ = PARTOUT[id] || 0; // sniper et pompe : jamais en dessous de ce volume, même à l'autre bout de la carte
     if (d < 30) thud(0.55 * far(d));
+    if (id === 'sniper') frappe(0.3 + 0.5 / (1 + d0 * 0.05), 1200 + 16000 * Math.exp(-d0 / 28), at); // un tir de sniper adverse se sent, même de loin
     const k = clv((d - 5) / 26, 0, 1),
       g = far(d),
       f = 19000 * Math.exp(-d / 34),

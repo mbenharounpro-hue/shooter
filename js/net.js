@@ -12,6 +12,7 @@ import { MAPS, FORMATS, buildMap } from './maps.js';
 import { los } from './level.js';
 import { SKINS } from './prefs.js';
 import { readFins } from './stash.js';
+import { reelTime } from './reel.js';
 export const MODES = {
   elim: { n: 'Élimination', d: 'Une vie par manche, premier à 5', target: 5, time: 100 },
   tdm: { n: 'Mêlée par équipe', d: 'Retour en 3 s, premier à 25', target: 25, time: 420, back: 1 },
@@ -463,11 +464,66 @@ export function createNet(g) {
       bo: num(a[35] || 0, -1, 1), // tir à l'aveuglette : décalage de l'arme
     };
   };
+  /* ---------- film des dernières éliminations ----------
+     Chacun garde les dernières secondes de tout le monde, telles que le réseau les donne. À la fin d'une manche
+     d'Élimination, on découpe l'instant du dernier kill : le film se rejoue ensuite en 3D, sans rien échanger de plus. */
+  const TR = new Map(),
+    SH = [];
+  let lastKill = null,
+    cutAt = null;
+  N.clips = [];
+  N.reelAt = 0;
+  const filming = () => N.M?.mode === 'elim' && ['play', 'end', 'over'].includes(N.M.ph);
+  const rec = (id, t, a) => {
+    if (!filming()) return;
+    let L = TR.get(id);
+    if (!L) TR.set(id, (L = []));
+    if (L.length && t <= L.at(-1).t) return;
+    L.push({ t, a });
+    while (L.length && t - L[0].t > 7500) L.shift();
+  };
+  const recShot = (id, t, w, x, y, z) => {
+    if (!filming()) return;
+    SH.push({ t, id, w, x, y, z });
+    while (SH.length > 400 || (SH.length && t - SH[0].t > 7500)) SH.shift();
+  };
+  function cut() {
+    const c = cutAt,
+      k = lastKill;
+    cutAt = lastKill = null;
+    if (!k || k.n !== c.n || !k.by || k.by === k.victim || k.tm[k.by] === k.tm[k.victim]) return;
+    // le dernier coup parti avant la mort est celui qui a tué ; sans tir, c'est un coup de crosse
+    const s = SH.filter((q) => q.id === k.by && q.t < k.t + 30 && q.t > k.t - 900).at(-1),
+      P0 = TR.get(k.by),
+      V0 = TR.get(k.victim);
+    if (!P0?.length || !V0?.length) return;
+    /* Le tireur voyait les autres avec un léger retard : on garde ce décalage, sinon sa visée tomberait à côté. */
+    const lag = (id) => (id === k.by ? 0 : k.by === me ? DELAY : id === me ? DELAY + 80 : DELAY + 40),
+      T = s ? s.t : k.t - 120,
+      in_ = (t) => t > T - 3400 && t < T + 2600,
+      who = {};
+    for (const [id, L] of TR) {
+      const g_ = lag(id),
+        B = L.filter((q) => in_(q.t + g_)).map((q) => ({ t: q.t + g_, a: q.a }));
+      if (B.length < 4 || !(id in k.tm)) continue;
+      const r = recs.get(id);
+      who[id] = { B, name: nameOf(id), sk: id === me ? g.skin() : r?.sk || 0, gs: id === me ? readFins(g.fins()) : r?.gs, team: k.tm[id] };
+    }
+    if (!who[k.by] || !who[k.victim]) return;
+    N.clips.push({ T, by: k.by, victim: k.victim, part: k.part, w: s ? s.w : -1, n: c.n, sc: c.sc, win: c.w, who, shots: SH.filter((q) => in_(q.t) && who[q.id]).map((q) => ({ ...q, t: q.t + lag(q.id) })) });
+    if (N.clips.length > 20) N.clips.shift();
+  }
+  // états d'un joueur du film, prêts à rejouer
+  N.unpack = (B) => B.map((q) => { const s = dec(q.a); return s && { ...s, t: q.t }; }).filter(Boolean); // prettier-ignore
   const push = (L, n, a) => {
     L.push([seq++, ...a]);
     while (L.length > n) L.shift();
   };
-  N.shot = (w, d) => N.on && push(fv, 5, ['f', w, r3(d.x), r3(d.y), r3(d.z)]);
+  N.shot = (w, d) => {
+    if (!N.on) return;
+    push(fv, 5, ['f', w, r3(d.x), r3(d.y), r3(d.z)]);
+    recShot(me, performance.now(), w, d.x, d.y, d.z);
+  };
   N.hit = (peer, d, part, w, dir) => {
     const k = PARTS.indexOf(part),
       o = out.get(peer) || { d: 0, k: -1, w, x: dir.x, z: dir.z };
@@ -494,6 +550,8 @@ export function createNet(g) {
   const onDeath = (victim, by, part) => {
     const M = N.M,
       head = part === 'head';
+    // l'annonce de fin de manche peut arriver un rien avant celle de la mort
+    if (filming() && by && by !== victim && (M.ph === 'play' || lastKill?.n !== M.n)) lastKill = { t: performance.now(), n: M.n, by, victim, part, tm: { ...M.tm } };
     if (by === me) g.killed(recs.get(victim)?.bot, head);
     g.kill({
       by: by && by !== victim ? nameOf(by) : '',
@@ -596,6 +654,7 @@ export function createNet(g) {
         } else r.off = d < r.off ? d : r.off + (d - r.off) * 0.02;
         r.seen = t;
         r.buf.push(s);
+        rec(p.peer, s.t + r.off, q.s);
         if (FIG.has(s.mode)) r.figT = performance.now();
         if (r.buf.length > 24) r.buf.shift();
       }
@@ -622,6 +681,8 @@ export function createNet(g) {
       for (const a of F)
         if (a[0] > r.f) {
           r.f = a[0];
+          if (a[1] === 'f' && a.length >= 6 && a.slice(2, 6).every(Number.isFinite))
+            recShot(p.peer, t, WEAPONS[a[2]] ? a[2] : 0, num(a[3], -1, 1), num(a[4], -1, 1), num(a[5], -1, 1));
           if (a[1] === 'f' && r.bot?.alive && a.length >= 6 && a.slice(2, 6).every(Number.isFinite))
             g.remoteShot(r.bot, WEAPONS[a[2]] ? a[2] : 0, { x: num(a[3], -1, 1), y: num(a[4], -1, 1), z: num(a[5], -1, 1) });
         }
@@ -638,8 +699,9 @@ export function createNet(g) {
   function place(r, t) {
     const B = r.buf;
     if (!B.length) return;
-    const b = (r.bot ||= g.addBot(r.id)),
-      T = t - r.off - DELAY;
+    show(r, (r.bot ||= g.addBot(r.id)), B, t - r.off - DELAY, t);
+  }
+  function show(r, b, B, T, t, film) {
     let i = B.length - 1;
     while (i > 0 && B[i].t > T) i--;
     const a = B[i],
@@ -666,9 +728,9 @@ export function createNet(g) {
     b.bt = q.bt ? 1 : 0;
     b.slowed = q.bt || q.caught;
     b.name = r.name;
-    b.away = !fresh(r, t);
-    b.team = N.M.tm[r.id] ?? 1 - N.team;
-    b.prot = q.prot && N.live;
+    b.away = !film && !fresh(r, t);
+    b.team = film ? r.team : (N.M.tm[r.id] ?? 1 - N.team);
+    b.prot = !film && q.prot && N.live;
     b.scoped = q.scoped;
     if (q.mel && !b.mel) g.swung(b);
     b.mel = q.mel;
@@ -680,7 +742,8 @@ export function createNet(g) {
     const lw = r.kit.includes(q.kt % 10) && q.kt % 10 ? q.kt % 10 : r.kit[1];
     g.dress(b, r.sk || 0, !N.live ? 0 : b.team === N.team ? 1 : 2, r.kit.includes(q.w) ? q.w : 0, r.gs, r.kit, lw);
     const dead = q.mode === 'dead';
-    if (dead && b.alive) g.fall(b, q.out);
+    if (film) b.gone = dead;
+    else if (dead && b.alive) g.fall(b, q.out);
     else if (!dead && !b.alive && !(b.diedT > t - 400)) g.rise(b);
     const pr = c !== a && c.mode === a.mode && c.prog >= a.prog ? a.prog + (c.prog - a.prog) * u : q.prog;
     b.s = {
@@ -715,6 +778,8 @@ export function createNet(g) {
     if (b.s.mode === 'cover' && (!b.s.cover || (!q.nx && !q.nz))) b.s.mode = 'ground';
     if (['wallrun', 'wheel', 'hang', 'wallclimb'].includes(b.s.mode) && !q.nx && !q.nz) b.s.mode = 'air';
   }
+
+  N.show = show;
 
   // ---------- hôte ----------
   const ids = (t, lim) =>
@@ -805,7 +870,8 @@ export function createNet(g) {
           if (M.cfg.map < 0) M.rot = (M.map + 1) % MAPS.length;
           M.cv++;
         }
-        set(over ? 'over' : 'end', over ? 15 : 4);
+        // fin d'une Élimination : le film des derniers kills passe avant le retour au hub
+        set(over ? 'over' : 'end', over ? 15 + (M.mode === 'elim' ? reelTime(N.clips.length + 1) : 0) : 4);
       };
       if (M.mode === 'elim') {
         if (full.time + (M.f > 2 ? 30 : 0) - M.left > 1.2 && (!up[0] || !up[1])) end(up[0] ? 0 : up[1] ? 1 : -1);
@@ -901,6 +967,9 @@ export function createNet(g) {
         );
       };
     if (newRound) g.mkGlass();
+    if (newRound && !(M.sc[0] + M.sc[1])) N.clips = [];
+    N.reelAt = M.ph === 'over' && M.mode === 'elim' ? performance.now() + 3200 : 0;
+    if ((M.ph === 'end' || M.ph === 'over') && M.mode === 'elim') cutAt = { at: performance.now() + 2500, n: M.n, w: M.w, sc: M.sc.slice() };
     if (M.ph === 'count' && newRound) {
       deadRound = 0;
       falls = [];
@@ -967,13 +1036,16 @@ export function createNet(g) {
     }
     react();
     N.frozen = N.M.ph === 'count';
+    if (cutAt && t > cutAt.at) cut();
     for (const r of recs.values()) place(r, t);
     // impacts du pas, regroupés par cible
     for (const [id, o] of out) push(ev, 10, ['h', id, Math.round(o.d), Math.max(0, o.k), o.w, r2(o.x), r2(o.z)]);
     out.clear();
     if (t - lastSend > 30) {
       lastSend = t;
-      const q = { ep: N.M.e, s: enc(), e: ev.slice(), f: fv.slice() };
+      const own = enc();
+      rec(me, t, own);
+      const q = { ep: N.M.e, s: own, e: ev.slice(), f: fv.slice() };
       if (N.host && t - lastM > 400) {
         lastM = t;
         const M = N.M;

@@ -89,6 +89,7 @@ const SLIDE = {
     vMov: [1, 0, 1.5, 0.05, '%', 'son'],
     vImp: [1, 0, 1.5, 0.05, '%', 'son'],
     vUi: [1, 0, 1.5, 0.05, '%', 'son'],
+    vMus: [1, 0, 1.5, 0.05, '%', 'son'],
   },
   SWITCH = {
     nums: [true, 'jeu'],

@@ -56,6 +56,7 @@ import { createStash } from './stash.js';
 import { makeGun } from './guns.js';
 import { createMenu } from './menu.js';
 import { createHud } from './hud.js';
+import { createReel } from './reel.js';
 import { showHit, warm, lod } from './body.js';
 const $ = (s) => document.querySelector(s),
   S = A.S,
@@ -445,6 +446,7 @@ function press(c, again) {
   }
   if (!playing) return;
   if (c === 'Mouse0') {
+    if (REEL?.on) return REEL.next();
     if (watching()) return NET.nextSpec();
     M0 = M0p = true;
   } else if (c === 'Mouse2') M2 = X.aimToggle ? !M2 : true;
@@ -4789,6 +4791,27 @@ export function tick(dt) {
   now += dt;
   if (NET.on && hit.has('KeyG')) NET.toggleOk();
   NET.step();
+  if (REEL) {
+    // film de fin de match : la partie s'arrête derrière, le reste de la page suit le film
+    if (!REEL.on && NET.reelAt && performance.now() > NET.reelAt) {
+      NET.reelAt = 0;
+      if (started && NET.clips.length) filmIn();
+    }
+    if (REEL.on && (!NET.on || NET.M.ph !== 'over' || hit.has('Space'))) {
+      hit.clear();
+      REEL.stop();
+    }
+    if (REEL.on) {
+      for (const b of bots) {
+        b.m.root.visible = false;
+        if (b.glint) b.glint.visible = false;
+      }
+      REEL.step(dt);
+      hit.clear();
+      M0 = M0p = false;
+      return;
+    }
+  }
   if (NET.frozen) {
     hit.clear();
     M0 = M0p = false;
@@ -5200,12 +5223,13 @@ function hud(dt) {
 }
 export function render(dt) {
   takeShots();
+  const film = !!REEL?.on;
   for (const m of [pm, ...bots.map((b) => b.m)]) showHit(m, X.hit && !NET.on && started);
-  camera(dt);
+  film ? REEL.cam(dt) : camera(dt);
   W.live(performance.now() / 1000);
-  slowAmt += ((P.bt > 0 ? 1 : 0) - slowAmt) * (1 - Math.exp(-9 * dt));
-  caughtAmt += ((P.caught ? 1 : 0) - caughtAmt) * (1 - Math.exp(-9 * dt));
-  hud(dt);
+  slowAmt += ((film ? REEL.slow * 0.75 : P.bt > 0 ? 1 : 0) - slowAmt) * (1 - Math.exp(-9 * dt));
+  caughtAmt += ((P.caught && !film ? 1 : 0) - caughtAmt) * (1 - Math.exp(-9 * dt));
+  if (!film) hud(dt);
   if (comp) {
     /* Entrée dans le ralenti : un éclair doux, puis le décor file vers les bords. Le centre reste net pour viser. */
     btPop += dt;
@@ -5214,7 +5238,7 @@ export function render(dt) {
     comp.grade.pop.value = btPop < 0.3 ? 0.6 * zk * cl(btPop / 0.05, 0, 1) * (1 - cl((btPop - 0.05) / 0.22, 0, 1)) : 0;
     comp.grade.bt.value = slowAmt;
     comp.grade.ca.value = caughtAmt;
-    comp.grade.hurt.value = Math.max(hurtA, P.hp < 35 && P.st !== 'dead' && started ? 0.3 + 0.1 * Math.sin(now * 6) : 0); // presque mort : les bords rougissent
+    comp.grade.hurt.value = film ? 0 : Math.max(hurtA, P.hp < 35 && P.st !== 'dead' && started ? 0.3 + 0.1 * Math.sin(now * 6) : 0); // presque mort : les bords rougissent
     comp.render();
   } else rd.render(scene, cam);
 }
@@ -5277,7 +5301,7 @@ const _he = V(),
   _hq = new THREE.Quaternion();
 const heard = (p, fn, up = 0) => {
   // l'oreille est sur la tête du joueur, tournée comme la caméra : un ennemi dans son dos s'entend derrière
-  const c = P.st === 'dead' ? cam.position : _he.set(P.p.x, P.p.y + (P.h || 1.8) * 0.88, P.p.z),
+  const c = P.st === 'dead' || REEL?.on ? cam.position : _he.set(P.p.x, P.p.y + (P.h || 1.8) * 0.88, P.p.z),
     q = _hv.set(p.x - c.x, (p.y || 0) + up - c.y, p.z - c.z),
     l = q.length();
   if (l < 0.6) return A.from({ x: 0, y: 0, z: -1, d: l, occ: 0 }, fn);
@@ -5300,7 +5324,8 @@ function moveSnd(b) {
   b.air0 = !down;
   b.st0 = b.st;
   if (!foot && !fell && !slid) return;
-  const d = Math.hypot(b.p.x - P.p.x, (b.p.y - P.p.y) * 1.5, b.p.z - P.p.z);
+  const o = REEL?.on ? cam.position : P.p,
+    d = Math.hypot(b.p.x - o.x, (b.p.y - o.y) * 1.5, b.p.z - o.z);
   if (d > 30) return;
   const v = Math.hypot(b.v.x, b.v.z),
     wall = b.st === 'wallrun' || b.st === 'wallclimb' || b.st === 'corner',
@@ -5392,6 +5417,133 @@ function tags() {
     e.hidden = !on || pr.z > 1;
   }
 }
+function netBot(id) {
+  return {
+  net: true,
+  zone: 'net',
+  id,
+  name: '',
+  p: { x: 0, y: -20, z: 0 },
+  boltT: 9,
+  melT: 9,
+  v: { x: 0, y: 0, z: 0 },
+  h: 1.8,
+  hp: 100,
+  alive: true,
+  ts: 1,
+  bt: 0,
+  caught: 0,
+  flash: 0,
+  yaw: 0,
+  pitch: 0,
+  s: null,
+  sph: [],
+  wi: -1,
+  m: makeMan(scene, {}),
+};
+}
+function netDress(b, sk, side, w, fins, kit, lw) {
+  const look = sk + ':' + side + ':' + X.plain;
+  if (b.look !== look && b.alive) {
+    b.look = look;
+    const s = SKINS[sk],
+      t = side === 1 ? '#3fc41a' : '#ff5a26',
+      tint = (c, k) => '#' + new THREE.Color(c).lerp(new THREE.Color(t), k).getHexString(),
+      old = b.m;
+    b.m = makeMan(
+      scene,
+      !side
+        ? s
+        : X.plain
+          ? { shell: t, sub: tint('#ffffff', 0.88), boot: '#fff2d8', accent: '#fff2d8', o: 3 }
+          : {
+              ...s,
+              shell: tint(s.shell, 0.93),
+              sub: tint(s.sub, 0.87),
+              boot: tint(s.boot, 0.15),
+              accent: tint('#ffffff', 0.35),
+              metal: 0.05,
+            },
+    );
+    b.m.muzzle.forEach((m, i) => m.copy(old.muzzle[i]));
+    trash(old);
+    b.wi = -1;
+  }
+  const kk = kit + ':' + lw;
+  if (b.wi !== w || b.fk !== fins || b.kk !== kk) {
+    const from = WEAPONS[b.wi],
+      T = from && b.wi !== w && b.alive ? drawTime(WEAPONS[w], from, WEAPONS[b.lw]) : 0;
+    b.m.fins = b.fk = fins;
+    if (b.wi === w || !from || !kit.includes(b.wi)) setKit(b.m, kit, lw);
+    b.kk = kk;
+    b.lw = lw;
+    setGun(b.m, WEAPONS[(b.wi = w)], undefined, T);
+  }
+  }
+function netFall(b, out) {
+  b.alive = false;
+  b.sph = [];
+  if (out || !b.s) b.m.root.visible = false;
+  else
+    Ph.ragdoll(
+      b.m,
+      { x: b.v.x * 0.6, y: 0, z: b.v.z * 0.6 },
+      b.hitD || { x: 0, y: 0, z: 0 },
+      b.hitP || 'body',
+      RAGK[b.hitW] ?? 1,
+    );
+}
+function netRise(b) {
+  Ph.unrag(b.m);
+  b.alive = true;
+  b.hitD = b.hitP = null;
+  b.m.root.visible = true;
+  b.m.yaw = null;
+  b.m.key = '';
+  b.m.out = {};
+  b.m.qout = {};
+  b.m.off = {};
+  b.m.qoff = {};
+}
+function netShot(b, w, d, list = shots) {
+  const W_ = WEAPONS[w],
+    mz = b.m.muzzle[0].clone(),
+    n = V(d.x, d.y, d.z);
+  if (n.lengthSq() < 0.5 || !b.s) return;
+  n.normalize();
+  const fan = W_.pellets > 1 ? gerbe(n, W_.hip, W_.pellets) : null;
+  for (let i = 0; i < W_.pellets; i++) {
+    list.push({
+      p: mz.clone(),
+      d: fan ? fan[i] : n.clone(),
+      v: W_.speed,
+      life: 1.4,
+      gone: 0,
+      trail: W_.scope ? 9 : pal(b) ? 2.6 : 4.2,
+      w: W_.scope ? 0.034 : pal(b) ? 0.022 : 0.032,
+      hot: 1.25,
+      c: pal(b) ? '#9fe8df' : '#ff5210',
+      dmg: 0,
+      wp: W_,
+      wid: W_.id,
+      from: b,
+      ghost: true, // l'impact sur moi est décidé par le tireur
+    });
+  }
+  /* Les tirs arrivent par paquets sur le réseau : deux balles d'une rafale dans la même image, puis un trou. Joués tels quels,
+     ils s'empilaient en un seul coup trop fort. On remet chaque détonation à sa place dans la cadence de l'arme. */
+  const t_ = performance.now() / 1000,
+    due = b.sndW === w ? b.sndT + 0.96 / W_.rate : 0,
+    when = Math.min(Math.max(t_ + (W_.rate > 3 ? 0.03 : 0), due), t_ + 0.22);
+  b.sndW = w;
+  b.sndT = when;
+  heard(b.p, () => S.enemy(Math.hypot(b.p.x - P.p.x, b.p.z - P.p.z), W_.id, when - t_), 1.3);
+  if (!W_.bolt && !W_.chamber) ejecte(b.m, W_.id, b.v);
+  b.m.rec = 1;
+  b.boltT = 0;
+  Fx.muzzle(mz, n, W_.id, { at: b.m.muzzle[0], fp: !!b.eyes, ads: b.eyes > 0.5, scope: !!b.eyes && b.lun });
+  if (!b.eyes) Fx.star(mz, mz.distanceTo(cam.position), pal(b) ? '#c8fff4' : '#ffb060', W_.scope ? 0.12 : 0.07);
+}
 const NET = createNet({
   P,
   S,
@@ -5457,29 +5609,7 @@ const NET = createNet({
     pose(0);
   },
   addBot(id) {
-    const b = {
-      net: true,
-      zone: 'net',
-      id,
-      name: '',
-      p: { x: 0, y: -20, z: 0 },
-      boltT: 9,
-      melT: 9,
-      v: { x: 0, y: 0, z: 0 },
-      h: 1.8,
-      hp: 100,
-      alive: true,
-      ts: 1,
-      bt: 0,
-      caught: 0,
-      flash: 0,
-      yaw: 0,
-      pitch: 0,
-      s: null,
-      sph: [],
-      wi: -1,
-      m: makeMan(scene, {}),
-    };
+    const b = netBot(id);
     bots.push(b);
     return b;
   },
@@ -5490,108 +5620,10 @@ const NET = createNet({
     delBots('parti');
   },
   // side : 0 au hub, 1 allié, 2 adversaire. La tenue reste visible, la couleur d'équipe passe devant.
-  dress(b, sk, side, w, fins, kit, lw) {
-    const look = sk + ':' + side + ':' + X.plain;
-    if (b.look !== look && b.alive) {
-      b.look = look;
-      const s = SKINS[sk],
-        t = side === 1 ? '#3fc41a' : '#ff5a26',
-        tint = (c, k) => '#' + new THREE.Color(c).lerp(new THREE.Color(t), k).getHexString(),
-        old = b.m;
-      b.m = makeMan(
-        scene,
-        !side
-          ? s
-          : X.plain
-            ? { shell: t, sub: tint('#ffffff', 0.88), boot: '#fff2d8', accent: '#fff2d8', o: 3 }
-            : {
-                ...s,
-                shell: tint(s.shell, 0.93),
-                sub: tint(s.sub, 0.87),
-                boot: tint(s.boot, 0.15),
-                accent: tint('#ffffff', 0.35),
-                metal: 0.05,
-              },
-      );
-      b.m.muzzle.forEach((m, i) => m.copy(old.muzzle[i]));
-      trash(old);
-      b.wi = -1;
-    }
-    const kk = kit + ':' + lw;
-    if (b.wi !== w || b.fk !== fins || b.kk !== kk) {
-      const from = WEAPONS[b.wi],
-        T = from && b.wi !== w && b.alive ? drawTime(WEAPONS[w], from, WEAPONS[b.lw]) : 0;
-      b.m.fins = b.fk = fins;
-      if (b.wi === w || !from || !kit.includes(b.wi)) setKit(b.m, kit, lw);
-      b.kk = kk;
-      b.lw = lw;
-      setGun(b.m, WEAPONS[(b.wi = w)], undefined, T);
-    }
-  },
-  fall(b, out) {
-    b.alive = false;
-    b.sph = [];
-    if (out || !b.s) b.m.root.visible = false;
-    else
-      Ph.ragdoll(
-        b.m,
-        { x: b.v.x * 0.6, y: 0, z: b.v.z * 0.6 },
-        b.hitD || { x: 0, y: 0, z: 0 },
-        b.hitP || 'body',
-        RAGK[b.hitW] ?? 1,
-      );
-  },
-  rise(b) {
-    Ph.unrag(b.m);
-    b.alive = true;
-    b.hitD = b.hitP = null;
-    b.m.root.visible = true;
-    b.m.yaw = null;
-    b.m.key = '';
-    b.m.out = {};
-    b.m.qout = {};
-    b.m.off = {};
-    b.m.qoff = {};
-  },
-  remoteShot(b, w, d) {
-    const W_ = WEAPONS[w],
-      mz = b.m.muzzle[0].clone(),
-      n = V(d.x, d.y, d.z);
-    if (n.lengthSq() < 0.5 || !b.s) return;
-    n.normalize();
-    const fan = W_.pellets > 1 ? gerbe(n, W_.hip, W_.pellets) : null;
-    for (let i = 0; i < W_.pellets; i++) {
-      shots.push({
-        p: mz.clone(),
-        d: fan ? fan[i] : n.clone(),
-        v: W_.speed,
-        life: 1.4,
-        gone: 0,
-        trail: W_.scope ? 9 : pal(b) ? 2.6 : 4.2,
-        w: W_.scope ? 0.034 : pal(b) ? 0.022 : 0.032,
-        hot: 1.25,
-        c: pal(b) ? '#9fe8df' : '#ff5210',
-        dmg: 0,
-        wp: W_,
-        wid: W_.id,
-        from: b,
-        ghost: true, // l'impact sur moi est décidé par le tireur
-      });
-    }
-    /* Les tirs arrivent par paquets sur le réseau : deux balles d'une rafale dans la même image, puis un trou. Joués tels quels,
-       ils s'empilaient en un seul coup trop fort. On remet chaque détonation à sa place dans la cadence de l'arme. */
-    const t_ = performance.now() / 1000,
-      due = b.sndW === w ? b.sndT + 0.96 / W_.rate : 0,
-      when = Math.min(Math.max(t_ + (W_.rate > 3 ? 0.03 : 0), due), t_ + 0.22);
-    b.sndW = w;
-    b.sndT = when;
-    heard(b.p, () => S.enemy(Math.hypot(b.p.x - P.p.x, b.p.z - P.p.z), W_.id, when - t_), 1.3);
-    if (!W_.bolt && !W_.chamber) ejecte(b.m, W_.id, b.v);
-    b.m.rec = 1;
-    b.boltT = 0;
-    Fx.muzzle(mz, n, W_.id, { at: b.m.muzzle[0] });
-    Fx.star(mz, mz.distanceTo(cam.position), pal(b) ? '#c8fff4' : '#ffb060', W_.scope ? 0.12 : 0.07);
-  },
+  dress: netDress,
+  fall: netFall,
+  rise: netRise,
+  remoteShot: netShot,
   damaged(d, part, r, dir) {
     if (P.st === 'dead' || P.inv > 0) return;
     const z = ZONE[part];
@@ -5607,6 +5639,155 @@ const NET = createNet({
     reward(b?.name || 'Adversaire', head, b?.style, true);
   },
 });
+/* ---------- film de fin de match ---------- */
+const filmIn = () => {
+    Fx.clearBeams();
+    shots.length = 0;
+    pm.root.visible = false;
+    myTrail?.update(pm.b.haL.position, pm.b.haR.position, false, 1);
+    for (const b of bots) b.tr?.update(b.m.b.haL.position, b.m.b.haR.position, false, 1);
+    $('#score').hidden = $('#scope').hidden = $('#cross').hidden = $('#adsd').hidden = true;
+    P.v.x = P.v.z = 0;
+    scoped = false;
+    REEL.start(NET.clips);
+  },
+  REEL = createReel({
+    $,
+    N: NET,
+    Fx,
+    S,
+    A,
+    Ph,
+    ray,
+    cam,
+    scene,
+    MEL,
+    BOLT,
+    actor: netBot,
+    rise: netRise,
+    fall: netFall,
+    remoteShot: netShot,
+    drop(b) {
+      Ph.unrag(b.m);
+      b.tr?.drop();
+      trash(b.m);
+    },
+    ejecte,
+    vidange,
+    lod,
+    moveSnd,
+    heard,
+    swift: (st) => SWIFT.has(st),
+    impact(e, b, id) {
+      const n = boxNormal(e, b);
+      Fx.puff(e, n);
+      Fx.decal(e, n, id === 'sniper' ? 1.9 : id === 'pompe' ? 0.7 : 1);
+      Fx.burst(e, 4, '#e0d6c2', 1.7, { nx: n[0], ny: n[1], nz: n[2] });
+      wallN = 0;
+      wallSnd(e, e.distanceTo(cam.position));
+    },
+    punch() {
+      btPop = 0;
+      btPopK = 0.8;
+      S.kill();
+    },
+    place: () => MAPS[NET.M.map].n,
+    hint() {
+      const q = NET.hud();
+      return say('{Mouse0} suivant   {Space} passer') + (q.ok ? '   ' + q.ok : '');
+    },
+    sun(p) {
+      sun.target.position.set(Math.round(p.x / 4) * 4, 0, Math.round(p.z / 4) * 4);
+      sun.position.copy(sun.target.position).addScaledVector(SUN, 60);
+    },
+    vue: () => vueM || X.view,
+    fov: () => [X.fov + 6, (48 * X.fov) / 70],
+    /* Film vu par les yeux d'un joueur : la même tenue d'arme qu'en jeu, reconstruite d'après ses gestes enregistrés.
+       y, t : où il regarde ; a : 0 à la hanche, 1 dans le viseur. */
+    eye(b, y, t, a, dt, first) {
+      const f = (b.fe = first || !b.fe ? { h: 0, run: 0, k: 0, kv: 0 } : b.fe),
+        W_ = WEAPONS[b.wi],
+        K_ = FPV[W_.id],
+        s = b.s,
+        lie = ['dive', 'land', 'slide', 'lroll', 'roll'].includes(s.mode),
+        long = !W_.short,
+        hs = Math.hypot(b.v.x, b.v.z),
+        want = s.mode === 'dive' ? 0.84 : s.mode === 'land' || s.mode === 'lroll' ? 0.5 : lie ? 0.8 : Math.max(0.9, b.h - 0.15);
+      f.h = first ? want : f.h + (want - f.h) * (1 - Math.exp(-12 * dt));
+      const r = rgt(y),
+        fw = fwd(y),
+        hd = b.m.b.head.position,
+        lx = lie && s.mode !== 'roll' && s.mode !== 'lroll' && !first ? hd.x - b.p.x : 0,
+        lz = lie && s.mode !== 'roll' && s.mode !== 'lroll' && !first ? hd.z - b.p.z : 0,
+        kx = first ? 1 : 1 - Math.exp(-16 * dt);
+      f.ox = (f.ox || 0) + (lx - (f.ox || 0)) * kx;
+      f.oz = (f.oz || 0) + (lz - (f.oz || 0)) * kx;
+      const av = 0.07 + 0.13 * Math.max(0, -Math.sin(t)) + (lie ? 0.08 : 0),
+        c0 = V(b.p.x, b.p.y + f.h, b.p.z),
+        e = V(b.p.x + f.ox + fw.x * av + r.x * (s.lean || 0), b.p.y + f.h, b.p.z + f.oz + fw.z * av + r.z * (s.lean || 0)),
+        q = e.clone().sub(c0),
+        l = q.length();
+      if (l > 0.02) e.copy(c0).addScaledVector(q.divideScalar(l), Math.max(0, Math.min(l, ray(c0, q, l + 0.25).t - 0.14)));
+      const d = V(-Math.sin(y) * Math.cos(t), Math.sin(t), -Math.cos(y) * Math.cos(t)),
+        up = V().crossVectors(r, d).normalize(),
+        ph = b.m.ph * 2 * Math.PI,
+        R_ = Math.cos(ph - 0.35) * cl(hs / 7, 0, 1),
+        hop = Math.sin(ph * 2 - 0.9) * cl(hs / 7, 0, 1),
+        rl = s.reload > 0;
+      f.run += ((!s.combat && !rl && b.g && s.mode === 'ground' && hs > 6.5 ? 1 : 0) - f.run) * (1 - Math.exp(-(s.combat ? 24 : 10) * dt));
+      if (b.boltT < f.b0) f.kv += { pistolet: 1.5, fusil: 1.15, pompe: 3.1, sniper: 3.4 }[W_.id]; // il vient de tirer
+      f.b0 = b.boltT;
+      f.kv += (-676 * f.k - 32 * f.kv) * Math.min(dt, 0.02);
+      f.k += f.kv * Math.min(dt, 0.02);
+      const run = sm(f.run),
+        amp = cl(hs / 6, 0, 1) * mix(1, 0.1, a) * (1 - run),
+        o = V(mix(K_.hip[0], K_.ads[0], a) + Math.sin(ph) * 0.007 * amp, mix(K_.hip[1], K_.ads[1], a) - Math.abs(Math.sin(ph)) * 0.011 * amp, mix(K_.hip[2], K_.ads[2], a)),
+        g = V(-0.02 * (1 - a), 0.012 * (1 - a), 1),
+        u = V(0.05 * (1 - a), 1, 0),
+        lh = V(-0.26, -0.33, 0.3),
+        L3 = (v, x, y_, z, k) => v.lerp(V(x, y_, z), k),
+        porte = !long && !rl;
+      if (run > 0.003) {
+        if (long) {
+          L3(o, 0.235 - R_ * 0.018, -0.2 + R_ * 0.022 + hop * 0.012, 0.36 + R_ * 0.022, run);
+          L3(g, -0.2 + R_ * 0.05, 1, 0.3 - R_ * 0.08 + hop * 0.03, run);
+          L3(u, -0.5 + R_ * 0.05, 0.2, -1, run);
+        } else {
+          L3(o, 0.17 - R_ * 0.035, -0.19 + R_ * 0.05, 0.33 + R_ * 0.075, run);
+          L3(g, -0.2 - R_ * 0.05, 0.2 + 0.34 * R_, 1, run);
+          L3(u, -0.12, 1, -0.2, run);
+        }
+        lh.set(-0.2 - R_ * 0.035, -0.27 - R_ * 0.075 + hop * 0.01, 0.31 - R_ * 0.1);
+      }
+      if (porte) lh.set(-0.27, -0.335 - 0.035 * a - Math.abs(Math.cos(ph)) * 0.012 * amp, 0.37);
+      if (rl) {
+        const z = 1 - s.reload,
+          k = sm(z / 0.14) * (1 - sm((z - 0.84) / 0.16));
+        L3(o, long ? 0.1 : 0.075, long ? -0.12 : -0.1, long ? 0.33 : 0.4, k);
+        L3(g, -0.42, long ? 0.34 : 0.42, 1, k);
+        L3(u, 0.55, 1, 0, k);
+      }
+      o.z -= f.k * mix(1, 0.62, a);
+      g.y += f.k * mix(1.3, 0.25, a);
+      const W3 = (v, at) => (at ? e.clone() : V()).addScaledVector(r, v.x).addScaledVector(up, v.y).addScaledVector(d, v.z);
+      b.eyes = Math.max(0.01, a);
+      b.tuckF = lie || ['flip', 'wheel', 'mantle', 'over', 'wallclimb'].includes(s.mode) ? 2 : 1;
+      return { on: true, p: W3(o, 1), d: W3(g).normalize(), u: W3(u).normalize(), lh: W3(lh, 1), two: porte || (long && run > 0.35) ? 0 : 1, lg: porte && !b.m.sw && !(b.m.tucked > 0.5), eye: e, r, up, d0: d };
+    },
+    // corps d'un joueur du film : entier vu de dehors, bras et arme seuls vu par ses yeux
+    skin(b, eyes) {
+      b.m.b.head.scale.setScalar(eyes ? 0.001 : 1);
+      b.m.b.neck.scale.setScalar(eyes ? 0.001 : 1);
+      b.m.A.userData.U.uF.value = eyes ? b.tuckF : 0;
+      for (const id in b.m.guns) if (id !== b.m.wid) b.m.guns[id][0].visible = (!eyes || (!!b.s?.fp?.lg && b.m.at?.[id] === 'L')) && !!b.m.kit?.includes(id);
+    },
+    lun: (on) => ($('#scope').hidden = !on),
+    back() {
+      for (const b of bots) if (b.alive) b.m.root.visible = true;
+      P.t = 0;
+      hudS['#clock'] = null;
+    },
+  });
 LOB = createLobby(NET, { play, $, go: (s) => MENU.go(s), lockOff: () => document.exitPointerLock?.() });
 
 // ---------- panneau de réglages ----------
@@ -5741,7 +5922,7 @@ async function boot() {
   };
   setVol(store.get('vol', 0.6));
   $('#vol').oninput = (e) => setVol(+e.target.value);
-  for (const k of ['shadow', 'hud', 'fps', 'vArm', 'vMov', 'vImp', 'vUi', 'casque']) applyOpt(k);
+  for (const k of ['shadow', 'hud', 'fps', 'vArm', 'vMov', 'vImp', 'vUi', 'vMus', 'casque']) applyOpt(k);
   MENU.go('jouer');
   document.querySelectorAll('[data-q]').forEach((b) => {
     b.onclick = () => setQ(+b.dataset.q);
@@ -5836,6 +6017,9 @@ if (TEST)
       bots,
       tick,
       render,
+      get REEL() {
+        return REEL;
+      },
       rd,
       camera,
       run,
