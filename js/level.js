@@ -262,7 +262,7 @@ export const COURSE = [
   pas('Climb up', -48, -30, -12, -6.5, 3, [-48, -37.5, -8.6, -7.6, 3, 6], 'Climb up : {ShiftLeft} et {KeyE} face au mur, puis vise le mur vert'),
   pas('Wallrun', -54, -30, -24, -21, 3, [-48, -38.4, -23, -21, 3, 6], 'Saute contre le mur vert et garde la direction'),
   pas('Barre orange', -27.5, -25.5, -40, -9, 4.5, [-27.5, -25.5, -32, -20, 4.5, 7.5], 'Saute vers la barre orange, elle te lance'),
-  pas('Course verticale', -15.5, -13.5, -40, -9, 8.4, [-15.5, -13.5, -33, -23, 8.4, 11.4], 'Cours droit dans le mur et appuie sur {KeyE}'),
+  pas('Course verticale', -15.5, -13.5, -40, -9, 8.4, [-15.5, -13.5, -33, -23, 8.4, 11.4], 'Cours droit dans le mur et maintiens {KeyE}'),
   pas('Corner swing', 8.4, 10, -40, -14, 4.5, [8.4, 10, -26, -18, 4.5, 7.5], 'Descends, saute vers la barre rouge, puis {KeyE} pour te lancer'),
   pas('Plongeon', 22.4, 24.4, -40, -14, 3, [22.4, 24.4, -27, -17, 3, 6], 'Sprinte dans la vitre : le pied la casse. {Space} pour plonger en tirant'),
   pas('Arrivée', -4.5, 4.5, -16.4, -14.2, 0, [-4.5, 4.5, -16.4, -14.2, 0, 3], 'Descends et sprinte jusqu’à la porte nord du hub'),
@@ -502,6 +502,16 @@ export function ledge(p, dir, maxRel, reach = 0.45, wall = false) {
   if (best.t === 'stair')
     for (const b of B)
       if (b.t === 'stair' && qx - R < b.x2 && qx + R > b.x1 && qz - R < b.z2 && qz + R > b.z1) y = Math.max(y, b.y2); // à cheval sur deux marches : la plus haute
+  /* Sous une dalle ou un plafond : son bord n'est pas à portée, il faudrait passer au travers.
+     À peine engagé dessous, on se tient encore à l'aplomb de l'arête : là, elle s'attrape. */
+  for (const b of B)
+    if (b.y1 > p.y + 0.9 && b.y1 < y - 0.02 && p.x > b.x1 && p.x < b.x2 && p.z > b.z1 && p.z < b.z2) {
+      const e = Math.min(
+        Math.abs(dir.x) > 0.3 ? (dir.x > 0 ? p.x - b.x1 : b.x2 - p.x) : 9,
+        Math.abs(dir.z) > 0.3 ? (dir.z > 0 ? p.z - b.z1 : b.z2 - p.z) : 9,
+      );
+      if (e > 0.2) return null;
+    }
   const rel = y - p.y;
   if (rel <= 0.47 || rel > maxRel || foot > p.y + 1.7 || !free(qx, y + 0.02, qz, 1.05)) return null;
   const n = sideNormal(p, best),

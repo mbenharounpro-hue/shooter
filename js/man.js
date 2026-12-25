@@ -2087,10 +2087,19 @@ export function poseMan(m, s, dt) {
       hipF = D.clone().addScaledVector(UP, 0.55 * k).addScaledVector(r, -0.35 * ext);
       chF = D.clone().addScaledVector(UP, 0.25 * k).addScaledVector(r, 0.15 * ext);
       look = s.combat ? aim.clone() : D.clone().addScaledVector(UP, -0.05);
-      ftR = [path([[0, 0.12, 0.2, -0.3], [0.12, 0.12, 0.52, 0.16], [0.24, 0.08, 0.5, 0.68], [0.56, 0.08, 0.42, 0.68], [0.8, 0.1, 0.16, 0.5], [1, 0.1, 0.08, 0.1]]), toe(mix(1, 0.12, ext), mix(-0.1, 1, ext))]; // prettier-ignore
+      ftR = [path([[0, 0.12, 0.3, -0.24], [0.11, 0.12, 0.66, 0.02], [0.24, 0.08, 0.54, 0.66], [0.56, 0.08, 0.42, 0.68], [0.8, 0.1, 0.16, 0.5], [1, 0.1, 0.08, 0.1]]), toe(mix(1, 0.12, ext), mix(-0.1, 1, ext))]; // prettier-ignore
       ftL = [path([[0, -0.1, 0.03, -0.45], [0.14, -0.11, 0.16, -0.46], [0.34, -0.13, 0.2, 0.12], [0.6, -0.13, 0.1, 0.4], [0.82, -0.11, 0.05, 0.5], [1, -0.1, 0.02, 0.36]]), toe(1, 0.1 + 0.25 * k)]; // prettier-ignore
       kR = UP.clone().addScaledVector(D, 0.6).addScaledVector(r, 0.15);
       kL = UP.clone().addScaledVector(D, 0.7).addScaledVector(r, -0.35);
+      // les semelles passent au-dessus de l'allège, jamais dedans
+      const w = s.plant.w || 0.5,
+        a0 = (s.plant.x - p.x) * D.x + (s.plant.z - p.z) * D.z - Math.min(0.3, w * 0.45),
+        top = s.plant.y - p.y + 0.13;
+      for (const ft of [ftL, ftR]) {
+        const z = ft[0].x * D.x + ft[0].z * D.z,
+          e = sm((z - a0 + 0.34) / 0.2) * (1 - sm((z - a0 - w - 0.12) / 0.2));
+        if (ft[0].y < top) ft[0].y = mix(ft[0].y, top, e);
+      }
       lp = null;
       lie = k;
     }

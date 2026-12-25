@@ -862,6 +862,14 @@ function lift(o, dir) {
     /* Fenêtre : on passe les pieds devant, la jambe droite tendue casse la vitre. La tête la première, c'est le shootdodge. */
     if (opening(o)) {
       P.lift.win = true;
+      /* L'ouverture est à peine plus large que les épaules : pris de biais ou au bord, l'élan ramène le corps dans l'axe,
+         au lieu de laisser une jambe dans le montant. */
+      const ax = dir.x ? 'z' : 'x',
+        c = P.p[ax],
+        g = panes.find((q) => q.ax !== ax && c > q[ax + '1'] - R && c < q[ax + '2'] + R && Math.abs(q.at - (o.b[q.ax + '1'] + o.b[q.ax + '2']) / 2) < 0.4 && Math.abs(q.y1 - o.y) < 0.2) || o.b, // prettier-ignore
+        m = Math.min(0.55, (g[ax + '2'] - g[ax + '1']) / 2);
+      P.lift.ax = ax;
+      P.lift.at = cl(c, g[ax + '1'] + m, g[ax + '2'] - m);
       P.styleN = 'coup de pied dans la vitre';
       S.woosh();
     }
@@ -981,7 +989,7 @@ function leap(o, dir, sp, fast) {
     y0: P.p.y,
     yA: o.y - 0.04,
     rel: o.rel,
-    plant: { x: P.p.x + dir.x * (o.d + Math.min(0.3, w * 0.45)), y: b.y2, z: P.p.z + dir.z * (o.d + Math.min(0.3, w * 0.45)) },
+    plant: { x: P.p.x + dir.x * (o.d + Math.min(0.3, w * 0.45)), y: b.y2, z: P.p.z + dir.z * (o.d + Math.min(0.3, w * 0.45)), w },
   };
   P.style = 1;
   P.styleN = fast ? 'speed vault' : 'franchissement';
@@ -1129,6 +1137,35 @@ const wallUp = (n, t, f, iz) => {
   const q = tall(t.x, t.z, 0.9);
   return q && t.x * q.n.x + t.z * q.n.z < -0.7 && f.x * q.n.x + f.z * q.n.z < -0.6 ? q : null;
 };
+// quitter la paroi d'un appui : de côté le long du mur, sinon en salto arrière
+function offWall(n, ix, iz, r) {
+  P.g = false;
+  P.coy = 0;
+  P.wj++;
+  P.wcO = null;
+  if (ix && iz >= 0) {
+    const sd = (r.x * -n.z + r.z * n.x > 0 ? 1 : -1) * ix;
+    P.v.x = -n.z * sd * 7 + n.x * 2.6;
+    P.v.z = n.x * sd * 7 + n.z * 2.6;
+    P.v.y = C.jump * 0.98;
+    P.wrCd = 0.15;
+    P.style = 1;
+    P.styleN = 'bond de côté';
+    fig('bond de côté', 0.35);
+    Fx.dust({ x: P.p.x - n.x * 0.3, y: P.p.y + 0.4, z: P.p.z - n.z * 0.3 }, 6);
+    S.cloth();
+    S.woosh();
+    go('move');
+    return true;
+  }
+  P.v.x = n.x * 6.2;
+  P.v.z = n.z * 6.2;
+  P.v.y = C.jump * 1.1;
+  P.wrCd = 0.4;
+  Fx.dust({ x: P.p.x - n.x * 0.3, y: P.p.y + 0.4, z: P.p.z - n.z * 0.3 }, 6);
+  flip({ x: n.x, z: n.z }, WFLIP, 'salto mural', 0.35);
+  return true;
+}
 const CLIMB2 = 3.3; // hauteur gagnée à la suite d'une course au mur : de quoi passer deux étages depuis la rue
 function climbRun(vw, H, s, drift, suite) {
   // à la suite d'une course au mur, l'élan est déjà pris : plus long, et on voit les foulées avant la main sur l'arête
@@ -1137,7 +1174,7 @@ function climbRun(vw, H, s, drift, suite) {
   P.dd = { x: -vw.n.x, z: -vw.n.z };
   P.wn = vw.n;
   P.g = P.canTop = P.canUp = false;
-  P.coy = P.wrT = P.wrJ = P.wcB = 0;
+  P.coy = P.wrT = P.wrJ = 0;
   P.crouch = P.inCov = false;
   P.style = 0.8;
   P.styleN = 'course verticale';
@@ -1608,37 +1645,15 @@ function player(dt, pd) {
         if (M2 && o.rel > 1.1 && grab(o)) return;
         return lift(o, axis({ x: -n.x, z: -n.z }, o.b));
       }
-      if (jump && P.t > 0.08 && ix && iz >= 0) {
-        // gauche ou droite : on pousse sur la paroi et on part de côté, le long du mur
-        const sd = (r.x * -n.z + r.z * n.x > 0 ? 1 : -1) * ix;
-        P.v.x = -n.z * sd * 7 + n.x * 2.6;
-        P.v.z = n.x * sd * 7 + n.z * 2.6;
-        P.v.y = C.jump * 0.98;
+      if (jump && P.t > 0.08 && offWall(n, ix, iz, r)) return;
+      if (!K.KeyE) {
+        // touche lâchée : la course s'arrête là, l'élan devient un simple saut. Rappuyer aussitôt repousse encore le mur
+        P.v.x = n.x * 0.8 + (W.dr ? W.dr.x * 2 : 0);
+        P.v.z = n.z * 0.8 + (W.dr ? W.dr.z * 2 : 0);
+        P.v.y = Math.min(P.v.y, C.jump * (k < 0.3 ? 0.95 : 0.6));
         P.g = false;
-        P.coy = 0;
-        P.wj++;
-        P.wrCd = 0.15;
-        P.wcB = 0;
-        P.style = 1;
-        P.styleN = 'bond de côté';
-        fig('bond de côté', 0.35);
-        Fx.dust({ x: P.p.x - n.x * 0.3, y: P.p.y + 0.4, z: P.p.z - n.z * 0.3 }, 6);
-        S.cloth();
-        S.woosh();
+        P.wcO = { n, t: 0.35 };
         go('move');
-        return;
-      }
-      if (jump && P.t > 0.1) {
-        // repousse le mur : salto arrière
-        P.v.x = n.x * 6.2;
-        P.v.z = n.z * 6.2;
-        P.v.y = C.jump * 1.1;
-        P.g = false;
-        P.coy = 0;
-        P.wj++;
-        P.wrCd = 0.4;
-        Fx.dust({ x: P.p.x - n.x * 0.3, y: P.p.y + 0.4, z: P.p.z - n.z * 0.3 }, 6);
-        flip({ x: n.x, z: n.z }, WFLIP, 'salto mural', 0.35);
         return;
       }
       if (k >= 1 || crouch) {
@@ -1820,6 +1835,7 @@ function player(dt, pd) {
         }
       P.v.x = P.dd.x * s;
       P.v.z = P.dd.z * s;
+      if (L.win && L.ax) P.v[L.ax] = cl((L.at - P.p[L.ax]) / Math.max(L.tF - t, 0.03), -6, 6);
       P.v.y = pd > 0 ? (y - P.p.y) / pd : 0;
       const x0 = P.p.x,
         z0 = P.p.z;
@@ -2165,9 +2181,8 @@ function player(dt, pd) {
       P.wrV = { x: tx, z: tz };
       const up = wallUp(n, { x: tx, z: tz }, f, iz);
       P.canUp = !!up;
-      // saut en regardant la paroi, ou simplement se tourner franchement vers elle en avançant : la course continue vers le haut
-      const face = up?.same && -(f.x * n.x + f.z * n.z) > 0.8 && into > 0.75 && P.t > 0.12;
-      if (up && (jump || face || (K.KeyE && P.t > 0.1))) return climbRun(up, CLIMB2, 4, up.same ? { x: tx, z: tz } : null, true);
+      // la touche saut tenue en regardant la paroi : la course continue vers le haut. Se tourner vers elle ne suffit pas
+      if (up && K.KeyE && (jump || P.t > 0.1)) return climbRun(up, CLIMB2, 4, up.same ? { x: tx, z: tz } : null, true);
       if (jump) {
         P.v.x = n.x * 6.5 + tx * C.wallrunSpeed * 0.8;
         P.v.z = n.z * 6.5 + tz * C.wallrunSpeed * 0.8;
@@ -2209,8 +2224,9 @@ function player(dt, pd) {
   P.wrT = P.g ? 0 : Math.max(0, (P.wrT || 0) - pd);
   P.wrJ = P.g ? 0 : Math.max(0, (P.wrJ || 0) - pd);
   /* En l'air, face à une grande paroi et en avançant vers elle : saut la prend à la verticale. De côté ou sans la regarder,
-     saut reste un walljump. L'appui peut venir un peu avant le contact, ou rester maintenu. Une seule fois avant de retoucher le sol. */
-  P.wcB = P.g ? 0 : jump || K.KeyE ? 0.3 : Math.max(0, (P.wcB || 0) - pd);
+     saut reste un walljump. La touche doit rester tenue : un appui bref n'est qu'un saut. Une seule fois avant de retoucher le sol. */
+  if (P.wcO && (P.g || (P.wcO.t -= pd) <= 0)) P.wcO = null;
+  if (P.wcO && jump) return offWall(P.wcO.n, ix, iz, r);
   const up =
     P.g || P.coy > 0 || P.v.y < -6
       ? null
@@ -2220,7 +2236,7 @@ function player(dt, pd) {
           ? wallUp(null, { x: P.v.x / hs, z: P.v.z / hs }, f, iz)
           : null;
   P.canUp = !!up;
-  if (up && P.wcB > 0 && !ledge(P.p, dir, 2.15))
+  if (up && K.KeyE && !ledge(P.p, dir, 2.15))
     return climbRun(up, P.wrT > 0 ? CLIMB2 : P.wrJ > 0 ? 2.6 : 1.7, 4, up.same ? P.wrV : null, P.wrT > 0 || P.wrJ > 0);
   P.stick = Math.max(0, (P.stick || 0) - dt);
   // salto mural : reculer + sauter face à un mur. La face n'a pas besoin d'être bien droite devant soi.
@@ -2257,7 +2273,7 @@ function player(dt, pd) {
     if (b) return lift(b, axis(dir, b.b));
     /* Course verticale : foncer droit sur un grand mur et sauter, on court deux ou trois pas sur la paroi.
        Une arête à portée et on monte (ou on s'accroche en visant) ; sinon on retombe, ou E repousse en salto arrière. */
-    if (!P.vcU && iz > 0 && hs > 3.5 && P.v.y > -2.5 && !P.heavy && (P.g || P.coy > 0)) { // depuis le sol seulement : en l'air, E reste le walljump
+    if (K.KeyE && !P.vcU && iz > 0 && hs > 3.5 && P.v.y > -2.5 && !P.heavy && (P.g || P.coy > 0)) { // depuis le sol seulement : en l'air, E reste le walljump
       const vw = bigWall(dir.x, dir.z, P.g ? 1.3 : 0.8); // pris un peu tôt, la fin de la course comble l'écart
       if (vw && dir.x * vw.n.x + dir.z * vw.n.z < -0.7) {
         const run = cl((hs - 3.5) / 5, 0, 1);
@@ -2283,7 +2299,6 @@ function player(dt, pd) {
         P.v.x = (P.v.x - n.x * a) * 0.8 + n.x * 6.8;
         P.v.z = (P.v.z - n.z * a) * 0.8 + n.z * 6.8;
         P.v.y = C.jump * 1.12;
-        P.wcB = 0;
         P.wj++;
         P.style = 1;
         P.styleN = 'walljump';
@@ -4935,7 +4950,7 @@ function hud(dt) {
                     : P.canFlip && P.st === 'move'
                     ? T('KeyE', 'salto mural')
                     : P.canUp && !P.canTop && (P.st === 'wallrun' || P.st === 'move')
-                      ? T('KeyE', 'grimper')
+                      ? T('KeyE', 'maintenir pour grimper')
                     : P.st === 'wallrun' && P.canTop
                       ? T('KeyE', 'par-dessus') + ' ' + T('KeyC', 'montée rapide')
                       : P.st === 'mantle' && P.lift?.fast
