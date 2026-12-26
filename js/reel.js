@@ -27,7 +27,7 @@ const when = (w, fin) => {
     i = Math.floor(q);
   return T[i] + (T[i + 1] - T[i]) * (q - i);
 };
-const FIGN = { dive: 'en plongeon', wallrun: 'en course au mur', slide: 'en glissade', vault: 'par-dessus l’obstacle', wheel: 'en roue', flip: 'en salto', hang: 'suspendu', corner: 'en corner swing', barre: 'à la barre', lroll: 'en roulade', roll: 'en roulade', over: 'par-dessus le mur', wallclimb: 'en grimpe', mantle: 'en montant', land: 'au sol', air: 'en l’air', cover: 'à couvert' }; // prettier-ignore
+const FIGN = { dive: 'en plongeon', wallrun: 'en course au mur', slide: 'en glissade', vault: 'par-dessus l’obstacle', wheel: 'en roue', flip: 'en salto', hang: 'suspendu', corner: 'en corner swing', barre: 'à la barre', lroll: 'en roulade', roll: 'en roulade', over: 'par-dessus le mur', walljump: 'en wall jump', wallclimb: 'en grimpe', mantle: 'en montant', land: 'au sol', air: 'en l’air', cover: 'à couvert' }; // prettier-ignore
 
 export function createReel(E) {
   const { $, N, Fx, S, A, Ph, ray, cam } = E,
@@ -281,7 +281,7 @@ export function createReel(E) {
       v = pos(c.victim, 0),
       d = Math.round(Math.hypot(k.x - v.x, k.y - v.y, k.z - v.z)),
       f = FIGN[(b && b.f) || k.mode];
-    q('.how').textContent = [c.w < 0 ? 'Coup de crosse' : WEAPONS[c.w].name, c.w >= 0 && WEAPONS[c.w].scope && !k.scoped ? 'au jugé' : '', c.part === 'head' && c.w >= 0 ? 'en pleine tête' : '', f || '', d > 7 ? 'à ' + d + ' m' : '', b && b.hp < 80 ? b.hp + ' PV restants' : ''].filter(Boolean).join(' · ');
+    q('.how').textContent = [c.w < 0 ? 'Coup de crosse' : WEAPONS[c.w].name, c.w >= 0 && WEAPONS[c.w].scope ? (c.v === 2 ? 'quickscope' : (c.v ?? k.scoped) ? '' : 'au jugé') : '', c.part === 'head' && c.w >= 0 ? 'en pleine tête' : '', f || '', d > 7 ? 'à ' + d + ' m' : '', b && b.hp < 80 ? b.hp + ' PV restants' : ''].filter(Boolean).join(' · ');
   }
 
   // --- enchaînement

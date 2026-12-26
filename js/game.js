@@ -2939,7 +2939,7 @@ function fire() {
     });
   }
   if (NET.on) {
-    NET.shot(P.w, d);
+    NET.shot(P.w, d, scoped ? (P.scT < 0.3 ? 2 : 1) : 0);
     P.inv = 0; // tirer met fin à la protection
   }
   S[w.id]();

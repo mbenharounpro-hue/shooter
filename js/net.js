@@ -63,19 +63,19 @@ const PH = ['hub', 'tour', 'count', 'play', 'end', 'over'],
 /* Kill of the game des modes avec retour en jeu : trois notes de même poids, l'arme, le mouvement et la vie qu'il restait
    au tireur au moment du tir. w : arme, -1 pour la crosse ; figs : [figure, secondes avant le tir] sur les 4 dernières. */
 const DUR = { pistolet: 22, fusil: 10, pompe: 14, sniper: 16 }, // plus l'arme pardonne, moins elle rapporte
-  BEAU = { barre: 32, flip: 32, wheel: 30, corner: 30, wallrun: 28, wallclimb: 26, hang: 24, dive: 24, over: 24, vault: 22, lroll: 18, slide: 18, mantle: 16, air: 14, roll: 14, land: 12 }; // prettier-ignore
-export function noteKill({ w, head, d, scoped, hp, figs, cible }) {
+  BEAU = { barre: 32, flip: 32, wheel: 30, corner: 30, wallrun: 28, walljump: 22, wallclimb: 26, hang: 24, dive: 24, over: 24, vault: 22, lroll: 18, slide: 18, mantle: 16, air: 14, roll: 14, land: 12 }; // prettier-ignore
+export function noteKill({ w, head, d, scoped, quick, hp, figs, cible }) {
   const W = WEAPONS[w],
     near = W && Math.min(W.near, 30),
     cap = (v) => Math.max(0, Math.min(40, v)),
-    a = cap(W ? DUR[W.id] + (head ? 8 : 0) + 10 * num((d - near) / near, 0, 1) + (W.scope && !scoped && d > 5 ? 20 : 0) : 30);
+    a = cap(W ? DUR[W.id] + (head ? 8 : 0) + 10 * num((d - near) / near, 0, 1) + (W.scope && d > 5 ? (!scoped ? 20 : quick ? 12 : 0) : 0) : 30);
   let f = '',
     v = 0;
   for (const [id, s] of figs) {
     const p = (BEAU[id] || 0) * (s < 0.35 ? 1 : s < 1.2 ? 0.6 : 0);
     if (p > v) ((v = p), (f = s < 0.35 ? id : f));
   }
-  const suite = new Set(figs.map((q) => q[0]).filter((id) => FIG.has(id) && id !== f)).size, // figures enchaînées juste avant
+  const suite = new Set(figs.map((q) => q[0]).filter((id) => (id === 'walljump' || FIG.has(id)) && id !== f)).size, // figures enchaînées juste avant
     b = cap(v + Math.min(12, suite * 4) + (cible ? 6 : 0)),
     c = 40 * (1 - num(hp, 0, 100) / 100);
   return { s: Math.round(((a + b + c) / 120) * 100), a: Math.round(a), b: Math.round(b), c: Math.round(c), f, hp: Math.round(num(hp, 0, 100)) };
@@ -517,9 +517,10 @@ export function createNet(g) {
     L.push({ t, a });
     while (L.length && t - L[0].t > 7500) L.shift();
   };
-  const recShot = (id, t, w, x, y, z) => {
+  // v : 0 au jugé, 1 à la lunette, 2 lunette à peine ouverte (quickscope)
+  const recShot = (id, t, w, x, y, z, v) => {
     if (!filming()) return;
-    SH.push({ t, id, w, x, y, z });
+    SH.push({ t, id, w, x, y, z, v });
     while (SH.length > 400 || (SH.length && t - SH[0].t > 7500)) SH.shift();
   };
   // le dernier coup parti avant la mort est celui qui a tué ; sans tir, c'est un coup de crosse
@@ -541,13 +542,29 @@ export function createNet(g) {
       q = L.at(-1)?.a,
       v = (TR.get(k.victim) || []).filter((o) => o.t < T + 40).at(-1)?.a;
     if (!q || !v) return null;
+    // la course au mur quittée d'une poussée (saut ou plongeon) compte comme un wall jump, jusqu'au mouvement suivant
+    const figs = [];
+    let mur = -1e9,
+      wj = false;
+    for (const o of L) {
+      const m = MD[o.a[9]],
+        dt = (T - o.t) / 1000;
+      if (m === 'wallrun') mur = o.t;
+      else if (o.t - mur < 150 && (m === 'dive' || (m === 'air' && o.a[5] > 5))) {
+        wj = m === 'air';
+        figs.push(['walljump', dt]);
+        mur = -1e9;
+      } else if (m !== 'air') wj = false;
+      figs.push([m === 'air' && wj ? 'walljump' : m, dt]);
+    }
     return noteKill({
       w: s ? s.w : -1,
       head: k.part === 'head',
       d: Math.hypot(q[1] - v[1], q[2] - v[2], q[3] - v[3]),
-      scoped: !!(q[10] & 2048),
+      scoped: s?.v != null ? s.v > 0 : !!(q[10] & 2048),
+      quick: s?.v === 2,
       hp: q[11],
-      figs: L.map((o) => [MD[o.a[9]], (T - o.t) / 1000]),
+      figs,
       cible: FIG.has(MD[v[9]]) || MD[v[9]] === 'air',
     });
   }
@@ -588,7 +605,7 @@ export function createNet(g) {
       who[id] = { B, name: nameOf(id), sk: id === me ? g.skin() : r?.sk || 0, gs: id === me ? readFins(g.fins()) : r?.gs, team: k.tm[id] };
     }
     if (!who[k.by] || !who[k.victim]) return null;
-    return { T, by: k.by, victim: k.victim, part: k.part, w: s ? s.w : -1, n: c.n, sc: c.sc, win: c.w, who, shots: SH.filter((q) => in_(q.t) && who[q.id]).map((q) => ({ ...q, t: q.t + lag(q.id) })) };
+    return { T, by: k.by, victim: k.victim, part: k.part, w: s ? s.w : -1, v: s?.v, n: c.n, sc: c.sc, win: c.w, who, shots: SH.filter((q) => in_(q.t) && who[q.id]).map((q) => ({ ...q, t: q.t + lag(q.id) })) };
   }
   // états d'un joueur du film, prêts à rejouer
   N.unpack = (B) => B.map((q) => { const s = dec(q.a); return s && { ...s, t: q.t }; }).filter(Boolean); // prettier-ignore
@@ -596,10 +613,10 @@ export function createNet(g) {
     L.push([seq++, ...a]);
     while (L.length > n) L.shift();
   };
-  N.shot = (w, d) => {
+  N.shot = (w, d, v) => {
     if (!N.on) return;
-    push(fv, 5, ['f', w, r3(d.x), r3(d.y), r3(d.z)]);
-    recShot(me, performance.now(), w, d.x, d.y, d.z);
+    push(fv, 5, ['f', w, r3(d.x), r3(d.y), r3(d.z), v]);
+    recShot(me, performance.now(), w, d.x, d.y, d.z, v);
   };
   N.hit = (peer, d, part, w, dir) => {
     const k = PARTS.indexOf(part),
@@ -764,7 +781,7 @@ export function createNet(g) {
         if (a[0] > r.f) {
           r.f = a[0];
           if (a[1] === 'f' && a.length >= 6 && a.slice(2, 6).every(Number.isFinite))
-            recShot(p.peer, t, WEAPONS[a[2]] ? a[2] : 0, num(a[3], -1, 1), num(a[4], -1, 1), num(a[5], -1, 1));
+            recShot(p.peer, t, WEAPONS[a[2]] ? a[2] : 0, num(a[3], -1, 1), num(a[4], -1, 1), num(a[5], -1, 1), [0, 1, 2].includes(a[6]) ? a[6] : undefined);
           if (a[1] === 'f' && r.bot?.alive && a.length >= 6 && a.slice(2, 6).every(Number.isFinite))
             g.remoteShot(r.bot, WEAPONS[a[2]] ? a[2] : 0, { x: num(a[3], -1, 1), y: num(a[4], -1, 1), z: num(a[5], -1, 1) });
         }

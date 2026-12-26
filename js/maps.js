@@ -1231,7 +1231,7 @@ export function buildMap(i, f, plus) {
       });
       if (n < 2 && globalThis.process) console.warn('retouche sans effet', M.id, x, z, n);
     }
-  const V = etire(L, hx, inz, globalThis.__k || taille(M.id, f), [...(GARDE[M.id] || []), ...(BARRES[M.id] || []).map(([ax, x, z]) => (ax === 'x' ? ['x', x - 1.9, x + 1.9] : ['z', z - 1.9, z + 1.9]))]); // prettier-ignore
+  const V = etire(L, hx, inz, globalThis.__ECHELLE || taille(M.id, f), [...(GARDE[M.id] || []), ...(BARRES[M.id] || []).map(([ax, x, z]) => (ax === 'x' ? ['x', x - 1.9, x + 1.9] : ['z', z - 1.9, z + 1.9]))]); // prettier-ignore
   L = L.map(V.boite);
   hx = V.X(hx);
   hz = V.Z(hz);
