@@ -1373,6 +1373,95 @@ export function buildMap(i, f, plus) {
     n: M.n,
     zones,
   };
+  let ffa;
+  Object.defineProperty(o, 'ffa', { get: () => (ffa ||= eparpille(o, A[0])) });
   if (!plus) built.set(k, o);
   return o;
+}
+/* Départs du chacun pour soi : des coins du sol où l'on arrive à pied, peu exposés, loin les uns des autres et sans vue
+   directe entre eux. Rangés du plus utile au moins utile : les premiers suffisent à une petite partie.
+   Le calcul est le même chez tous les joueurs, sans rien échanger (que des opérations exactes, pas de Math.hypot). */
+function eparpille({ boxes, lim }, from) {
+  const S = 0.75,
+    sur = (b, x, z, r) => x > b.x1 - r && x < b.x2 + r && z > b.z1 - r && z < b.z2 + r,
+    sol = (x, z, top) => boxes.reduce((y, b) => (b.y2 <= top && b.y2 > y && sur(b, x, z, 0) ? b.y2 : y), -9),
+    debout = (x, y, z, r, pas) => !boxes.some((b) => b.y1 < y + 1.9 && b.y2 > y + pas && sur(b, x, z, r)),
+    murs = boxes.filter((b) => b.y2 > 1.5 && b.t !== 'stair'),
+    // rien entre les yeux de deux joueurs debout en a et en b
+    vue = (a, b) => {
+      const o = [a[0], a[1] + 1.5, a[2]],
+        d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+      return !murs.some((w) => {
+        let t0 = 0,
+          t1 = 1;
+        for (let k = 0; k < 3; k++) {
+          const lo = k ? (k > 1 ? w.z1 : w.y1) : w.x1,
+            hi = k ? (k > 1 ? w.z2 : w.y2) : w.x2;
+          if (Math.abs(d[k]) < 1e-9) {
+            if (o[k] < lo || o[k] > hi) return false;
+            continue;
+          }
+          const u = (lo - o[k]) / d[k],
+            v = (hi - o[k]) / d[k];
+          t0 = Math.max(t0, Math.min(u, v));
+          t1 = Math.min(t1, Math.max(u, v));
+          if (t0 >= t1) return false;
+        }
+        return true;
+      });
+    };
+  // tout ce qu'on atteint en marchant, escaliers compris, depuis un départ d'équipe
+  const seen = new Set(),
+    G = [],
+    Q = [[Math.round(from[0] / S), Math.round(from[2] / S), 0]];
+  while (Q.length) {
+    const [i, j, y0] = Q.pop(),
+      x = i * S,
+      z = j * S;
+    if (Math.abs(x) > lim.x2 - 0.8 || Math.abs(z) > lim.z2 - 0.8) continue;
+    const y = sol(x, z, y0 + 0.65),
+      id = i + ',' + j + ',' + Math.round(y * 2);
+    if (y < y0 - 0.65 || seen.has(id)) continue;
+    seen.add(id);
+    if (!debout(x, y, z, 0.32, 0.65)) continue;
+    G.push([x, y, z, i, j]);
+    Q.push([i + 1, j, y], [i - 1, j, y], [i, j + 1, y], [i, j - 1, y]);
+  }
+  G.sort((a, b) => a[3] - b[3] || a[4] - b[4] || a[1] - b[1]);
+  const un = (n) => (p) => p[3] % n === 0 && p[4] % n === 0,
+    look = G.filter(un(6)),
+    plat = (p) => p[1] < 2.6 && debout(p[0], p[1], p[2], 0.6, 0.05) && [-0.5, 0.5].every((q) => [-0.5, 0.5].every((s) => Math.abs(sol(p[0] + q, p[2] + s, p[1] + 0.1) - p[1]) < 0.01)),
+    C = G.filter((p) => un(3)(p) && plat(p)).map((p) => ({ p, near: 1e9, vus: 0, open: look.filter((q) => vue(p, q)).length / look.length })),
+    out = [];
+  while (out.length < 20) {
+    let c = null,
+      bs = -1e9;
+    for (const q of C) {
+      const v = Math.min(24, Math.sqrt(q.near)) - q.open * 40 - q.vus * 9;
+      if (q.near > 9 && v > bs) {
+        bs = v;
+        c = q;
+      }
+    }
+    if (!c) break;
+    const [x, y, z] = c.p;
+    for (const q of C) {
+      q.near = Math.min(q.near, (q.p[0] - x) ** 2 + (q.p[2] - z) ** 2);
+      if (vue(q.p, c.p)) q.vus++;
+    }
+    // on regarde du côté le plus dégagé
+    let yaw = 0,
+      far = -1;
+    for (let k = 0; k < 16; k++) {
+      const a = (k * Math.PI) / 8;
+      let r = 1;
+      while (r < 20 && vue(c.p, [x - Math.sin(a) * r, y, z - Math.cos(a) * r])) r++;
+      if (r > far) {
+        far = r;
+        yaw = a;
+      }
+    }
+    out.push([x, y, z, yaw]);
+  }
+  return out;
 }

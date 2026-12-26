@@ -4117,7 +4117,7 @@ function camera(dt) {
     hold = (!!wpn().scope || fp !== fpW) && F === P && playing && started ? aimPoint() : null; // point visé avant le changement de vue
   scoped = aim && F === P && !!wpn().scope && aimAmt > 0.7 && P.rel <= 0 && P.melT >= 1 && ['move', 'land', 'dive'].includes(st) && (st !== 'move' || !P.blind); // prettier-ignore
   if (aim && wpn().open) aimAmt = Math.min(1, aimAmt + (0.7 / wpn().open) * dt); // la lunette monte à vitesse fixe
-  else aimAmt += ((aim ? 1 : 0) - aimAmt) * (1 - Math.exp(-(wpn().scope ? 30 : 14) * dt));
+  else aimAmt += ((aim ? 1 : 0) - aimAmt) * (1 - Math.exp(-(wpn().scope ? 30 : aim ? 28 : 16) * dt));
   const I = F === P && st === 'move' ? P.cover : null,
     ry = rgt(yaw);
   // Épaule. En couvert la caméra glisse vers le côté où l'on regarde et s'ouvre au bord, pour voir au-delà de l'angle ;
@@ -4156,7 +4156,7 @@ function camera(dt) {
     dk = mix(dk, 0.9, o);
   }
   if (open) camD = dk;
-  camD += (dk - camD) * (1 - Math.exp(-(aim ? 16 : 6) * dt));
+  camD += (dk - camD) * (1 - Math.exp(-(aim ? 28 : 6) * dt));
   /* Au bord d'un toit la caméra monte un peu : on voit où l'on va tomber avant de sauter. */
   let lift = 0;
   if (F === P && !aim && started && ['move', 'wallrun', 'vault', 'flip', 'wheel'].includes(st) && hsp() > 2) {
@@ -4340,7 +4340,7 @@ function camera(dt) {
   const fov = scoped ? wpn().scope : mix(X.fov + (fp ? 6 : 0) + (hsp() > 7.5 ? 5 : 0), (48 * X.fov) / 70, aimAmt) - slowAmt * 4;
   const fu = cam.userData;
   if (open || fu.fov == null) fu.fov = fov;
-  fu.fov += (fov - fu.fov) * (1 - Math.exp(-(scoped ? 45 : 10) * dt));
+  fu.fov += (fov - fu.fov) * (1 - Math.exp(-(scoped ? 45 : aim ? 30 : 10) * dt)); // en visant, le zoom suit la main sans traîner
   cam.fov = fu.fov - (scoped ? 0 : punch * (X.cine ?? 1));
   cam.updateProjectionMatrix();
   pm.root.visible = !P.out && !scoped && (fp || F !== P || cam.userData.k * dist > (pm.root.visible ? 0.5 : 0.62) || !!top);
@@ -5699,9 +5699,9 @@ const filmIn = () => {
       S.kill();
     },
     place: () => MAPS[NET.M.map].n,
-    hint() {
+    hint(suite) {
       const q = NET.hud();
-      return say('{Mouse0} suivant   {Space} passer') + (q.ok ? '   ' + q.ok : '');
+      return say((suite ? '{Mouse0} suivant   ' : '') + '{Space} passer') + (q.ok ? '   ' + q.ok : '');
     },
     sun(p) {
       sun.target.position.set(Math.round(p.x / 4) * 4, 0, Math.round(p.z / 4) * 4);

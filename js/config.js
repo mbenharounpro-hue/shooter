@@ -226,7 +226,7 @@ export const WEAPONS = [
     bolt: true,
     chamber: true,
     scope: 17,
-    open: 0.3, // temps d'ouverture de la lunette : assez court pour le quick scope, trop long pour gagner au contact
+    open: 0.12, // temps d'ouverture de la lunette : vif sous la main ; plus long, il se sent comme un retard
   },
 ];
 // Équipement : toujours le pistolet, plus deux armes longues différentes

@@ -1,4 +1,4 @@
-/* Film de fin de match, en Élimination : le dernier kill de chaque manche, rejoué en 3D.
+/* Film de fin de match, rejoué en 3D : en Élimination, le dernier kill de chaque manche ; dans les autres modes, le kill of the game.
    Les joueurs sont reposés d'après ce que le réseau a donné sur le moment (voir « film » dans net.js) ; ici, on monte :
    plan d'approche, plan d'épaule du tireur, ralenti sur l'impact, le tout calé sur une musique faite par le jeu. */
 import * as THREE from 'three';
@@ -27,7 +27,7 @@ const when = (w, fin) => {
     i = Math.floor(q);
   return T[i] + (T[i + 1] - T[i]) * (q - i);
 };
-const FIGN = { dive: 'en plongeon', wallrun: 'en course au mur', slide: 'en glissade', vault: 'par-dessus l’obstacle', wheel: 'en roue', flip: 'en salto', hang: 'suspendu', corner: 'en corner swing', barre: 'à la barre', lroll: 'en roulade', land: 'au sol', air: 'en l’air', cover: 'à couvert' }; // prettier-ignore
+const FIGN = { dive: 'en plongeon', wallrun: 'en course au mur', slide: 'en glissade', vault: 'par-dessus l’obstacle', wheel: 'en roue', flip: 'en salto', hang: 'suspendu', corner: 'en corner swing', barre: 'à la barre', lroll: 'en roulade', roll: 'en roulade', over: 'par-dessus le mur', wallclimb: 'en grimpe', mantle: 'en montant', land: 'au sol', air: 'en l’air', cover: 'à couvert' }; // prettier-ignore
 
 export function createReel(E) {
   const { $, N, Fx, S, A, Ph, ray, cam } = E,
@@ -270,8 +270,9 @@ export function createReel(E) {
   };
   const side = (id) => (c.who[id].team === N.team ? 'ally' : 'foe');
   function titles() {
-    q('.a b').textContent = c.fin ? 'Dernière manche' : 'Manche ' + (c.sc[0] + c.sc[1]);
-    q('.a span').textContent = c.sc[N.team] + ' – ' + c.sc[1 - N.team];
+    const b = c.best;
+    q('.a b').textContent = b ? 'Kill of the game' : c.fin ? 'Dernière manche' : 'Manche ' + (c.sc[0] + c.sc[1]);
+    q('.a span').textContent = b ? b.s + ' / 100' : c.sc[N.team] + ' – ' + c.sc[1 - N.team];
     q('.by').textContent = c.who[c.by].name;
     q('.by').className = 'by ' + side(c.by);
     q('.vi').textContent = c.who[c.victim].name;
@@ -279,8 +280,8 @@ export function createReel(E) {
     const k = pos(c.by, -0.05),
       v = pos(c.victim, 0),
       d = Math.round(Math.hypot(k.x - v.x, k.y - v.y, k.z - v.z)),
-      f = FIGN[k.mode];
-    q('.how').textContent = [c.w < 0 ? 'Coup de crosse' : WEAPONS[c.w].name, c.part === 'head' && c.w >= 0 ? 'en pleine tête' : '', f || '', d > 7 ? 'à ' + d + ' m' : ''].filter(Boolean).join(' · ');
+      f = FIGN[(b && b.f) || k.mode];
+    q('.how').textContent = [c.w < 0 ? 'Coup de crosse' : WEAPONS[c.w].name, c.w >= 0 && WEAPONS[c.w].scope && !k.scoped ? 'au jugé' : '', c.part === 'head' && c.w >= 0 ? 'en pleine tête' : '', f || '', d > 7 ? 'à ' + d + ' m' : '', b && b.hp < 80 ? b.hp + ' PV restants' : ''].filter(Boolean).join(' · ');
   }
 
   // --- enchaînement
@@ -305,6 +306,10 @@ export function createReel(E) {
     for (const id in c.who) {
       const o = c.who[id],
         B = N.unpack(o.B);
+      // revenu en jeu juste avant : on ne garde que ce qui suit son retour, sinon le film le croit encore à terre
+      let z = B.length - 1;
+      while (z >= 0 && !(B[z].t < c.T && B[z].mode === 'dead')) z--;
+      if (z >= 0 && B[z + 1]?.t < c.T) B.splice(0, z + 1);
       if (B.length < 2) continue;
       let b = cast.get(id);
       if (!b) cast.set(id, (b = E.actor(id)));
@@ -438,9 +443,8 @@ export function createReel(E) {
     box.dataset.k = 'intro';
     box.classList.remove('hit');
     document.body.classList.add('film');
-    const M = N.M;
-    q('.t b').textContent = list.length > 1 ? 'Les dernières éliminations' : 'La dernière élimination';
-    q('.t span').textContent = E.place() + ' · ' + (M.w < 0 ? 'égalité' : M.w === N.team ? 'victoire' : 'défaite') + ' ' + M.sc[N.team] + ' à ' + M.sc[1 - N.team];
+    q('.t b').textContent = list[0].best ? 'Kill of the game' : list.length > 1 ? 'Les dernières éliminations' : 'La dernière élimination';
+    q('.t span').textContent = E.place() + ' · ' + N.resume();
     flash(0.5);
     stopMus = A.music?.((ac, to) => score(ac, to, -1));
   };
@@ -465,7 +469,7 @@ export function createReel(E) {
     if (!R.on) return;
     w += dt;
     age += dt;
-    q('.go').textContent = E.hint();
+    q('.go').textContent = E.hint(list.length > 1);
     if (i < 0) {
       Fx.update(dt, dt, sh);
       if (w >= BAR) next();

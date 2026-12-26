@@ -48,12 +48,14 @@ export function createLobby(N, { play, $, go }) {
   };
   const teams = (box, full) => {
     box.textContent = '';
-    for (const t of [N.team, 1 - N.team]) {
-      const c = el('div', t === N.team ? 'ally' : 'foe'),
-        h = el('b', '', t === N.team ? 'Ton équipe' : 'En face');
-      if (full) h.append(el('em', '', String(N.M.sc[t])));
+    const solo = N.solo();
+    box.classList.toggle('solo', solo);
+    for (const t of solo ? [-1] : [N.team, 1 - N.team]) {
+      const c = el('div', solo ? 'tous' : t === N.team ? 'ally' : 'foe'),
+        h = el('b', '', solo ? (full ? MODES[N.M.mode].n : 'Tous contre tous') : t === N.team ? 'Ton équipe' : 'En face');
+      if (full && !solo) h.append(el('em', '', String(N.M.sc[t])));
       c.append(h);
-      const P = N.players().filter((p) => p.team === t);
+      const P = N.players().filter((p) => solo || p.team === t);
       for (const p of P.sort((a, b) => b.st[0] - a.st[0])) {
         const r = el('p', (p.me ? 'me ' : '') + (p.ok && !p.out ? '' : 'off')),
           calm = !full && N.canReady();
@@ -93,7 +95,9 @@ export function createLobby(N, { play, $, go }) {
       $('#mpnow').hidden = !(boss && N.canReady() && all > 1);
       $('#mptour').hidden = !(boss && M.ph === 'hub');
       $('#mphub').hidden = !(boss && M.ph !== 'hub');
-      $('#mpswap').hidden = !N.ready;
+      $('#mpswap').hidden = !N.ready || N.solo();
+      const F = $('[data-cfg=f]'); // en chacun pour soi, la taille de la carte suit le nombre de joueurs
+      F.hidden = F.previousElementSibling.hidden = !!MODES[M.cfg.mode].solo;
       $('#mpcfg').classList.toggle('ro', !boss);
       for (const b of document.querySelectorAll('#mpcfg button'))
         b.setAttribute('aria-pressed', b.dataset.v === String(M.cfg[b.dataset.k]));
