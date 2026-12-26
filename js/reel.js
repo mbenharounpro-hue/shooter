@@ -515,7 +515,7 @@ export function createReel(E) {
       seg = null;
       cam.position.copy(by.s.fp.eye);
       cam.rotation.set(Y.t, Y.y, 0, 'YXZ');
-      const [hip, ads] = E.fov(),
+      const [hip, ads] = E.fov(by.wi),
         f = kind === 'lunette' ? WEAPONS[3].scope : mix(hip, ads, aimK);
       cam.fov = cutIn || kind === 'lunette' ? f : cam.fov + (f - cam.fov) * (1 - Math.exp(-14 * dt));
       cam.updateProjectionMatrix();

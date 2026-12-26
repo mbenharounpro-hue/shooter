@@ -2,6 +2,7 @@
    et à dire ce que les balles touchent. Ce que l'on voit est donc ce que l'on touche, dans toutes les poses. */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { OPT, FENETRE } from './guns.js';
 export const LEN = { pelvis: 0.15, spine: 0.14, chest: 0.34, head: 0.24, ua: 0.28, fa: 0.25, th: 0.44, sh: 0.43 };
 export const BONES = ['pelvis', 'spine', 'chest', 'head', 'uaL', 'uaR', 'faL', 'faR', 'haL', 'haR', 'thL', 'thR', 'shL', 'shR', 'ftL', 'ftR', 'neck', 'clL', 'clR', 'toL', 'toR', 'knL', 'knR', 'elL', 'elR']; // prettier-ignore
 /* Os de détail (cou, clavicules, orteils) : ils ne portent que la peau et les vêtements, jamais les zones touchées. */
@@ -497,7 +498,7 @@ function paint({ shell, sub, boot = '#ffffff', accent, pat = 0, metal = 0.04, o 
     c = (v) => ({ value: new THREE.Color(v) }),
     U = { uF: { value: 0 }, uA: c(shell), uB: c(sub), uC: c(boot), uK: c(accent), uP: { value: pat }, uO: { value: o }, uG: { value: g } };
   m.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, U);
+    Object.assign(s.uniforms, U, { uOpt: OPT.c, uOptR: OPT.r });
     s.vertexShader = s.vertexShader
       .replace(
         '#include <common>',
@@ -508,7 +509,7 @@ function paint({ shell, sub, boot = '#ffffff', accent, pat = 0, metal = 0.04, o 
       .replace(
         '#include <common>',
         `#include <common>
-        uniform vec3 uA,uB,uC,uK;uniform float uP,uO,uG,uF;varying float vE;varying float vI;varying vec3 vB;varying vec3 vN0;
+        uniform vec4 uOpt;uniform vec2 uOptR;uniform vec3 uA,uB,uC,uK;uniform float uP,uO,uG,uF;varying float vE;varying float vI;varying vec3 vB;varying vec3 vN0;
         float glow=0.,glass=0.,cloth=0.;
         float line(float d,float w){float a=fwidth(d)+1e-5;return 1.-smoothstep(w-a,w+a,abs(d));}
         float inside(float d){float a=fwidth(d)+1e-5;return 1.-smoothstep(-a,a,d);}
@@ -522,6 +523,7 @@ function paint({ shell, sub, boot = '#ffffff', accent, pat = 0, metal = 0.04, o 
           int id=int(vI+.5),o=int(uO+.5);
           // à la première personne, le buste, le cou et la tête s'effacent : on voit ses bras, ses jambes, jamais l'intérieur du torse
           if(uF>.5&&(id==1||id==7||id==8||(id==0&&vB.y>1.03)||(id==3&&vB.y>1.44&&abs(vB.x)<.1)))discard;
+          if(uF>.5){${FENETRE}}
           if(uF>1.5&&(id==0||id==4||id==5||id==6||id==9||id==10))discard; // en roulade, les jambes passeraient devant l'œil
           float front=smoothstep(.15,.35,-vN0.z),x=vB.x,y=vB.y;
           vec3 A=uA,C=uB,D=mix(uA,vec3(0.),.28);

@@ -412,8 +412,81 @@ const tex = (f, glow) => {
 // Matières partagées par tous les joueurs : une finition n'est peinte qu'une fois
 const mats = new Map();
 const std = (color, roughness, metalness, o = {}) => new THREE.MeshStandardMaterial({ color, roughness, metalness, ...o });
+/* ---------- viseur holographique du fusil ----------
+   Le réticule est dessiné dans la vitre, pas sur l'écran : il n'existe que là où l'œil voit à travers la fenêtre, il apparaît
+   quand le viseur arrive en place et ne peut pas en sortir. Vu de dehors, ce n'est qu'une vitre à peine teintée.
+   OPT.c : centre de la fenêtre devant l'œil (repère de la caméra) et sa demi-largeur, 0 quand personne ne vise ; tout ce qui,
+   sur l'arme, passerait devant l'image (rail, guidon, canon) est effacé dans ce rectangle. */
+export const OEIL = { y: 0.1205, z: 0.0135, w: 0.0196, h: 0.0165 };
+export const OPT = { c: { value: new THREE.Vector4(0, 0, -1, 0) }, a: { value: 0 }, r: { value: new THREE.Vector2(1, 0) } }; // r : inclinaison de la fenêtre
+let vitre = null;
+const oeilMat = () =>
+  (vitre ||= Object.assign(
+    new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      uniforms: { uA: OPT.a },
+      vertexShader: `
+varying vec3 vV; varying vec2 vL; varying vec3 vC; varying vec3 vD;
+void main() {
+  vec4 p = modelViewMatrix * vec4(position, 1.0);
+  vV = p.xyz;
+  vL = (position.xy - vec2(0.0, ${OEIL.y.toFixed(4)})) / vec2(${OEIL.w.toFixed(4)}, ${OEIL.h.toFixed(4)});
+  vC = (modelViewMatrix * vec4(0.0, ${OEIL.y.toFixed(4)}, ${OEIL.z.toFixed(4)}, 1.0)).xyz;
+  vD = normalize((modelViewMatrix * vec4(0.0, 0.0, 1.0, 0.0)).xyz);
+  gl_Position = projectionMatrix * p;
+}`,
+      fragmentShader: `
+uniform float uA; varying vec3 vV; varying vec2 vL; varying vec3 vC; varying vec3 vD;
+void main() {
+  vec2 a = vV.xy / -vV.z;                       // direction du regard ; 0 : centre de l'écran
+  float px = max(fwidth(a.x), 1e-5);
+  vec2 c = abs(vC.xy) / vec2(${OEIL.w.toFixed(4)}, ${OEIL.h.toFixed(4)}), e = abs(vL);
+  float mien = step(vC.z, 0.0) * step(-0.35, vC.z) * smoothstep(0.97, 0.996, vD.z) * uA,
+    place = mien * (1.0 - smoothstep(0.45, 0.85, max(c.x, c.y)));
+  // vitre : presque invisible au milieu, un liseré froid au bord, un reflet en biais très léger
+  float bord = smoothstep(0.86, 1.0, max(e.x, e.y)), reflet = smoothstep(0.24, 0.0, abs(vL.x * 0.8 - vL.y * 0.5 + 0.62));
+  vec3 col = mix(vec3(0.66, 0.9, 1.0), vec3(0.1, 0.35, 0.6), bord);
+  float al = mix(0.16, 0.025, mien) + bord * 0.22 + reflet * 0.07;
+  // hologramme : un cercle, un point, trois repères courts à gauche, à droite et en bas
+  float d = length(a), r = max(0.0027, px * 1.7), T = max(0.0013, px * 0.95), Q = 0.024;
+  vec2 q = abs(a);
+  float n = 1.0 - smoothstep(T - px * 0.5, T + px * 0.5, abs(d - Q));
+  float tr = step(Q, d) * step(d, Q + 0.0068);
+  n = max(n, tr * (1.0 - smoothstep(T - px * 0.5, T + px * 0.5, q.y)));
+  n = max(n, tr * step(a.y, 0.0) * (1.0 - smoothstep(T - px * 0.5, T + px * 0.5, q.x)));
+  n = max(n, 1.0 - smoothstep(r - px * 0.5, r + px * 0.5, d)) * place;
+  float halo = (exp(-pow((d - Q) / 0.0036, 2.0)) * 0.34 + exp(-pow(d / 0.0062, 2.0)) * 0.5) * place;
+  float k = max(n * 0.96, halo);
+  col = mix(col, mix(vec3(0.75, 0.0, 0.0), vec3(1.6, 0.03, 0.02), n), smoothstep(0.0, 0.12, k));
+  al = max(al, k);
+  gl_FragColor = vec4(col, al);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`,
+    }),
+    { userData: { keep: true } },
+  ));
+// efface ce qui passerait devant l'image, dans la fenêtre du viseur (sert aussi aux mains, voir body.js)
+export const FENETRE = `if (uOpt.w > 0.0) { vec3 vq = -vViewPosition; vec2 vk = vq.xy * (uOpt.z / vq.z) - uOpt.xy;
+  if (vq.z < uOpt.z - 0.002 && vq.z > -1.1 && all(lessThan(abs(vec2(dot(vk, uOptR), dot(vk, vec2(-uOptR.y, uOptR.x)))), vec2(uOpt.w, uOpt.w * ${(OEIL.h / OEIL.w).toFixed(4)})))) discard; }
+`;
+const degage = (mat) => {
+  mat.onBeforeCompile = (s) => {
+    s.uniforms.uOpt = OPT.c;
+    s.uniforms.uOptR = OPT.r;
+    s.fragmentShader = s.fragmentShader
+      .replace('void main() {', 'uniform vec4 uOpt; uniform vec2 uOptR;\nvoid main() {')
+      .replace(
+        '#include <clipping_planes_fragment>',
+        '#include <clipping_planes_fragment>\n' + FENETRE,
+      );
+  };
+  mat.customProgramCacheKey = () => 'optique';
+};
 export function finishMats(id, i) {
-  const k = i ? i : id;
+  const k = id === 'fusil' ? 'fusil' + (i || '') : i || id; // le fusil a ses matières à lui (viseur)
   if (mats.has(k)) return mats.get(k);
   const f = FINISH[i] || FINISH[0],
     d = DEFAULT[id],
@@ -438,6 +511,10 @@ export function finishMats(id, i) {
     rub: std('#23292f', 0.86, 0.02), // caoutchouc et polymère mat
     verre: std('#bfeaff', 0.05, 0.1, { transparent: true, opacity: 0.13, depthWrite: false }),
   };
+  if (id === 'fusil') {
+    for (const q of Object.values(m)) degage(q);
+    m.oeil = oeilMat();
+  }
   for (const q of Object.values(m)) q.userData.keep = true;
   mats.set(k, m);
   return m;
@@ -519,6 +596,13 @@ function builder() {
     },
     bx(slot, f1, f2, y1, y2, w, o) {
       K.ex(slot, [[f1, y1], [f2, y1], [f2, y2], [f1, y2]], w, o); // prettier-ignore
+    },
+    // vitre en travers du canon, tournée vers l'œil
+    vitre(slot, f, x, y1, y2) {
+      const g = new THREE.PlaneGeometry(x * 2, y2 - y1);
+      g.translate(0, (y1 + y2) / 2, -f);
+      g.scale(0.01, 0.01, 0.01);
+      put(slot, g);
     },
     ball(slot, r, f, y, x) {
       const g = new THREE.SphereGeometry(r, 14, 10);
@@ -648,14 +732,21 @@ const MAKE = {
     K.la('dark', [[64.5, 0.6], [64.4, 0]], 5);
     for (const f of [59, 61, 63]) for (const s of [-1, 1]) K.ex('dark', [[f, 4.3], [f + 0.8, 4.3], [f + 1.2, 5.7], [f + 0.4, 5.7]], 0.12, { x: s * 1.36, bev: 0.02 }); // prettier-ignore
     for (const f of [59.4, 61.4, 63.4]) K.xs('dark', [[-0.5, 6.3], [0.5, 6.3], [0.5, 6.44], [-0.5, 6.44]], f, f + 0.9, { bev: 0.02 }); // prettier-ignore
-    // viseur à point : socle, cadre ouvert, vitre
-    K.ex('dark', [[-1.4, 8.5], [8.8, 8.5], [8.2, 10.2], [-0.6, 10.2]], 2.9, { bev: 0.3 }); // prettier-ignore
-    for (const x of [-2.2, 2.2]) K.ex('sub', [[0.4, 9.9], [6.6, 9.9], [5.6, 12.4], [4.6, 14.7], [2.4, 14.7], [1.6, 12.4]], 0.5, { x, bev: 0.16 }); // prettier-ignore
-    K.xs('sub', [[-2.4, 14.35], [2.4, 14.35], [1.9, 15], [-1.9, 15]], 2.3, 4.7, { bev: 0.1 }); // prettier-ignore
-    K.xs('skin', [[-2.4, 9.8], [2.4, 9.8], [2.4, 10.5], [-2.4, 10.5]], -0.4, 7.6, { bev: 0.12 }); // prettier-ignore
-    K.bx('verre', 4.1, 4.2, 10.5, 14.4, 4, { bev: 0.01 });
-    K.pin('steel', 0.6, 6.2, 11, 5.2);
-    K.pin('dark', 0.75, 0.6, 9.4, 3.9);
+    /* Viseur holographique d'une seule pièce : corps bas arrondi vers l'avant, grande fenêtre sous un capot mince,
+       réglages en bas sur le socle. */
+    K.ex('dark', [[-1.8, 8.6], [9.6, 8.6], [9.2, 9.7], [-1.4, 9.7]], 3.1, { bev: 0.25 }); // prettier-ignore
+    for (const f of [0.6, 5.4]) {
+      K.pin('steel', 0.7, f, 9.1, 4.1);
+      K.pin('dark', 0.38, f, 9.1, 4.26);
+    }
+    K.ex('skin', [[-1.8, 9.4], [9.8, 9.4], [11, 9.9], [11.6, 10.6], [11.2, 11.4], [10.2, 11.8], [6, 11.8], [4.6, 11.3], [3.8, 10.2], [-1.8, 10.2]], 4.2, { bev: 0.4 }); // prettier-ignore
+    K.xs('dark', [[-2.06, 9.8], [2.06, 9.8], [2.06, 10.36], [-2.06, 10.36]], -1.9, 3, { bev: 0.08 }); // prettier-ignore
+    for (const x of [-2.1, 2.1]) K.ex('sub', [[-1.2, 9.5], [5.2, 9.5], [4.6, 10.9], [3, 12.6], [2.2, 13.95], [-1.9, 13.95], [-1.6, 12.8]], 0.28, { x, bev: 0.12 }); // prettier-ignore
+    K.xs('sub', [[-2.24, 13.72], [2.24, 13.72], [2, 14.04], [-2, 14.04]], -1.9, 2.2, { bev: 0.08 }); // prettier-ignore
+    for (const s of [-1, 1]) K.xs('rub', s < 0 ? [[-1.99, 13.44], [-1.69, 13.74], [-1.99, 13.74]] : [[1.99, 13.44], [1.99, 13.74], [1.69, 13.74]], -1.6, 2, { bev: 0.02 }); // prettier-ignore
+    K.bx('acc', -0.9, 4.4, 9.9, 10.15, 4.56, { bev: 0.04 });
+    for (const f of [7.2, 8.8]) K.pin('acc', 0.42, f, 10.7, 4.4);
+    K.vitre('oeil', -1.35, 1.98, 10.38, 13.72);
     K.ex('dark', [[34.2, 8.5], [36.8, 8.5], [36, 11.4], [35.2, 11.4]], 0.9, { bev: 0.1 }); // prettier-ignore
     // tube et crosse réglable
     K.la('dark', [[-19, 0], [-19, 1.4], [-10, 1.4], [-9.8, 1.75], [-8.8, 1.75]], 5);
@@ -816,7 +907,7 @@ export function makeGun(id, fin = 0) {
     const p = n === 'fixe' ? g : new THREE.Group();
     for (const s in geo[n]) {
       const m = new THREE.Mesh(geo[n][s], M[s]);
-      m.castShadow = true;
+      m.castShadow = s !== 'oeil' && s !== 'verre';
       m.userData = { keep: true, slot: s }; // géométrie et matière partagées : jamais libérées avec un personnage
       p.add(m);
     }

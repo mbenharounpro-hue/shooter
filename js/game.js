@@ -55,7 +55,7 @@ import { createNet } from './net.js';
 import { createLobby } from './lobby.js';
 import { createPrefs, sensRow, SKINS } from './prefs.js';
 import { createStash } from './stash.js';
-import { makeGun } from './guns.js';
+import { makeGun, OPT, OEIL } from './guns.js';
 import { createMenu } from './menu.js';
 import { createHud } from './hud.js';
 import { createReel } from './reel.js';
@@ -511,7 +511,7 @@ addEventListener('mousemove', (e) => {
   // saut parasite juste après le verrouillage ; ensuite un geste ample et rapide doit passer en entier
   const big = performance.now() - lockAt < 250 ? 200 : 2500;
   if (Math.abs(e.movementX) > big || Math.abs(e.movementY) > big) return;
-  const k = 0.0021 * sens * (scoped ? X.sScope : mix(1, X.sAim, aimAmt));
+  const k = 0.0021 * sens * (scoped ? X.sScope : mix(1, X.sAim * (viseFov(wpn().id, fpv.cam) / 48), aimAmt));
   yaw = wrap(yaw - e.movementX * k);
   pitch = cl(pitch - e.movementY * k * (X.invY ? -1 : 1), -1.25, 1.15);
 });
@@ -4360,7 +4360,7 @@ function camera(dt) {
     cam.position.set(F.p.x + ox, F.p.y + c[1], F.p.z + oz);
     cam.lookAt(F.p.x, F.p.y + c[3], F.p.z);
   }
-  const fov = scoped ? wpn().scope : mix(X.fov + (fp ? 6 : 0) + (hsp() > 7.5 ? 5 : 0), (48 * X.fov) / 70, aimAmt) - slowAmt * 4;
+  const fov = scoped ? wpn().scope : mix(X.fov + (fp ? 6 : 0) + (hsp() > 7.5 ? 5 : 0), (viseFov(wpn().id, fp) * X.fov) / 70, aimAmt) - slowAmt * 4;
   const fu = cam.userData;
   if (open || fu.fov == null) fu.fov = fov;
   fu.fov += (fov - fu.fov) * (1 - Math.exp(-(scoped ? 45 : aim ? 30 : 10) * dt)); // en visant, le zoom suit la main sans traîner
@@ -4416,13 +4416,33 @@ function gazeAt(dt) {
 const FPV = {
     // droite, haut, devant : à la hanche, puis dans le viseur
     pistolet: { hip: [0.125, -0.14, 0.41], ads: [0, -0.0806, 0.36] },
-    fusil: { hip: [0.105, -0.165, 0.29], ads: [0, -0.1235, 0.2] },
+    fusil: { hip: [0.105, -0.175, 0.29], ads: [0, -0.1205, 0.1] }, // l'œil tout près : la fenêtre du viseur est grande
     pompe: { hip: [0.105, -0.155, 0.28], ads: [0, -0.1047, 0.22] },
     sniper: { hip: [0.115, -0.175, 0.29], ads: [0.05, -0.13, 0.25] },
   },
+  viseFov = (id, fp) => (fp && FPV[id].fov) || 48,
   FPOFF = new Set(['roll', 'lroll', 'mantle', 'over', 'wheel', 'flip', 'wallclimb']);
 let vueM = null; // vue imposée par le match en ligne, sinon celle des options
 const fpv = { on: false, hit: 0, rz: { x: 0, v: 0 }, rp: { x: 0, v: 0 }, ro: { x: 0, v: 0 }, e: V(), h: 1.64, k: 0, run: 0, sx: 0, sy: 0, py: 0, pp: 0, s: null };
+/* Viseur du fusil : dit au rendu où se trouve sa fenêtre devant l'œil (voir OPT dans guns.js). optM : joueur du film
+   dont on emprunte les yeux. */
+let optM = null;
+const _op = V(),
+  _oq = V();
+function optique(film) {
+  const m = film ? optM?.m : fpv.cam && !scoped ? pm : null,
+    a = film ? optM?.eyes || 0 : aimAmt;
+  OPT.c.value.w = OPT.a.value = 0;
+  if (!m || m.wid !== 'fusil' || !m.gun) return;
+  const g = m.gun[0];
+  g.updateWorldMatrix(true, false);
+  cam.updateMatrixWorld();
+  _op.set(0, OEIL.y, OEIL.z).applyMatrix4(g.matrixWorld).applyMatrix4(cam.matrixWorldInverse);
+  OPT.a.value = sm((a - 0.7) / 0.25);
+  _oq.set(1, 0, 0).transformDirection(g.matrixWorld).transformDirection(cam.matrixWorldInverse);
+  OPT.r.value.set(_oq.x, _oq.y).normalize();
+  if (a > 0.4 && _op.z < -0.02) OPT.c.value.set(_op.x, _op.y, _op.z, OEIL.w);
+}
 function eyeFP(dt) {
   const f = fpv,
     st = P.st,
@@ -4514,7 +4534,7 @@ function eyeFP(dt) {
   // pose courante : place o, direction g, dessus u, main libre l
   const o_ = V(
       mix(K_.hip[0], K_.ads[0], a) + Math.sin(ph) * 0.007 * amp + f.sx * mix(1, 0.12, a),
-      mix(K_.hip[1], K_.ads[1], a) - Math.abs(Math.sin(ph)) * 0.011 * amp + f.sy * mix(1, 0.12, a) + f.vy * mix(1, 0.2, a) + Math.sin(f.t * 1.7) * 0.0022 * (1 - a) - (pm.land || 0) * 0.05 * mix(1, 0.3, a), // prettier-ignore
+      mix(K_.hip[1], K_.ads[1], a) - Math.abs(Math.sin(ph)) * 0.011 * amp + f.sy * mix(1, 0.12, a) + f.vy * mix(1, 0.03, a) + Math.sin(f.t * 1.7) * 0.0022 * (1 - a) - (pm.land || 0) * 0.05 * mix(1, 0.05, a), // prettier-ignore
       mix(K_.hip[2], K_.ads[2], a),
     ),
     g = V(-0.02 * (1 - a) + f.sx * 0.8 * (1 - a), 0.012 * (1 - a) + f.sy * 0.6 * (1 - a) - f.vy * 0.9 * (1 - a), 1),
@@ -4671,7 +4691,7 @@ function eyeFP(dt) {
     nez = ray(f.e, d, dep + 0.3).t; // regarder plus loin que la bouche : le canon du sniper dépasse 1,2 m
   f.mur = (f.mur || 0) + (cl((dep - nez) / 0.5, 0, 1) - (f.mur || 0)) * (1 - Math.exp(-14 * dt));
   if (f.mur > 0.01 && run < 0.5) {
-    o_.z -= Math.min(0.13, f.mur * 0.5 * 0.3);
+    o_.z -= Math.min(0.13, f.mur * 0.5 * 0.3) * mix(1, 0.2, a);
     o_.y -= 0.05 * f.mur * (1 - a);
     g.y += 1.1 * f.mur * (1 - a) * (long ? 1 : 0.5);
     g.x -= 0.5 * f.mur * (1 - a);
@@ -5123,7 +5143,7 @@ function hud(dt) {
       (X.cross.dyn ? pm.rec * 7 : 0);
   cr.style.setProperty('--g', gap + 'px');
   const inSight = fpv.cam && aimAmt > 0.6 && !w.scope; // l'œil est dans le viseur : le réticule s'efface
-  $('#adsd').hidden = !inSight || w.id === 'pistolet';
+  $('#adsd').hidden = !(inSight && aimAmt > 0.93) || w.id !== 'pompe'; // le fusil a son réticule dans le verre
   cr.hidden = P.st === 'dead' || !started || scoped || inSight;
   {
     // pompe : le cercle montre où iront les plombs sur ce qui est visé
@@ -5255,7 +5275,9 @@ export function render(dt) {
   takeShots();
   const film = !!REEL?.on;
   for (const m of [pm, ...bots.map((b) => b.m)]) showHit(m, X.hit && !NET.on && started);
+  optM = null;
   film ? REEL.cam(dt) : camera(dt);
+  optique(film);
   W.live(performance.now() / 1000);
   slowAmt += ((film ? REEL.slow * 0.75 : P.bt > 0 ? 1 : 0) - slowAmt) * (1 - Math.exp(-9 * dt));
   caughtAmt += ((P.caught && !film ? 1 : 0) - caughtAmt) * (1 - Math.exp(-9 * dt));
@@ -5751,7 +5773,7 @@ const filmIn = () => {
       sun.position.copy(sun.target.position).addScaledVector(SUN, 60);
     },
     vue: () => vueM || X.view,
-    fov: () => [X.fov + 6, (48 * X.fov) / 70],
+    fov: (wi) => [X.fov + 6, (viseFov(WEAPONS[wi]?.id || 'pompe', true) * X.fov) / 70],
     /* Film vu par les yeux d'un joueur : la même tenue d'arme qu'en jeu, reconstruite d'après ses gestes enregistrés.
        y, t : où il regarde ; a : 0 à la hanche, 1 dans le viseur. */
     eye(b, y, t, a, dt, first) {
@@ -5826,6 +5848,7 @@ const filmIn = () => {
     },
     // corps d'un joueur du film : entier vu de dehors, bras et arme seuls vu par ses yeux
     skin(b, eyes) {
+      if (eyes) optM = b;
       b.m.b.head.scale.setScalar(eyes ? 0.001 : 1);
       b.m.b.neck.scale.setScalar(eyes ? 0.001 : 1);
       b.m.A.userData.U.uF.value = eyes ? b.tuckF : 0;
