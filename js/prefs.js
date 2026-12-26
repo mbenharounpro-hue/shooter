@@ -146,6 +146,7 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, onOpt, onReset,
     autoCover: store.get('autoCover', true) !== false,
     view: ['tps', 'ads', 'fps'].includes(store.get('view')) ? store.get('view') : 'tps',
     aimToggle: !!store.get('aimToggle', false),
+    brute: store.get('brute', true) !== false, // souris sans l'accélération du système
     plain: !!store.get('plain', false),
     hit: !!store.get('hit', false),
     // sensibilité en visant et à la lunette, en part de la sensibilité générale
@@ -420,6 +421,7 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, onOpt, onReset,
     press('[data-view]', (b) => b.dataset.view === X.view);
     $('[data-cov]').closest('.o').hidden = !COVER;
     press('[data-cov]', (b) => (b.dataset.cov === '1') === X.autoCover);
+    press('[data-brute]', (b) => (b.dataset.brute === '1') === X.brute);
     press('[data-aim]', (b) => (b.dataset.aim === '1') === X.aimToggle);
     press('[data-plain]', (b) => (b.dataset.plain === '1') === X.plain);
     press('[data-hit]', (b) => (b.dataset.hit === '1') === X.hit);
@@ -460,7 +462,7 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, onOpt, onReset,
           const t = b.dataset.reset;
           for (const k in SLIDE) if (SLIDE[k][5] === t) put(k, SLIDE[k][0]);
           for (const k in SWITCH) if (SWITCH[k][1] === t) put(k, SWITCH[k][0]);
-          const D = t === 'jeu' ? { dive: 'move', view: 'tps', autoCover: true, plain: false, hit: false } : t === 'souris' ? { aimToggle: false, sAim: 0.62, sScope: 0.24 } : {}; // prettier-ignore
+          const D = t === 'jeu' ? { dive: 'move', view: 'tps', autoCover: true, plain: false, hit: false } : t === 'souris' ? { aimToggle: false, brute: true, sAim: 0.62, sScope: 0.24 } : {}; // prettier-ignore
           for (const k in D) store.set(k, (X[k] = D[k]));
           if (t === 'jeu') onSkin(false);
           onReset(t);
@@ -484,6 +486,7 @@ export function createPrefs({ store, $, onSkin, onCross, onBind, onOpt, onReset,
     X.setView = (v) => (store.set('view', (X.view = v)), draw());
     flag('cov', 'autoCover', (v) => v === '1');
     flag('aim', 'aimToggle', (v) => v === '1');
+    flag('brute', 'brute', (v) => v === '1');
     flag('plain', 'plain', (v) => v === '1');
     flag('hit', 'hit', (v) => v === '1');
     document.querySelectorAll('[data-st]').forEach((b) => (b.onclick = () => ((X.cross.st = b.dataset.st), saveCross())));

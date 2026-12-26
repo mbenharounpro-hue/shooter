@@ -47,7 +47,10 @@ export function createDirect() {
       if (closed || !me) return;
       last = performance.now();
       dirty = false;
-      const t = JSON.stringify({ i: me, q: ++q, d: [...links.keys()], p: mine });
+      // h : mon heure ; r : pour chaque joueur, sa dernière heure reçue et depuis quand je l'ai (mesure du ping)
+      const r = {};
+      for (const [id, o] of seen) if (o.h != null && links.has(id)) r[id] = [o.h, Math.round(last - o.t)];
+      const t = JSON.stringify({ i: me, q: ++q, d: [...links.keys()], p: mine, h: Math.round(last), r });
       for (const ch of links.values()) put(ch, t);
     };
     const receive = (from, data) => {
@@ -58,7 +61,7 @@ export function createDirect() {
       } catch {
         return;
       }
-      const { i, q: n, d, p, bye } = m || {};
+      const { i, q: n, d, p, bye, h, r } = m || {};
       if (typeof i !== 'string' || i === me || i.length > 64 || !Number.isFinite(n)) return;
       if (i !== from && links.has(i)) return; // joint directement : on ignore les copies
       const t = performance.now(),
@@ -68,7 +71,11 @@ export function createDirect() {
       if (i === from) for (const [k, ch] of links) if (k !== i && !D.includes(k)) put(ch, data);
       if (bye) return drop(i);
       if (!p || typeof p !== 'object' || Array.isArray(p) || (!o && seen.size >= 24)) return;
-      seen.set(i, { q: n, p, t, d: D });
+      const e = o || { ms: null, perte: 0 },
+        a = i === from && Array.isArray(r?.[me]) ? t - r[me][0] - r[me][1] : NaN;
+      if (a >= 0 && a < 3000) e.ms = e.ms == null ? a : e.ms + (a - e.ms) * 0.08;
+      if (o) e.perte += (Math.min(1, (n - o.q - 1) / Math.max(1, n - o.q)) - e.perte) * 0.02; // trous dans la numérotation
+      seen.set(i, { q: n, p, t, d: D, h: Number.isFinite(h) ? h : null, ms: e.ms, perte: e.perte });
       if (o) snap = null;
       else changed();
     };
@@ -110,7 +117,7 @@ export function createDirect() {
       const t = performance.now();
       if (dirty || t - last > 500) flush();
       for (const [id, o] of seen) if (t - o.t > DEAD) drop(id);
-    }, 60);
+    }, 40);
     const bye = () => {
       if (closed) return;
       const t = JSON.stringify({ i: me, q: ++q, d: [...links.keys()], bye: 1 });
@@ -120,6 +127,11 @@ export function createDirect() {
     return {
       name,
       peers,
+      vite: true,
+      ligne(id) {
+        const o = seen.get(id);
+        return o && { ms: o.ms == null ? null : Math.round(o.ms), perte: o.perte };
+      },
       links: () => links.size,
       connected: () => !closed,
       onPeers(f) {
@@ -134,7 +146,7 @@ export function createDirect() {
           else n[k] = patch[k];
         mine = n;
         snap = null;
-        if (performance.now() - last >= 28) flush();
+        if (performance.now() - last >= 12) flush();
         else dirty = true;
       },
       async leave() {

@@ -61,7 +61,12 @@ export function createLobby(N, { play, $, go }) {
           calm = !full && N.canReady();
         r.append(el('span', p.host ? 'chef' : '', p.n + (p.me ? ' (toi)' : '')));
         if (calm && p.rd) r.append(el('i', 'pret', 'prêt'));
-        if (full) r.append(el('i', '', p.st[0] + ' / ' + p.st[1]));
+        if (full) {
+          const q = N.ligne(p.id),
+            i = el('i', '', p.st[0] + ' / ' + p.st[1]);
+          if (q?.ms != null) i.prepend(el('small', q.ms > 120 || q.perte > 0.05 ? 'mal' : '', q.ms + ' ms'));
+          r.append(i);
+        }
         c.append(r);
       }
       if (!P.length) c.append(el('p', 'off', 'Personne'));
@@ -75,7 +80,7 @@ export function createLobby(N, { play, $, go }) {
     $('#mpin').hidden = !N.on;
     $('#mpstat').textContent = N.on ? '' : STAT[N.direct && N.status === 'off' ? 'nortc' : N.status] || '';
     $('#mpform').hidden = !ok;
-    $('#mpip').hidden = !N.direct;
+    $('#mpip').hidden = !N.direct || !!N.viaSrv;
     $('#mplink').hidden = !N.direct;
     $('#mphow').textContent = N.direct
       ? 'Envoie le lien à tes amis, ou donne-leur le code. Garde cette page ouverte.'
@@ -85,7 +90,7 @@ export function createLobby(N, { play, $, go }) {
       $('#mpcode').textContent = N.code.toUpperCase();
       const M = N.M,
         calm = M.ph === 'hub' || M.ph === 'tour',
-        boss = N.ready && N.host;
+        boss = N.ready && N.chef;
       $('#mpgo').textContent = N.ready ? 'Reprendre' : 'Entrer dans le hub';
       const me = N.players()[0],
         [ok, all] = N.ready ? N.count() : [0, 0];
@@ -145,7 +150,7 @@ export function createLobby(N, { play, $, go }) {
     if (b.hidden === !on && !on) return;
     b.hidden = !on;
     if (!on) return;
-    const s = JSON.stringify([N.players(), N.M.sc, N.team]);
+    const s = JSON.stringify([N.players(), N.M.sc, N.team, Math.floor(performance.now() / 1000)]);
     if (s === bsig && b.firstChild) return;
     bsig = s;
     teams(b, true);

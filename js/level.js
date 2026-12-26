@@ -377,23 +377,29 @@ export function move(o, dt) {
   o.g = false;
   const n = Math.max(1, Math.ceil((Math.max(Math.abs(v.x), Math.abs(v.y), Math.abs(v.z)) * dt) / 0.25)),
     d = dt / n;
+  /* La gravité vient d'être ajoutée à la vitesse pour tout le pas : on avance avec la vitesse moyenne du pas (dv).
+     Sans ça, on sautait 5 cm plus haut à 240 images par seconde qu'à 60. */
+  let w = v.y + (o.dv || 0);
+  o.dv = 0;
   for (let i = 0; i < n; i++) {
     p.x += v.x * d;
     pushOut(o, 'x', wasG);
     p.z += v.z * d;
     pushOut(o, 'z', wasG);
     const y0 = p.y;
-    p.y += v.y * d;
+    p.y += w * d;
     for (const b of B)
       if (b !== o.skip && hit(p, o.h, b, 0)) {
-        if (v.y <= 0 ? b.y2 - y0 > 0.5 : y0 + o.h - b.y1 > 0.5) eject(o, b, y0);
-        else if (v.y <= 0) {
+        if (w <= 0 ? b.y2 - y0 > 0.5 : y0 + o.h - b.y1 > 0.5) {
+          eject(o, b, y0);
+          w = v.y;
+        } else if (w <= 0) {
           p.y = b.y2;
-          v.y = 0;
+          w = v.y = 0;
           o.g = true;
         } else {
           p.y = b.y1 - o.h;
-          v.y = 0;
+          w = v.y = 0;
         }
       }
   }

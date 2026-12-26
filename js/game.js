@@ -530,7 +530,14 @@ document.addEventListener('pointerlockchange', () => {
 document.addEventListener('pointerlockerror', noLock);
 function lock() {
   try {
-    canvas.requestPointerLock()?.catch?.(noLock);
+    /* Souris brute : le système n'accélère plus le mouvement, un même geste donne toujours le même angle.
+       Refusé par certains navigateurs : on verrouille alors normalement. */
+    if (!X.brute) canvas.requestPointerLock()?.catch?.(noLock);
+    else
+      canvas.requestPointerLock({ unadjustedMovement: true })?.catch?.((e) => {
+        if (e?.name === 'NotSupportedError') canvas.requestPointerLock()?.catch?.(noLock);
+        else noLock();
+      });
   } catch {
     free_ = true;
   }
@@ -1478,7 +1485,10 @@ function player(dt, pd) {
     Fx.dust(P.p, 4, 0.8);
     return;
   }
-  const grav = () => (P.v.y -= C.gravity * pd);
+  const grav = () => {
+    P.v.y -= C.gravity * pd;
+    P.dv = (C.gravity * pd) / 2;
+  };
   // sortie d'une montée rapide en roulade, dans la direction tenue. Appuyer pendant la montée suffit.
   P.rbT = (P.rbT || 0) - dt;
   if (hit.has('KeyV') && P.st === 'mantle' && P.lift?.fast) P.rbT = 0.4;
@@ -2210,6 +2220,7 @@ function player(dt, pd) {
       P.v.x = tx * C.wallrunSpeed - n.x * 1.2;
       P.v.z = tz * C.wallrunSpeed - n.z * 1.2;
       P.v.y -= C.gravity * 0.2 * pd;
+      P.dv = C.gravity * 0.1 * pd;
       P.style = 0.6;
       P.styleN = 'wallrun';
       P.dd = { x: tx, z: tz };
@@ -2907,7 +2918,8 @@ function fire() {
   const sp = spread(w);
   P.flow = 0;
   const fan = w.pellets > 1 ? gerbe(d, sp, w.pellets) : null,
-    grp = fan && new Map(); // plombs de ce tir déjà logés dans la tête de chacun
+    grp = fan && new Map(), // plombs de ce tir déjà logés dans la tête de chacun
+    dirs = [];
   for (let i = 0; i < w.pellets; i++) {
     const e = fan
       ? fan[i]
@@ -2921,6 +2933,7 @@ function fire() {
         a = e.dot(r) - d.dot(r);
       if (a < 0) e.addScaledVector(r, -a * 0.8).normalize();
     }
+    dirs.push(e);
     shots.push({
       p: mz.clone(),
       d: e,
@@ -2939,6 +2952,7 @@ function fire() {
     });
   }
   if (NET.on) {
+    NET.tir(P.w, scoped ? (P.scT < 0.3 ? 2 : 1) : 0, P.bt > 0 && !P.caught ? C.btBullet : P.caught ? P.slowK : 1, mz, dirs);
     NET.shot(P.w, d, scoped ? (P.scT < 0.3 ? 2 : 1) : 0);
     P.inv = 0; // tirer met fin à la protection
   }
@@ -3660,6 +3674,15 @@ function hitNet(b, s, part, e) {
   b.hitW = s.wid;
   b.style = styleNow();
   stats.hit++;
+  if (NET.srv) {
+    // le sang part tout de suite, mais c'est le serveur qui confirme la touche
+    Fx.burst(e, 7, part === 'head' ? '#fff0c8' : '#f0a070', 2.2);
+    (b.att ||= []).push({ e: e.clone(), melee: s.melee });
+    if (b.att.length > 12) b.att.shift();
+    if (s.melee) NET.crosse(b.id);
+    NET.hit(b.id, d, part, WEAPONS.indexOf(s.wp), s.d); // sans effet en ligne avec serveur : compté dans les essais
+    return;
+  }
   P.adr = Math.min(100, P.adr + C.adrHit);
   num(
     e,
@@ -5257,10 +5280,15 @@ function loop(t) {
   const raw = Math.max(0, (t - last) / 1000),
     dt = Math.min(0.05, raw);
   last = t;
-  if (X.fps) {
-    fpsN++;
+  fpsN++;
+  {
     if (t - fpsT > 500) {
-      $('#fps').textContent = Math.round((fpsN * 1000) / (t - fpsT)) + ' images/s';
+      // en bas de l'écran : images par seconde si demandé ; en ligne, le ping, et les pertes seulement quand il y en a
+      const q = NET.ligne(),
+        L = [X.fps ? Math.round((fpsN * 1000) / (t - fpsT)) + ' images/s' : '', q ? q.ms + ' ms' : '', q?.perte > 0.02 ? Math.round(q.perte * 100) + ' % de messages perdus' : ''].filter(Boolean);
+      $('#fps').hidden = !L.length;
+      $('#fps').textContent = L.join(' · ');
+      $('#fps').classList.toggle('mal', !!q && (q.ms > 120 || q.perte > 0.05));
       fpsN = 0;
       fpsT = t;
     }
@@ -5631,12 +5659,27 @@ const NET = createNet({
   fall: netFall,
   rise: netRise,
   remoteShot: netShot,
-  damaged(d, part, r, dir) {
+  // touche confirmée par le serveur : marqueur, son et chiffre
+  confirme(b, d, part, hp) {
+    if (!b) return;
+    const a = b.att?.shift(),
+      e = a?.e || b.m.b[part === 'head' ? 'head' : 'chest'].position.clone();
+    P.adr = Math.min(100, P.adr + C.adrHit);
+    num(e, a?.melee ? 'Crosse' : hp <= 0 && d >= 200 ? (part === 'head' ? 'Tête' : 'Mortel') : part === 'body' ? d : ZONE[part].n + ' ' + d, part === 'head' ? 'crit' : part === 'arm' || part === 'leg' ? 'limb' : '');
+    mark(part === 'head' ? 'head' : 'hit');
+    part === 'head' ? S.head() : S.hit();
+  },
+  // position refusée par le serveur
+  replace: (p) => tp([...p, yaw]),
+  // hp : vie qu'il me reste d'après le serveur, qui a le dernier mot
+  damaged(d, part, r, dir, hp) {
+    if (hp != null) P.inv = 0;
     if (P.st === 'dead' || P.inv > 0) return;
     const z = ZONE[part];
     if (z.slow) P.slowT = z.slow * 0.7;
     if (z.shake) P.shakeT = z.shake;
-    hurt(d, r, V(dir.x, 0, dir.z), part);
+    if (hp > 0) P.hp = hp + d;
+    hurt(hp === 0 ? 999 : d, r, V(dir.x, 0, dir.z), part);
     if (part === 'head' && P.st !== 'dead') headKnock(dir);
   },
   killed(b, head) {

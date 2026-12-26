@@ -6,7 +6,9 @@
    - Le groupe se retrouve dans le hub (la map d'entraînement). Le chef, c'est-à-dire le plus ancien joueur présent, choisit
      le match et tient équipes, manches et scores ; s'il part, le suivant reprend l'état.
    - Étapes : hub -> (tour de la carte) -> count -> play -> end -> over -> hub.
-   Les données reçues viennent d'autres joueurs : elles sont vérifiées et bornées avant usage. */
+   Les données reçues viennent d'autres joueurs : elles sont vérifiées et bornées avant usage.
+   Avec un serveur (srv.js, dossier serveur/), ce même fichier tourne aussi là-bas en « arbitre » : lui seul tient le match,
+   la vie, les touches et les morts. Le chef ne fait plus que choisir le match. */
 import { WEAPONS, kitOk } from './config.js';
 import { MAPS, FORMATS, buildMap } from './maps.js';
 import { los } from './level.js';
@@ -54,7 +56,8 @@ const MD = [
   ],
   FIG = new Set(['dive', 'wallrun', 'slide', 'vault', 'wheel', 'lroll', 'flip', 'hang', 'wallclimb', 'corner', 'barre', 'over']), // figures qui comptent en Voltige
   PARTS = ['arm', 'leg', 'belly', 'body', 'head'],
-  DELAY = 110,
+  RETARD = 65, // chez l'arbitre : le temps que les états arrivent, avant de poser les corps
+  SRV = '@', // nom du serveur parmi les expéditeurs
   STALE = 6000,
   HOLD = 15000,
   MAX = 10;
@@ -106,7 +109,10 @@ export function createNet(g) {
     live: false,
     name: clean(g.store.get('pseudo', '')) || 'Joueur ' + (10 + Math.floor(Math.random() * 89)),
     M: null,
-    host: false,
+    host: false, // tient les règles du match
+    chef: false, // choisit le match
+    srv: false, // un serveur décide
+    arbitre: false, // c'est moi, le serveur
     status: '',
   };
   let lobby = null,
@@ -129,7 +135,18 @@ export function createNet(g) {
     wkey = '',
     okv = 0,
     force = false,
+    chefS = '',
+    evLu = 0,
+    fvLu = 0,
+    eS = null, // dernier événement du serveur déjà traité
     falls = [];
+  /* Retard d'affichage : on montre chaque joueur un peu dans le passé, juste assez pour avoir toujours ses deux derniers états.
+     Il se règle sur chaque liaison : l'écart entre deux de ses envois, plus son irrégularité mesurée. */
+  const retard = (r) => (N.arbitre ? RETARD : (r?.tampon ?? 70)),
+    regle = (r, dt) => {
+      r.tard *= 1 - dt * 0.25;
+      r.tampon += num(num(r.tard + r.pas + 8, 45, 150) - r.tampon, -dt * 25, dt * 80); // sans à-coup
+    };
   const fresh = (r, t = performance.now(), lim = STALE) => t - r.seen < lim;
   const M0 = () => ({
     e: 0,
@@ -160,6 +177,7 @@ export function createNet(g) {
     try {
       if (use)
         lobby = await use('room'); // page claude.ai, peut prendre une minute
+      else if (window.WebSocket && (lobby = await (await import('./srv.js')).createServeur())) N.viaSrv = true;
       else if (window.RTCPeerConnection && window.crypto?.subtle) lobby = (await import('./p2p.js')).createDirect();
     } catch {
       lobby = null;
@@ -195,6 +213,15 @@ export function createNet(g) {
     }
     return [...G.values()];
   };
+  // --- le serveur prend la partie en main : même code que les joueurs, sans personnage
+  N.preside = (r, code) => {
+    Object.assign(N, { arbitre: true, on: true, ready: true, M: M0(), code });
+    room = r;
+    me = SRV;
+    j0 = Infinity;
+    clock = performance.now();
+    recs = new Map();
+  };
   N.setName = (v) => {
     N.name = clean(v) || N.name;
     g.store.set('pseudo', N.name);
@@ -221,10 +248,10 @@ export function createNet(g) {
     }
     if (N.direct && !fresh_) {
       // il faut trouver au moins un joueur de la partie
-      for (let k = 0; k < 100 && !r.peers().some((p) => !p.sameTab); k++) await new Promise((s) => setTimeout(s, 250));
+      for (let k = r.srv ? 92 : 0; k < 100 && !r.peers().some((p) => !p.sameTab); k++) await new Promise((s) => setTimeout(s, 250));
       if (!r.peers().some((p) => !p.sameTab)) {
         r.leave();
-        return lobby.trouble()
+        return lobby.trouble?.()
           ? 'Partie trouvée, mais un des deux réseaux bloque la connexion directe. Essaie une autre connexion, par exemple un partage de téléphone.'
           : 'Personne trouvé avec ce code. Vérifie-le, et que la page de ton ami est toujours ouverte.';
       }
@@ -252,7 +279,9 @@ export function createNet(g) {
     force = N.live = false;
     falls = [];
     N.M = M0();
-    N.host = false;
+    N.host = N.chef = false;
+    N.srv = !!r.srv;
+    eS = null;
     N.frozen = false;
     N.team = 0;
     N.code = code;
@@ -271,7 +300,7 @@ export function createNet(g) {
     g.ui();
     return '';
   };
-  N.link = () => location.origin + location.pathname + '?partie=' + N.code;
+  N.link = () => location.origin + location.pathname + '?partie=' + N.code + (N.viaSrv && /[?&]serveur=/.test(location.search) ? '&serveur=' + new URLSearchParams(location.search).get('serveur') : '');
   N.enter = () => {
     if (!N.on || N.ready) return;
     N.ready = true;
@@ -283,8 +312,13 @@ export function createNet(g) {
   };
   // ---------- groupe : choix du match, prêt ----------
   N.setCfg = (p) => {
-    if (!N.on || !N.host) return;
+    if (!N.on || !N.chef) return;
     const M = N.M;
+    if (N.srv) {
+      const c = cfgOk({ ...M.cfg, ...p });
+      g.store.set('match', c);
+      return room.tell(['cfg', c]);
+    }
     M.cfg = cfgOk({ ...M.cfg, ...p });
     M.cv++; // le match a changé : chacun reconfirme
     if (M.ph === 'tour') M.map = M.cfg.map < 0 ? M.rot : M.cfg.map, M.f = taille() || M.f, M.bt = M.cfg.bt, M.vu = M.cfg.vu; // prettier-ignore
@@ -293,6 +327,7 @@ export function createNet(g) {
     lobby?.presence({ k: M.cfg.mode, vu: M.cfg.vu }).catch(() => {});
     g.ui();
   };
+  const tous = () => recs.size + (N.arbitre ? 0 : 1);
   N.isOk = (id) => (id === me ? okv : recs.get(id)?.rd) === N.M.cv;
   // le mode dont les camps sont en place : celui du match, sinon celui qui se prépare
   N.solo = () => !!MODES[['hub', 'tour'].includes(N.M?.ph) ? N.M.cfg.mode : N.M?.mode]?.solo;
@@ -302,7 +337,7 @@ export function createNet(g) {
     eme = (k) => (k === 1 ? '1er' : k + 'e'),
     bilan = () => ((k) => k + (k > 1 ? ' éliminations' : ' élimination') + ' · ' + eme(rang(me)) + ' sur ' + present().length)(kills(me));
   N.resume = () => N.solo() ? (N.M.w === N.team ? 'victoire · ' : '') + bilan() : (N.M.w === N.team ? 'victoire' : N.M.w < 0 ? 'égalité' : 'défaite') + ' ' + N.M.sc[N.team] + ' à ' + N.M.sc[1 - N.team];
-  N.canReady = () => N.on && N.ready && ['hub', 'tour', 'over'].includes(N.M.ph);
+  N.canReady = () => N.on && (N.ready || N.arbitre) && ['hub', 'tour', 'over'].includes(N.M.ph);
   N.toggleOk = () => {
     if (!N.canReady()) return;
     okv = okv === N.M.cv ? 0 : N.M.cv;
@@ -312,20 +347,24 @@ export function createNet(g) {
   };
   N.count = () => {
     const L = ids(performance.now(), HOLD);
-    return [L.filter(N.isOk).length, Math.max(L.length, Math.min(MAX, recs.size + 1))]; // y compris ceux encore au menu
+    return [L.filter(N.isOk).length, Math.max(L.length, Math.min(MAX, tous()))]; // y compris ceux encore au menu
   };
   N.startNow = () => {
-    if (N.host && N.canReady()) force = true;
+    if (!N.chef || !N.canReady()) return;
+    if (N.srv) room.tell(['now']);
+    else force = true;
   };
   N.tour = () => {
     const M = N.M;
-    if (!N.host || M.ph !== 'hub') return;
+    if (!N.chef || M.ph !== 'hub') return;
+    if (N.srv) return room.tell(['tour']);
     Object.assign(M, { map: M.cfg.map < 0 ? M.rot : M.cfg.map, f: taille() || (ids(performance.now(), HOLD).length > 1 ? autoF() : 5), bt: M.cfg.bt, vu: M.cfg.vu, ph: 'tour', left: 0 }); // prettier-ignore
     lastM = 0;
   };
   N.toHub = () => {
     const M = N.M;
-    if (!N.host || M.ph === 'hub') return;
+    if (!N.chef || M.ph === 'hub') return;
+    if (N.srv) return room.tell(['hub']);
     Object.assign(M, { ph: 'hub', left: 0, cv: M.cv + 1 });
     lastM = 0;
   };
@@ -349,6 +388,13 @@ export function createNet(g) {
     ]
       .filter(Boolean)
       .join(' · ');
+  };
+  // état de la liaison : aller-retour (ms) et part des messages perdus, avec un joueur ou en moyenne
+  N.ligne = (id) => {
+    if (!N.on || !room?.ligne) return null;
+    if (id) return id === me ? null : room.ligne(id);
+    const L = [...recs.keys()].map((k) => room.ligne(k)).filter((o) => o?.ms != null);
+    return L.length ? { ms: Math.round(L.reduce((a, o) => a + o.ms, 0) / L.length), perte: Math.max(...L.map((o) => o.perte)) } : null;
   };
   N.setSkin = () => N.on && send({ sk: g.skin(), gs: g.fins() });
   N.create = () => {
@@ -593,7 +639,7 @@ export function createNet(g) {
       V0 = TR.get(k.victim);
     if (!P0?.length || !V0?.length) return null;
     /* Le tireur voyait les autres avec un léger retard : on garde ce décalage, sinon sa visée tomberait à côté. */
-    const lag = (id) => (id === k.by ? 0 : k.by === me ? DELAY : id === me ? DELAY + 80 : DELAY + 40),
+    const lag = (id) => (id === k.by ? 0 : k.by === me ? retard(recs.get(id)) : retard(recs.get(id === me ? k.by : id)) + 40),
       T = s ? s.t : k.t - 120,
       in_ = (t) => t > T - 3400 && t < T + 2600,
       who = {};
@@ -613,12 +659,23 @@ export function createNet(g) {
     L.push([seq++, ...a]);
     while (L.length > n) L.shift();
   };
+  /* Avec un serveur, chaque tir lui est envoyé : départ, direction de chaque projectile, et l'instant où je voyais chaque adversaire.
+     Il remet tout le monde à sa place de cet instant-là et tranche. */
+  const vus = () => {
+    const t = performance.now(),
+      o = {};
+    for (const r of recs.values()) if (r.bot?.alive && r.off != null) o[r.id] = Math.round(t - r.off - retard(r));
+    return o;
+  };
+  N.tir = (w, v, k, o, D) => N.srv && N.M.ph === 'play' && room.tell(['s', w, v, r2(k), [r3(o.x), r3(o.y), r3(o.z)], D.map((d) => [r3(d.x), r3(d.y), r3(d.z)]), vus()]);
+  N.crosse = (id) => N.srv && N.M.ph === 'play' && room.tell(['c', id, vus()[id] ?? 0]);
   N.shot = (w, d, v) => {
     if (!N.on) return;
     push(fv, 5, ['f', w, r3(d.x), r3(d.y), r3(d.z), v]);
     recShot(me, performance.now(), w, d.x, d.y, d.z, v);
   };
   N.hit = (peer, d, part, w, dir) => {
+    if (N.srv) return;
     const k = PARTS.indexOf(part),
       o = out.get(peer) || { d: 0, k: -1, w, x: dir.x, z: dir.z };
     o.d += d;
@@ -631,10 +688,47 @@ export function createNet(g) {
     if (falls.length > 4) falls.shift();
     deadRound = N.M.n;
     spec = 0;
+    if (N.srv) return; // le serveur l'annonce lui-même
     push(ev, 10, ['d', by || '', Math.max(0, PARTS.indexOf(part))]);
     onDeath(me, by || '', part || 'body', me + ':' + (seq - 1));
   };
   if (window.__TEST) N.g = g;
+  // --- serveur : une touche ou une mort décidée par lui
+  N.touche = (victim, d, part, w, dir, by, hp) => push(ev, 60, ['h', victim, Math.round(d), Math.max(0, PARTS.indexOf(part)), w, r2(dir.x), r2(dir.z), by, Math.round(hp)]);
+  N.mort = (victim, by, part) => {
+    push(ev, 60, ['d', victim, by || '', Math.max(0, PARTS.indexOf(part))]);
+    const r = recs.get(victim);
+    if (r) r.dead = N.M.n;
+    onDeath(victim, by || '', part, SRV + ':' + (seq - 1));
+  };
+  function duServeur(q) {
+    if (typeof q.chef === 'string') chefS = q.chef;
+    if (q.m) readMatch(q.m, SRV);
+    const E = (Array.isArray(q.e) ? q.e : []).filter((a) => Array.isArray(a) && Number.isFinite(a[0]));
+    if (eS == null) eS = Math.max(0, ...E.map((a) => a[0]));
+    for (const a of E) {
+      if (a[0] <= eS) continue;
+      eS = a[0];
+      const part = PARTS[a[4]] || 'body';
+      if (a[1] === 'h') {
+        const dir = { x: num(a[6], -1, 1), y: 0, z: num(a[7], -1, 1) },
+          hp = num(a[9], 0, 100);
+        if (a[2] === me) g.damaged(num(a[3], 0, 999), part, recs.get(a[8]), dir, hp);
+        else if (a[8] === me) g.confirme(recs.get(a[2])?.bot, num(a[3], 0, 999), part, hp);
+      } else if (a[1] === 'd') {
+        const r = recs.get(a[2]);
+        if (r) {
+          r.dead = N.M.n;
+          if (r.bot?.alive) {
+            r.bot.diedT = performance.now();
+            g.fall(r.bot);
+          }
+        }
+        onDeath(a[2], typeof a[3] === 'string' ? a[3] : '', part, SRV + ':' + a[0]);
+      } else if (a[1] === 'r' && a[2] === me) g.replace([num(a[3], -80, 80), num(a[4], -12, 30), num(a[5], -80, 80)]);
+    }
+  }
+  N.remet = (id, p) => push(ev, 60, ['r', id, r2(p[0]), r2(p[1]), r2(p[2])]);
   N.fight = () => N.on && N.M.ph === 'play';
 
   // ---------- réception ----------
@@ -679,7 +773,7 @@ export function createNet(g) {
     )
       return;
     const M = N.M;
-    if (!(m.e > M.e || (m.e === M.e && from === N.hostId && !N.host))) return;
+    if (!(m.e > M.e || (m.e === M.e && from === N.hostId && !N.host)) || (N.srv && from !== SRV)) return;
     const tm = {},
       st = {};
     for (const k of Object.keys(m.tm || {}).slice(0, 24)) tm[k] = Math.floor(num(m.tm[k], 0, MAX - 1));
@@ -709,10 +803,15 @@ export function createNet(g) {
     };
     if (N.M.cfg.vu !== M.cfg.vu || N.M.cfg.mode !== M.cfg.mode) lobby?.presence({ k: N.M.cfg.mode, vu: N.M.cfg.vu }).catch(() => {});
   }
+  let vuS = null;
   function read(t) {
     const here = new Set();
     for (const p of room.peers()) {
       if (p.kind === 'agent') continue;
+      if (p.peer === SRV && !N.arbitre) {
+        if (p.presence !== vuS) duServeur((vuS = p.presence));
+        continue;
+      }
       if (p.sameTab) {
         me = p.peer;
         continue;
@@ -723,7 +822,7 @@ export function createNet(g) {
       if (!r)
         recs.set(
           p.peer,
-          (r = { id: p.peer, buf: [], off: null, seen: t, e: null, f: null, j: Infinity, name: 'Joueur', last: null }),
+          (r = { id: p.peer, buf: [], off: null, seen: t, e: null, f: null, j: Infinity, name: 'Joueur', last: null, tard: 25, pas: 30, tampon: 70 }),
         );
       if (r.last === q) continue;
       r.last = q;
@@ -752,6 +851,8 @@ export function createNet(g) {
           r.buf.length = 0;
         } else r.off = d < r.off ? d : r.off + (d - r.off) * 0.02;
         r.seen = t;
+        r.tard = Math.max(r.tard, Math.min(120, d - r.off));
+        if (r.buf.length) r.pas += (num(s.t - r.buf.at(-1).t, 5, 60) - r.pas) * 0.05;
         r.buf.push(s);
         rec(p.peer, s.t + r.off, q.s);
         if (FIG.has(s.mode)) r.figT = performance.now();
@@ -764,6 +865,7 @@ export function createNet(g) {
       for (const a of E)
         if (a[0] > r.e) {
           r.e = a[0];
+          if (N.srv || N.arbitre) continue; // seul le serveur annonce touches et morts
           if (a[1] === 'h' && a[2] === me && N.fight() && (N.M.tm[p.peer] ?? -1) !== N.team) {
             const part = PARTS[a[4]] || 'body';
             g.damaged(num(a[3], 0, 200), part, r, { x: num(a[6], -1, 1), y: 0, z: num(a[7], -1, 1) });
@@ -798,7 +900,7 @@ export function createNet(g) {
   function place(r, t) {
     const B = r.buf;
     if (!B.length) return;
-    show(r, (r.bot ||= g.addBot(r.id)), B, t - r.off - DELAY, t);
+    show(r, (r.bot ||= g.addBot(r.id)), B, t - r.off - retard(r), t);
   }
   function show(r, b, B, T, t, film) {
     let i = B.length - 1;
@@ -882,13 +984,13 @@ export function createNet(g) {
 
   // ---------- hôte ----------
   const ids = (t, lim) =>
-    [...[...recs.values()].filter((r) => fresh(r, t, lim) && r.j < Infinity).map((r) => [r.j, r.id]), [j0, me]]
+    [...[...recs.values()].filter((r) => fresh(r, t, lim) && r.j < Infinity).map((r) => [r.j, r.id]), ...(N.arbitre ? [] : [[j0, me]])]
       .filter((a) => a[1])
       .sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : 1))
       .map((a) => a[1])
       .slice(0, MAX);
   const alive = (id) =>
-    id === me ? g.P.st !== 'dead' : recs.get(id)?.buf.at(-1)?.mode !== 'dead' && (MODES[N.M.mode].back || recs.get(id)?.dead !== N.M.n); // avec retour en jeu, une mort ne dure pas toute la manche
+    N.arbitre ? N.vivant(id) : id === me ? g.P.st !== 'dead' : recs.get(id)?.buf.at(-1)?.mode !== 'dead' && (MODES[N.M.mode].back || recs.get(id)?.dead !== N.M.n); // avec retour en jeu, une mort ne dure pas toute la manche
   function rule(t, dt) {
     const M = N.M,
       L = ids(t, HOLD), // un joueur figé quelques secondes ne fait pas tomber le match
@@ -971,7 +1073,7 @@ export function createNet(g) {
       return;
     }
     if (calm || M.ph === 'over') {
-      if (two && (force || (L.every(N.isOk) && L.length >= Math.min(MAX, recs.size + 1)))) {
+      if (two && (force || (L.every(N.isOk) && L.length >= Math.min(MAX, tous())))) {
         M.mode = M.cfg.mode;
         seat();
         Object.assign(M, { map: M.cfg.map < 0 ? M.rot : M.cfg.map, f: taille() || autoF(), bt: M.cfg.bt, vu: M.cfg.vu }); // prettier-ignore
@@ -1014,6 +1116,8 @@ export function createNet(g) {
           .slice(0, MAX); // renfort en cours de mêlée
     }
   }
+  N.retours = () => N.M.ph === 'play' && !!MODES[N.M.mode].back;
+  N.chefVrai = () => ids(performance.now())[0];
   N.map = () => (N.on && N.M.ph !== 'hub' ? buildMap(N.M.map, N.M.f) : null);
   N.spawnAt = () => {
     const M = N.M,
@@ -1144,12 +1248,15 @@ export function createNet(g) {
       dt = Math.min(5, (t - clock) / 1000);
     clock = t;
     read(t);
+    for (const r of recs.values()) regle(r, dt);
     if (!me) return;
     if (!N.ready) return;
     const L = ids(t);
-    N.hostId = L[0];
+    N.chefId = N.srv ? chefS : L[0];
+    N.hostId = N.srv ? SRV : L[0];
     const was = N.host;
-    N.host = L[0] === me;
+    N.host = N.arbitre || (!N.srv && L[0] === me);
+    N.chef = N.arbitre || N.chefId === me;
     if (N.host) {
       if (!was) {
         N.M.e++;
@@ -1174,11 +1281,20 @@ export function createNet(g) {
     // impacts du pas, regroupés par cible
     for (const [id, o] of out) push(ev, 10, ['h', id, Math.round(o.d), Math.max(0, o.k), o.w, r2(o.x), r2(o.z)]);
     out.clear();
-    if (t - lastSend > 30) {
+    /* Cadence d'envoi : 60 par seconde si la liaison le permet. En direct, chacun envoie à tous les autres :
+       au-delà de 6 joueurs on revient à 30, pour ne pas saturer une petite connexion. */
+    if (t - lastSend > (N.srv || N.arbitre || (room.vite && recs.size < 6) ? 14 : 30)) {
+      if (N.arbitre && evLu === seq && t - lastM <= 400) return;
+      evLu = seq;
       lastSend = t;
-      const own = enc();
-      rec(me, t, own);
-      const q = { ep: N.M.e, s: own, e: ev.slice(), f: fv.slice() };
+      const q = N.srv ? {} : { ep: N.M.e, e: ev.slice() };
+      if (N.arbitre) q.chef = L[0] || '';
+      else {
+        const own = (q.s = enc());
+        if (!N.srv || fvLu !== seq) q.f = fv.slice();
+        fvLu = seq;
+        rec(me, t, own);
+      }
       if (N.host && t - lastM > 400) {
         lastM = t;
         const M = N.M;
@@ -1228,14 +1344,14 @@ export function createNet(g) {
     };
   };
   N.players = () =>
-    [[me, N.name, N.team, true], ...[...recs.values()].map((r) => [r.id, r.name, N.M?.tm[r.id] ?? 0, fresh(r)])].map(
+    [...(N.arbitre ? [] : [[me, N.name, N.team, true]]), ...[...recs.values()].map((r) => [r.id, r.name, N.M?.tm[r.id] ?? 0, fresh(r)])].map(
       ([id, n, tm, ok]) => ({
         id,
         n,
         team: tm,
         ok,
         me: id === me,
-        host: id === N.hostId,
+        host: id === N.chefId,
         rd: N.isOk(id),
         out: N.live && !N.M.pl.includes(id),
         st: N.M?.st[id] || [0, 0],

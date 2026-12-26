@@ -14,7 +14,7 @@ export const DEF = {
   rollWin: 0.24,
   accel: 75,
   gravity: 20,
-  jump: 7.4,
+  jump: 7.3,
   diveSpeed: 10.5,
   diveUp: 5.2,
   slideFriction: 4.5,
